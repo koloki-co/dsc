@@ -35,6 +35,8 @@ Stages 1 and 2 are individually idempotent within the fresh-box flow — if you 
 
 Tracked in [spec/commands/install.md](https://github.com/koloki-co/dsc/blob/main/spec/commands/install.md). Briefly: UTC timezone, time-sync verified, swap file (2 GB by default), journald log cap, unattended security upgrades, fail2ban, rootless Docker (per the Bawmedical playbook — `setcap cap_net_bind_service=ep` on rootlesskit, `loginctl enable-linger`), and `ufw` opened for Discourse's standard ports.
 
+Stage 3 is not shipped. Until then, install rootless Docker manually; [`dsc install`](install.md) configures its boot and package-update safeguard on the prepared host.
+
 ## Configuration (`[harden]` block)
 
 Every flag has a sensible built-in default. You can override defaults globally in `dsc.toml`'s `[harden]` block, and override that on a per-run basis with the CLI flag. Resolution: **CLI flag → `[harden]` block → built-in default**.

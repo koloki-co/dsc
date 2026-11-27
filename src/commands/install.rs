@@ -105,6 +105,16 @@ pub fn install(
     )?;
     assert_enough_disk(&disk_gb, dry_run)?;
 
+    // This install path already requires rootless Docker. Protect privileged
+    // ports before writing app.yml or running launcher.
+    ssh_text(
+        &target,
+        extra,
+        &super::rootlesskit_ports::install_command(),
+        dry_run,
+    )
+    .context("installing RootlessKit privileged-port protection")?;
+
     // --- Step 1: discourse_docker checkout ---
     ensure_discourse_docker(&target, extra, dry_run)?;
 
@@ -125,6 +135,7 @@ pub fn install(
         ssh_host: Some(opts.host.clone()),
         ssh_user: Some(opts.ssh_user.clone()),
         ssh_port: (opts.ssh_port != 22).then_some(opts.ssh_port as u64),
+        docker_rootless: Some(true),
         ..DiscourseConfig::default()
     };
     if dry_run {

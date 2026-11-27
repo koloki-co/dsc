@@ -34,6 +34,7 @@ pub mod pm;
 pub mod post;
 pub mod render;
 pub mod report;
+mod rootlesskit_ports;
 pub mod sar;
 pub mod search;
 pub mod setting;
