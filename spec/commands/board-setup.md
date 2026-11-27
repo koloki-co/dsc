@@ -1,0 +1,44 @@
+# `dsc board` - set up custom boards (R96)
+
+## Field report
+
+A production forum is replacing a six-column legacy Kanban view with native Boards. The new board must use the existing topics and workflow tags, in the same column order, within one private category. A named group needs to move cards but must not manage the board. Administrators manage it; no other members or anonymous visitors should see it. The staff UI is the current route for this setup. No production write was attempted.
+
+Rechecked on 27 November 2026 with a `dsc` build from `main` (before 0.25.0) against Discourse `2026.12.0-latest` (`567de4f2dad888322bbbd45f4d4e98161e514a29`): `dsc board --help` had no column commands. `dsc -n board scaffold <discourse> to-do --name <name>` planned `Ideas → Backlog → In progress → Completed → Reference`, without category constraints, tag bindings or additional group grants. The site already had Boards enabled. `dsc tag list` and `tag pull` omitted some tags found on existing topics; the cause is unconfirmed. A missing taxonomy entry is not sufficient evidence to create a replacement tag or to leave a column unbound.
+
+## First delivery: column create and edit
+
+```text
+dsc board column create <discourse> <board-id> <title> [--tag <name>] [--sort priority|recency]
+dsc board column edit <discourse> <board-id> <column-id> [--title <title>] [--tag <name> | --clear-tag] [--sort priority|recency]
+```
+
+- `create` appends one column. Resolve tag names exactly to an existing tag visible to the acting user. Unknown, inaccessible, ambiguous and duplicate bindings must not degrade into an unbound column. Refuse a conflicting title on create; a retry with the same verified definition is a no-op. After a timeout re-list before retrying, never blindly replay a POST.
+- `edit` changes only the requested fields. Overlay them on the current column and send the complete mutable object, including title, icon, colour and any existing move actions. Omitted flags preserve their values; clearing a tag is explicit. If the current value cannot be read reliably, refuse rather than replace it with a default. Warn that binding changes can change card membership and floater tags; do not move topic cards or edit their underlying topics.
+- Plan from the side-effect-free board index where it exposes the necessary column fields. A hidden tag and no tag can look the same in the index, so require sufficient tag visibility for a lossless edit. Never fall back to the detail GET in a dry-run. If a safe, complete plan is impossible on the target build, refuse. Show resolved IDs, before/after values and the exact write request. Verify the resulting column by ID with a fresh index read; a 2xx alone is not success.
+
+## Remaining setup blockers
+
+- **Column order:** add `board column move <discourse> <board-id> <column-id> <left|right>` for targeted reordering. Preview the exact old and new order; an edge move is a no-op. Creating a custom board should accept columns in their supplied order without intermediate reordering writes.
+- **Custom board creation:** add `board create <discourse> <definition-file>` for an explicit name and slug, category scope, ordered columns, tag bindings and card display settings. Use the same field validation as the column commands, but create the board and layout in one transaction. Default to restricted access and reject a conflicting slug. Preserve `scaffold` and its bundled layout. For future `board edit` support, account for Discourse removing non-matching cards on board update; refuse changes if the effect cannot be planned safely.
+- **Board access:** accept an explicit named-group `edit` grant at creation, separate from category scope. Preserve mandatory administrator access and normal creator ownership. No implicit staff-wide, public or anonymous grants. Provide a way to verify the actual grants and to add a grant after setup; if the API lacks a side-effect-free complete ACL read, keep edits to existing ACLs UI-only until a complete dry-run is possible. Verify access using an administrator, a non-admin group member, a signed-in outsider and a signed-out visitor. Check the source category's security separately; never alter it to make the board work.
+
+## API evidence
+
+The earlier [R58 capture](boards.md#reference-captured-exchanges) exercised create, tag rebind and reorder. The following details are source-derived from the [Boards plugin at `9c72f9d`](https://github.com/discourse/discourse/tree/9c72f9d3e93292cca012525b428ff0eee777e140/plugins/boards), not a fresh API write against the field forum. Example IDs and tag names are synthetic.
+
+| Operation | Request and result |
+| --- | --- |
+| Read metadata | `GET /boards/api/boards.json` returns `boards[]` with ordered column metadata, not cards; the controller does not request full ACLs. The detail GET includes ACLs for managers but runs backfill and records views. |
+| Append column | `POST /boards/api/boards/:board_id/columns.json` with `{"column":{"title":"Review","tag_name":"needs-review","default_sort":"recency"}}` returns `201` and `{"column":{...}}`. |
+| Edit column | `PUT /boards/api/boards/:board_id/columns/:id.json` with the full `column` payload returns `200` and `{"column":{...}}`. `ColumnMutator` assigns omitted fields back to defaults or null; a partial PUT can silently unset a tag or move action. Verify a binding using the index, not just the mutation response. |
+| Reorder column | `POST /boards/api/boards/:id/move-column.json` with `{"column_id":12,"direction":-1}` sends the column left and returns `{"column_order":[...]}`. `1` sends it right. |
+| Create board and grants | `POST /boards/api/boards.json` accepts `board.category_ids`, `board.columns`, and `board.acl`, for example `[{"type":"group","id":42,"permission":"edit"}]` in `acl`. The upstream controller tests assert mandatory administrator access is retained and invalid ACLs roll back the board and its columns. The create response omits the full ACL. |
+| Edit grants | `PUT /boards/api/boards/:id.json` accepts a replacement `board.acl` and returns the board with ACL for managers. Merge only against complete current grants; do not send a one-entry replacement to add a single grant. |
+
+## Acceptance
+
+- [ ] Mock tests prove dry-run uses no writes or mutating detail GET, edit preserves unmentioned fields, unavailable tags fail safely, repeated create does not duplicate a column, and a dropped or altered write is not reported as success.
+- [ ] On an authorised demo, create a restricted six-column board with existing tags and verify the exact column order and topic IDs after normal board sync. Confirm topic IDs, tags and category membership are unchanged by setup. Confirm a group member can move a disposable topic card but cannot configure the board, and outsiders see neither the board nor its cards. A test move on a tag-bound board can change the disposable topic's tags.
+
+Existing R58 inspection and scaffolding behaviour is unchanged. Card CRUD, topic copying/moving, tag creation, pruning and legacy navigation changes are out of scope for R96.

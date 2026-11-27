@@ -113,6 +113,8 @@ slug, category_id, tags, bumped_at, closed, image_url, posts_count),
 
 ## Proposed CLI surface
 
+Direct column create/edit and restricted custom board setup are tracked separately under [R96](board-setup.md). They need not wait for declarative card sync.
+
 ```text
 dsc board list <discourse> [--format text|json|yaml]
 dsc board show <discourse> <board-id> [--format text|json|yaml]
@@ -209,8 +211,7 @@ configuration because Discourse's GET endpoint can write server state.
 ## Out of scope
 
 - Mutating topics (category/tag/status/assign) to satisfy board constraints.
-- Managing board ACLs beyond read-only display (the flattened ACL format was
-  not captured this session).
+- Managing board ACLs through declarative sync. Direct setup grants are tracked in [R96](board-setup.md).
 - Non-admin surfaces; everything here assumes the configured admin API key.
 - Any UI beyond the CLI.
 
