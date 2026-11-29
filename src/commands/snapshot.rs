@@ -23,7 +23,7 @@ const REMOTE_TREE: &str = "/var/discourse";
 const SPOOL_PREFIX: &str = "/var/.dsc-snapshot.";
 const REMOTE_SCRIPT: &str = include_str!("snapshot-remote.sh");
 pub(super) const ARCHIVE: &str = "tree.tar";
-const MANIFEST: &str = "manifest.json";
+pub(super) const MANIFEST: &str = "manifest.json";
 const MANIFEST_LIMIT: u64 = 8192;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

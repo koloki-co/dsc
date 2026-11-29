@@ -459,6 +459,27 @@ exec python3 "$@"
 }
 
 #[test]
+fn local_help_explains_how_to_find_and_load_the_source_app_image() {
+    let output = Command::new(env!("CARGO_BIN_EXE_dsc"))
+        .args(["snapshot", "local", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    for hint in [
+        "{{.Image}}' app",
+        "docker image save IMAGE_ID",
+        "image load",
+        "image ls --all --no-trunc",
+        "PostgreSQL",
+        "tree.tar",
+        "--image IMAGE_ID",
+    ] {
+        assert!(help.contains(hint), "missing {hint:?} from help:\n{help}");
+    }
+}
+
+#[test]
 fn local_rehearsal_is_config_free_and_cleans_up_only_its_own_container() {
     let f = Fixture::new();
     let bundle = f.pull();
@@ -472,11 +493,16 @@ test "$1 $2" = '--host unix:///var/run/docker.sock'
 shift 2
 printf '%s\n' "$*" >> "$FIXTURE/docker-calls"
 case "$1" in
+    image) test ! -e "$FIXTURE/missing-image" ;;
+    info) test ! -e "$FIXTURE/no-daemon" ;;
     create)
         test ! -e "$FIXTURE/collision" || exit 1
         printf '%064d\n' 1
         ;;
     exec)
+        if [ "$4" = -ec ] && [ "${6:-}" = check ]; then
+            test ! -e "$FIXTURE/incompatible-image" || exit 1
+        fi
         if [ "$2" = -i ]; then
             test ! -e "$FIXTURE/bad-import" || exit 1
             cat > "$FIXTURE/imported.tar"
@@ -500,6 +526,26 @@ esac
     assert_eq!(plan["ports_published"], false);
     assert_eq!(plan["browser_opened"], false);
     assert!(!f.path("docker-calls").exists());
+    fs::create_dir(f.path("local/unmanaged")).unwrap();
+    fails(
+        f.run(&["snapshot", "local", "unmanaged", "--image", "fixture:local"]),
+        "unmanaged rsync copies are not supported",
+    );
+    assert!(!f.path("docker-calls").exists());
+    fs::write(f.path("missing-image"), "").unwrap();
+    fails(
+        f.run(&args),
+        "image \"fixture:local\" was not found in local Docker",
+    );
+    fs::write(f.path("no-daemon"), "").unwrap();
+    fails(f.run(&args), "cannot access local Docker");
+    assert!(
+        !fs::read_to_string(f.path("docker-calls"))
+            .unwrap()
+            .contains("create ")
+    );
+    fs::remove_file(f.path("missing-image")).unwrap();
+    fs::remove_file(f.path("no-daemon")).unwrap();
     let outcome = json(f.run(&args));
     assert_eq!(
         outcome["container"],
@@ -509,7 +555,10 @@ esac
     assert_eq!(fs::read(f.path("imported.tar")).unwrap(), before);
     assert_eq!(fs::read(bundle.join("tree.tar")).unwrap(), before);
     let log = fs::read_to_string(f.path("docker-calls")).unwrap();
-    let create = log.lines().next().unwrap();
+    let create = log
+        .lines()
+        .find(|line| line.starts_with("create "))
+        .unwrap();
     assert!(create.contains("--network=none") && create.contains("--pull=never"));
     assert!(!create.contains("--publish") && !create.contains("type=bind"));
     assert!(log.contains("http://127.0.0.1/srv/status") && !log.contains("rm -fv"));
@@ -522,6 +571,9 @@ esac
             .contains("rm -fv")
     );
     fs::remove_file(f.path("collision")).unwrap();
+    fs::write(f.path("incompatible-image"), "").unwrap();
+    fails(f.run(&args), "image compatibility check failed");
+    fs::remove_file(f.path("incompatible-image")).unwrap();
     fs::write(f.path("bad-import"), "").unwrap();
     fails(f.run(&args), "could not import");
     assert!(

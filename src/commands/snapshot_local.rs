@@ -4,7 +4,7 @@
 //! Headless restore rehearsal. Production configuration is never passed to Docker.
 
 use super::common::emit_with;
-use super::snapshot::{ARCHIVE, directory, open_regular, restorable_manifest};
+use super::snapshot::{ARCHIVE, MANIFEST, directory, open_regular, restorable_manifest};
 use crate::cli::ListFormat;
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::File;
@@ -73,6 +73,30 @@ fn checked(action: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn require_local_image(image: &str) -> Result<()> {
+    let timeout = Duration::from_secs(20);
+    if step(
+        "inspect local image",
+        &["image", "inspect", "--", image],
+        None,
+        timeout,
+    )? {
+        return Ok(());
+    }
+    ensure!(
+        step(
+            "check local Docker access",
+            &["info", "--format", "{{.ServerVersion}}"],
+            None,
+            timeout
+        )?,
+        "cannot access local Docker at {DOCKER_SOCKET}; check that Docker is running and your user can access its socket"
+    );
+    bail!(
+        "image {image:?} was not found in local Docker at {DOCKER_SOCKET}; run `dsc snapshot local --help` for commands to load the source forum's app image"
+    )
+}
+
 fn create_args<'a>(name: &'a str, image: &'a str) -> Vec<&'a str> {
     vec![
         "create",
@@ -108,10 +132,15 @@ fn valid_name(name: &str) -> bool {
 
 fn restore(id: &str, archive: File, arch: &str, pg: &str) -> Result<()> {
     checked("start isolated container", &["start", id])?;
-    checked(
-        "check image architecture, PostgreSQL major and required tools",
-        &["exec", id, "/bin/sh", "-ec", CHECK_IMAGE, "check", arch, pg],
-    )?;
+    ensure!(
+        step(
+            "check image compatibility",
+            &["exec", id, "/bin/sh", "-ec", CHECK_IMAGE, "check", arch, pg],
+            None,
+            Duration::from_secs(20)
+        )?,
+        "image compatibility check failed; use the source app image with architecture {arch}, PostgreSQL {pg}, /sbin/boot, curl, tar and a postgres user (see `dsc snapshot local --help`)"
+    );
     eprintln!("Restoring the snapshot's shared data into a private Docker volume");
     ensure!(
         step(
@@ -167,9 +196,17 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
     );
     ensure!(
         !image.is_empty() && !image.starts_with('-') && !image.contains(char::is_whitespace),
-        "select a trusted, locally available Docker image"
+        "--image must be a local Docker image ID or tag; see `dsc snapshot local --help`"
     );
     let path = directory(path)?;
+    if let Err(error) = std::fs::symlink_metadata(path.join(MANIFEST))
+        && error.kind() == std::io::ErrorKind::NotFound
+    {
+        bail!(
+            "no manifest.json in {}; choose an offline bundle from `dsc snapshot list` or create one with `dsc snapshot pull <discourse> --offline`; unmanaged rsync copies are not supported",
+            path.display()
+        );
+    }
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -181,7 +218,7 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
         let plan = serde_json::json!({
             "action": "planned", "snapshot": path, "container": name, "docker_socket": DOCKER_SOCKET,
             "create_args": create, "architecture": manifest.architecture, "postgres_major": manifest.postgres_major,
-            "steps": ["Create an isolated container from the local image with a new anonymous volume", "Start the paused boot wrapper and check runtime compatibility", "Import the archive's shared data and check the PostgreSQL cluster", "Boot and probe /srv/status inside the container; remove container and volume on failure"],
+            "steps": ["Check that the image is loaded in local Docker", "Create an isolated container from the local image with a new anonymous volume", "Start the paused boot wrapper and check runtime compatibility", "Import the archive's shared data and check the PostgreSQL cluster", "Boot and probe /srv/status inside the container; remove container and volume on failure"],
             "ports_published": false, "browser_opened": false
         });
         return emit_with(format, &plan, || {
@@ -195,12 +232,16 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
                 manifest.architecture, manifest.postgres_major
             );
             println!(
+                "  Check that the image is loaded in local Docker before creating a container."
+            );
+            println!(
                 "  Import shared data into a private volume, check PostgreSQL, boot, probe /srv/status internally, and clean up on failure. No ports or browser."
             );
             Ok(())
         });
     }
     let archive = open_regular(&path.join(ARCHIVE))?;
+    require_local_image(image)?;
     // Docker atomically reserves the name. Only clean up the ID returned for
     // our own successful create, never an existing container with that name.
     let output = docker(&create)
@@ -208,7 +249,7 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
         .context("creating isolated Docker container")?;
     ensure!(
         output.status.success(),
-        "could not create local container; check Docker access, image availability and container name collision"
+        "could not create local container {name:?}; check for a container name collision and confirm Docker and the image are still available"
     );
     let id = std::str::from_utf8(&output.stdout)?.trim();
     ensure!(

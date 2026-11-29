@@ -3495,15 +3495,35 @@ pub enum SnapshotCommand {
         format: ListFormat,
     },
     /// Boot a disposable local copy and verify HTTP without networking.
-    #[command(
-        after_help = "Examples:\n  dsc snapshot local ./snapshot --image local-discourse:matching\n  dsc --dry-run snapshot local ./snapshot --image local-discourse:matching"
-    )]
+    #[command(after_help = r#"Choose an image:
+  Use the built application image from the source forum's app container at the
+  time of capture. A snapshot does not include Docker images. A stock Ubuntu
+  image or a generic Discourse base image will not work.
+
+  1. Get the exact image ID on the source, before upgrading or removing app:
+     ssh user@source "sudo -n docker inspect --type container --format '{{.Image}}' app"
+  2. Copy that ID (including sha256:) in place of IMAGE_ID and load the image
+     into the same local Docker daemon DSC uses:
+     ssh user@source 'sudo -n docker image save IMAGE_ID' | docker -H unix:///var/run/docker.sock image load
+  3. Use the loaded image ID (or a local tag pointing to it) with --image.
+     If you already loaded it, list IDs and tags with:
+     docker -H unix:///var/run/docker.sock image ls --all --no-trunc
+
+  Use a Linux workstation with access to /var/run/docker.sock. The image must
+  match the snapshot's architecture, PostgreSQL major version, Discourse
+  revision and plugins. DSC never pulls or builds an image. Dry-run prints
+  the required architecture and PostgreSQL major without contacting Docker.
+
+Examples:
+  dsc snapshot list
+  dsc --dry-run snapshot local ./snapshot --image IMAGE_ID
+  dsc snapshot local ./snapshot --image IMAGE_ID"#)]
     Local {
-        /// Local snapshot directory.
+        /// Offline DSC snapshot directory containing manifest.json and tree.tar (not an unmanaged rsync copy).
         #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
         local_snapshot: PathBuf,
-        /// Trusted, compatible Discourse application image already in local Docker.
-        #[arg(long, short = 'i')]
+        /// Image ID (sha256:...) or local tag (repo:tag) of the source forum's built app image.
+        #[arg(long, short = 'i', value_name = "IMAGE")]
         image: String,
         /// Output format.
         #[arg(long, short = 'f', value_enum, default_value = "text")]
