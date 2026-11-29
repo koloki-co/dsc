@@ -162,6 +162,7 @@ dsc update myforum
   - [import](docs/import.md) — import installs from file or stdin
   - [update](docs/update.md) — run OS and Discourse updates over SSH
   - [file](docs/file.md) — checksum-verified audit/push of a file to hosts over SSH
+  - [snapshot](docs/snapshot.md) - capture a stopped installation over SSH and restore it to a fresh host
   - [search](docs/search.md) — search topics on a Discourse
   - [analytics](docs/analytics.md) — community-health snapshot (growth, activity, health)
   - [report](docs/report.md) — fetch a single raw Discourse admin report by id

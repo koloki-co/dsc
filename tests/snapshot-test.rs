@@ -1,0 +1,353 @@
+// SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Exercise the CLI and its actual remote shell against disposable trees.
+#![cfg(target_os = "linux")]
+
+use serde_json::Value;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+struct Fixture {
+    root: TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let f = Self { root };
+        for dir in ["bin", "source", "target", "local"] {
+            fs::create_dir(f.path(dir)).unwrap();
+        }
+        fs::write(
+            f.path("config.toml"),
+            r#"
+[[discourse]]
+name = "Koloki Demo"
+baseurl = "https://source.invalid"
+ssh_host = "source"
+ssh_user = "operator"
+ssh_port = 2222
+[[discourse]]
+name = "newhost"
+baseurl = "https://target.invalid"
+ssh_host = "target"
+"#,
+        )
+        .unwrap();
+        f.script(
+            "ssh",
+            r#"
+while [ "$1" != -- ]; do
+    if [ "$1" = -p ]; then printf 'port %s\n' "$2" >> "$FIXTURE/calls"; fi
+    shift
+done
+export FIXTURE_HOST=${2##*@}
+printf 'ssh %s\n' "$FIXTURE_HOST" >> "$FIXTURE/calls"
+exec sh -c "$3"
+"#,
+        );
+        // Redirect the fixed production /var argument and its generated spool
+        // back into this fixture. Run the unmodified remote script body.
+        f.script(
+            "sudo",
+            r#"
+[ "$1 $2 $3 $5 $6" = '-n sh -c dsc-snapshot /var' ]
+script=$4
+shift 6
+action=$1
+shift
+parent=$FIXTURE/$FIXTURE_HOST
+case "$action" in
+    capture|install|cleanup)
+        spool=$parent/${1##*/}
+        shift
+        set -- "$spool" "$@"
+        ;;
+esac
+# DSC validates the spool path as if the isolated directory were /var.
+case "$action" in
+    source|target)
+        result=$(sh -c "$script" dsc-snapshot "$parent" "$action" "$@")
+        printf '/var/%s\n' "${result##*/}"
+        ;;
+    *) exec sh -c "$script" dsc-snapshot "$parent" "$action" "$@" ;;
+esac
+"#,
+        );
+        f.script(
+            "docker",
+            r#"
+if [ -f "$FIXTURE/$FIXTURE_HOST/running" ]; then printf '12345\n'; fi
+"#,
+        );
+        f.script("findmnt", "printf '/\\n'");
+        f.script(
+            "rsync",
+            r#"
+case " $* " in
+    *' --secluded-args '*' --rsync-path=sudo -n rsync '*) ;;
+    *) exit 87 ;;
+esac
+while [ "$1" != -- ]; do shift; done
+shift
+case "$1" in
+    operator@source:/var/.dsc-snapshot.*/tree.tar)
+        printf 'download\n' >> "$FIXTURE/calls"
+        remote=${1#*:/var/}
+        cp -- "$FIXTURE/source/$remote" "$2"
+        ;;
+    *)
+        case "$2" in target:/var/.dsc-snapshot.*/tree.tar) ;; *) exit 88 ;; esac
+        printf 'upload\n' >> "$FIXTURE/calls"
+        remote=${2#*:/var/}
+        cp -- "$1" "$FIXTURE/target/$remote"
+        if [ -e "$FIXTURE/corrupt-upload" ]; then printf x >> "$FIXTURE/target/$remote"; fi
+        ;;
+esac
+"#,
+        );
+        let tree = f.path("source/discourse");
+        let db = tree.join("shared/standalone/postgres_data");
+        for dir in [
+            db.join("pg_wal"),
+            db.join("pg_tblspc"),
+            tree.join("containers"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(db.join("PG_VERSION"), "16\n").unwrap();
+        fs::write(tree.join("containers/app.yml"), "synthetic test data\n").unwrap();
+        fs::write(tree.join("launcher"), "fixture launcher\n").unwrap();
+        fs::set_permissions(tree.join("launcher"), fs::Permissions::from_mode(0o751)).unwrap();
+        fs::hard_link(tree.join("launcher"), tree.join("hardlink")).unwrap();
+        symlink("launcher", tree.join("link")).unwrap();
+        for args in [
+            &["init", "--quiet"][..],
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Snapshot Test",
+                "-c",
+                "user.email=snapshot@example.invalid",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ][..],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(&tree)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        f
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn script(&self, name: &str, body: &str) {
+        let path = self.path(&format!("bin/{name}"));
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let path = std::env::join_paths(
+            std::iter::once(self.path("bin"))
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_dsc"))
+            .current_dir(self.path("local"))
+            .arg("--config")
+            .arg(self.path("config.toml"))
+            .args(args)
+            .env("PATH", path)
+            .env("FIXTURE", self.root.path())
+            .env_remove("DSC_SSH_OPTIONS")
+            .output()
+            .unwrap()
+    }
+
+    fn pull(&self) -> PathBuf {
+        let pulled =
+            json(self.run(&["snapshot", "pull", "Koloki Demo", "--offline", "-f", "json"]));
+        PathBuf::from(pulled["path"].as_str().unwrap())
+    }
+}
+
+fn json(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn fails(output: Output, message: &str) {
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(message), "missing {message:?}: {stderr}");
+}
+
+fn spool_count(parent: &Path) -> usize {
+    fs::read_dir(parent)
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".dsc-snapshot.")
+        })
+        .count()
+}
+
+#[test]
+fn pull_verify_and_fresh_install_preserve_the_tree_and_its_metadata() {
+    let f = Fixture::new();
+    let bundle = f.pull();
+    let name = bundle.file_name().unwrap().to_str().unwrap();
+    chrono::NaiveDateTime::parse_from_str(
+        name.strip_prefix("koloki-demo-").unwrap(),
+        "%Y%m%dT%H%M%S%.9fZ",
+    )
+    .unwrap();
+    assert_eq!(bundle.parent().unwrap(), f.path("local"));
+    assert_eq!(fs::metadata(&bundle).unwrap().mode() & 0o777, 0o700);
+    assert_eq!(spool_count(&f.path("source")), 0);
+    let local = bundle.to_str().unwrap();
+    fs::rename(f.path("config.toml"), f.path("saved-config.toml")).unwrap();
+    let verified = json(f.run(&["snapshot", "verify", local, "-f", "json"]));
+    fs::rename(f.path("saved-config.toml"), f.path("config.toml")).unwrap();
+    assert_eq!(verified["manifest"]["source"], "Koloki Demo");
+    let installed = json(f.run(&["snapshot", "push", "newhost", local, "--yes", "-f", "json"]));
+    assert_eq!(installed["path"], "/var/discourse");
+    assert_eq!(spool_count(&f.path("target")), 0);
+    let launcher = fs::metadata(f.path("target/discourse/launcher")).unwrap();
+    assert_eq!(launcher.mode() & 0o777, 0o751);
+    assert_eq!(
+        launcher.ino(),
+        fs::metadata(f.path("target/discourse/hardlink"))
+            .unwrap()
+            .ino()
+    );
+    assert_eq!(
+        fs::read_link(f.path("target/discourse/link")).unwrap(),
+        Path::new("launcher")
+    );
+    assert_eq!(
+        fs::read(f.path("target/discourse/containers/app.yml")).unwrap(),
+        b"synthetic test data\n"
+    );
+    let calls = fs::read_to_string(f.path("calls")).unwrap();
+    assert!(calls.contains("port 2222\nssh source"));
+    assert_eq!(calls.matches("download\n").count(), 1);
+    assert_eq!(calls.matches("upload\n").count(), 1);
+}
+
+#[test]
+fn dry_run_is_local_and_existing_targets_are_refused_without_upload() {
+    let f = Fixture::new();
+    let preview = json(f.run(&["--dry-run", "snapshot", "pull", "Koloki Demo", "-f", "json"]));
+    assert_eq!(preview["remote"], "/var/discourse");
+    assert!(!f.path("calls").exists());
+    assert_eq!(fs::read_dir(f.path("local")).unwrap().count(), 0);
+    fails(
+        f.run(&["snapshot", "pull", "Koloki Demo"]),
+        "without --offline",
+    );
+    assert!(!f.path("calls").exists());
+    let bundle = f.pull();
+    let local = bundle.to_str().unwrap();
+    let calls = fs::read(f.path("calls")).unwrap();
+    assert!(
+        f.run(&["--dry-run", "snapshot", "push", "newhost", local])
+            .status
+            .success()
+    );
+    fails(
+        f.run(&["snapshot", "push", "newhost", local]),
+        "without --yes",
+    );
+    assert_eq!(fs::read(f.path("calls")).unwrap(), calls);
+    symlink("nonexistent", f.path("target/discourse")).unwrap();
+    fails(
+        f.run(&["snapshot", "push", "newhost", local, "--yes"]),
+        "destination already exists",
+    );
+    assert_eq!(
+        fs::read_link(f.path("target/discourse")).unwrap(),
+        Path::new("nonexistent")
+    );
+    assert!(
+        !fs::read_to_string(f.path("calls"))
+            .unwrap()
+            .contains("upload")
+    );
+    assert_eq!(spool_count(&f.path("target")), 0);
+}
+
+#[test]
+fn rejects_live_sources_and_bad_or_racing_installs() {
+    let f = Fixture::new();
+    fs::write(f.path("source/running"), "").unwrap();
+    fails(
+        f.run(&["snapshot", "pull", "Koloki Demo", "--offline"]),
+        "running containers",
+    );
+    assert_eq!(fs::read_dir(f.path("local")).unwrap().count(), 0);
+    fs::remove_file(f.path("source/running")).unwrap();
+    let bundle = f.pull();
+    let local = bundle.to_str().unwrap();
+    let archive = bundle.join("tree.tar");
+    let original = fs::read(&archive).unwrap();
+    let mut bad = original.clone();
+    bad[0] ^= 1;
+    fs::write(&archive, bad).unwrap();
+    let calls = fs::read(f.path("calls")).unwrap();
+    fails(f.run(&["snapshot", "verify", local]), "checksum mismatch");
+    fails(
+        f.run(&["snapshot", "push", "newhost", local, "--yes"]),
+        "checksum mismatch",
+    );
+    assert_eq!(fs::read(f.path("calls")).unwrap(), calls);
+    fs::write(archive, original).unwrap();
+    fs::write(f.path("corrupt-upload"), "").unwrap();
+    fails(
+        f.run(&["snapshot", "push", "newhost", local, "--yes"]),
+        "uploaded archive checksum mismatch",
+    );
+    assert!(!f.path("target/discourse").exists());
+    fs::remove_file(f.path("corrupt-upload")).unwrap();
+    f.script(
+        "python3",
+        r#"
+# Create an empty target after the final shell preflight, immediately before
+# running the actual no-replace syscall. A plain rename would replace it.
+mkdir -- "$3"
+PATH=${PATH#*:}
+exec python3 "$@"
+"#,
+    );
+    fails(
+        f.run(&["snapshot", "push", "newhost", local, "--yes"]),
+        "snapshot not installed: File exists",
+    );
+    assert_eq!(fs::read_dir(f.path("target/discourse")).unwrap().count(), 0);
+}

@@ -774,6 +774,17 @@ Examples:
         #[command(subcommand)]
         command: FileCommand,
     },
+    /// Capture and restore offline Discourse Docker installations over SSH.
+    #[command(
+        arg_required_else_help = true,
+        after_help = "Examples:
+  dsc snapshot pull myforum --offline
+  dsc --dry-run snapshot push newhost ./myforum-20261129T105317.123456789Z"
+    )]
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCommand,
+    },
 }
 
 impl Commands {
@@ -3463,6 +3474,52 @@ pub enum CompletionCommand {
             value_hint = ValueHint::DirPath
         )]
         dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SnapshotCommand {
+    /// Capture a stopped installation into a new, timestamped local directory.
+    #[command(after_help = "Examples:\n  dsc snapshot pull myforum ~/snapshots --offline")]
+    Pull {
+        /// Configured source Discourse.
+        discourse: String,
+        /// Existing parent directory (defaults to the current directory).
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_parent: Option<PathBuf>,
+        /// Confirm the source was cleanly stopped and will remain stopped during capture.
+        #[arg(long, short = 'o')]
+        offline: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Install a trusted snapshot on a fresh host. Never overwrite or start Discourse.
+    #[command(
+        after_help = "Examples:\n  dsc --dry-run snapshot push newhost ./snapshot\n  dsc snapshot push newhost ./snapshot --yes"
+    )]
+    Push {
+        /// Configured destination Discourse.
+        discourse: String,
+        /// Local snapshot directory.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_snapshot: PathBuf,
+        /// Confirm installation on the selected fresh host.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Check the manifest and archive checksum offline.
+    #[command(after_help = "Examples:\n  dsc snapshot verify ./snapshot --format json")]
+    Verify {
+        /// Local snapshot directory.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_snapshot: PathBuf,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
     },
 }
 
