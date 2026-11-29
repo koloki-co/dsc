@@ -351,6 +351,19 @@ fn move_topic_json(category_id: u64) -> String {
     )
 }
 
+/// `topic close`/`reopen` fixture: topic 707 starts open, topic 708 starts
+/// closed; neither is archived. A re-read reports the `closed` state a real
+/// `PUT /t/:id/status.json` last set (`Recorder::topic_closed`), so the real
+/// run's post-write verification can pass, while the dry-run - which sends no
+/// PUT - always plans from the frozen starting state.
+const STATUS_TOPICS: &[(u64, bool)] = &[(707, false), (708, true)];
+
+fn status_topic_json(topic_id: u64, closed: bool) -> String {
+    format!(
+        r#"{{"id":{topic_id},"title":"Status topic {topic_id}","slug":"status-topic-{topic_id}","category_id":4,"closed":{closed},"archived":false,"posts_count":2,"post_stream":{{"posts":[]}}}}"#
+    )
+}
+
 #[derive(Default)]
 struct Recorder {
     /// Overrides the `GET /tag_groups.json` body when set; the default is
@@ -370,6 +383,9 @@ struct Recorder {
     deleted_emojis: Vec<String>,
     /// The `category_id` a real `topic move` run last sent for topic 606.
     moved_topic_category: Option<u64>,
+    /// The `closed` state a real `topic close`/`reopen` run last set, per
+    /// status-fixture topic ID.
+    topic_closed: BTreeMap<u64, bool>,
 }
 
 fn start_mock(recorder: Arc<Mutex<Recorder>>) -> String {
@@ -638,6 +654,40 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
         )
     } else if method == "GET" && path == "/c/7.json" {
         ("HTTP/1.1 200 OK", SERVER_CATEGORY_JSON.to_string())
+    } else if let Some(&(topic_id, start_closed)) = STATUS_TOPICS
+        .iter()
+        .find(|(id, _)| method == "GET" && path == format!("/t/{id}.json"))
+    {
+        let closed = recorder
+            .lock()
+            .expect("recorder lock")
+            .topic_closed
+            .get(&topic_id)
+            .copied()
+            .unwrap_or(start_closed);
+        ("HTTP/1.1 200 OK", status_topic_json(topic_id, closed))
+    } else if let Some(&(topic_id, _)) = STATUS_TOPICS
+        .iter()
+        .find(|(id, _)| method == "PUT" && path == format!("/t/{id}/status.json"))
+    {
+        // `topic close`/`reopen`: recorded as `PUT <path> -> <every sent form
+        // key=value, sorted>`, so an extra wire field (such as `until`, or an
+        // `archived` status) fails the comparison as well as a wrong value.
+        let mut fields: Vec<String> = form_keys(&body)
+            .into_iter()
+            .map(|key| format!("{key}={}", form_field(&body, &key)))
+            .collect();
+        fields.sort_unstable();
+        let mut recorder = recorder.lock().expect("recorder lock");
+        if form_field(&body, "status") == "closed" {
+            recorder
+                .topic_closed
+                .insert(topic_id, form_field(&body, "enabled") == "true");
+        }
+        recorder
+            .puts
+            .push((format!("PUT {path}"), fields.join("&")));
+        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
     } else if method == "GET" && path == format!("/t/{MOVE_TOPIC_ID}.json") {
         let category = recorder
             .lock()
@@ -2157,5 +2207,90 @@ fn topic_move_to_current_category_plans_and_sends_nothing() {
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "a move to the current category must send no request"
+    );
+}
+
+/// Parse `dsc topic close|reopen`'s `[dry-run] <forum>: would <verb> topic
+/// <id> "<title>" (PUT <path> <k=v> <k=v>; archived: ...)` line into
+/// `PUT <path> -> <k=v&k=v, sorted>`, matching how the mock records the real
+/// run's `PUT /t/:id/status.json` form body.
+fn parse_topic_status_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter(|line| {
+            line.contains(": would close topic ") || line.contains(": would reopen topic ")
+        })
+        .filter_map(|line| {
+            let (_, request) = line.trim_end().rsplit_once(" (PUT ")?;
+            let (request, _) = request.split_once(';')?;
+            let mut parts = request.split_whitespace();
+            let path = parts.next()?;
+            let mut fields: Vec<&str> = parts.collect();
+            fields.sort_unstable();
+            Some((format!("PUT {path}"), fields.join("&")))
+        })
+        .collect()
+}
+
+#[test]
+fn topic_close_and_reopen_dry_run_plans_match_the_real_runs_against_the_same_frozen_state() {
+    for (verb, topic_id, enabled) in [("close", "707", "true"), ("reopen", "708", "false")] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+
+        // The plan's stated request must be exactly the one PUT the real run
+        // sends: the `closed` status only, never `archived` or a timer.
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &["--dry-run", "topic", verb, "mock", topic_id],
+            &["topic", verb, "mock", topic_id],
+            parse_topic_status_planned_changes,
+            &BTreeMap::from([(
+                format!("PUT /t/{topic_id}/status.json"),
+                format!("enabled={enabled}&status=closed"),
+            )]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `topic {verb}` run must send exactly one PUT"
+        );
+    }
+}
+
+#[test]
+fn topic_close_and_reopen_already_in_target_state_plan_and_send_nothing() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // Closing the already-closed topic and reopening the already-open one are
+    // no-ops in both phases: no planned request line, and no PUT.
+    for args in [
+        &["--dry-run", "topic", "close", "mock", "708"][..],
+        &["topic", "close", "mock", "708"][..],
+        &["--dry-run", "topic", "reopen", "mock", "707"][..],
+        &["topic", "reopen", "mock", "707"][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            parse_topic_status_planned_changes(&stdout).is_empty(),
+            "{args:?} must not plan a status change: {stdout}"
+        );
+        assert!(stdout.contains("no change"), "{args:?}: {stdout}");
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "a topic already in the target state must receive no request"
     );
 }
