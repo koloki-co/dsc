@@ -34,7 +34,7 @@ Work toward `v1.0.0`. The stable `RXX` identifiers below are intentionally non-c
 
 ### Ops reliability
 
-- [~] **R95 - Two-pass installation snapshots** - live capture and read-only rsync basis implemented. Pending: measure capture time and delta savings on an authorised disposable Discourse host. See the [two-pass contract](commands/installation-snapshot.md#two-pass-capture-r95).
+- [~] **R95 - Two-pass installation snapshots** - tar-based live capture and read-only rsync basis implemented. A direct-rsync field trial measured a 68.63-second live seed and 5.48-second offline catch-up. Pending: design and restore-test the direct-tree format and explicit automated maintenance workflow. See the [two-pass contract and measurements](commands/installation-snapshot.md#two-pass-capture-r95).
 
 - [~] **R93 - Offline installation snapshots over rsync** - `snapshot pull`, `verify` and fresh-target `push` implemented and tested with disposable filesystem fixtures. Pending: an authorised restore and isolated boot on a disposable Discourse host. See the [installation snapshot spec](commands/installation-snapshot.md).
 - [~] **R94 - Boot an installation snapshot locally** - `snapshot local` restores into a disposable, network-isolated container and probes HTTP internally. Pending: a matching Discourse image for end-to-end rehearsal, and browser-side isolation before opening the restored site. See the [isolation and runtime requirements](commands/installation-snapshot.md#isolated-local-boot-r94).
