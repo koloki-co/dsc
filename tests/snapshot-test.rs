@@ -93,7 +93,10 @@ case " $* " in
     *' --secluded-args '*' --rsync-path=sudo -n rsync '*) ;;
     *) exit 87 ;;
 esac
-while [ "$1" != -- ]; do shift; done
+while [ "$1" != -- ]; do
+    if [ "$1" = --copy-dest ]; then printf 'basis %s\n' "$2" >> "$FIXTURE/calls"; fi
+    shift
+done
 shift
 case "$1" in
     operator@source:/var/.dsc-snapshot.*/tree.tar)
@@ -423,4 +426,78 @@ esac
             .unwrap()
             .ends_with(&format!("rm -fv {:064}\n", 1))
     );
+}
+
+#[test]
+fn live_capture_is_only_a_basis_for_a_new_offline_snapshot() {
+    let f = Fixture::new();
+    let pidfile = f.path("source/discourse/shared/standalone/postgres_data/postmaster.pid");
+    fs::write(&pidfile, "123\n").unwrap();
+    fs::write(f.path("source/running"), "").unwrap();
+    // Simulate GNU tar completing the archive but reporting a changing file.
+    f.script(
+        "tar",
+        r#"
+PATH=${PATH#*:}
+tar "$@"
+if [ "$1" = --create ] && [ -e "$FIXTURE/source/running" ]; then exit 1; fi
+"#,
+    );
+    let live = json(f.run(&["snapshot", "pull", "Koloki Demo", "--live", "-f", "json"]));
+    let basis = live["path"].as_str().unwrap();
+    assert_eq!(live["manifest"]["version"], 2);
+    assert_eq!(live["manifest"]["capture_mode"], "live");
+    let live_archive = Path::new(basis).join("tree.tar");
+    let original = fs::read(&live_archive).unwrap();
+    let calls = fs::read(f.path("calls")).unwrap();
+    let verified = json(f.run(&["snapshot", "verify", basis, "-f", "json"]));
+    assert_eq!(verified["manifest"]["capture_mode"], "live");
+    fails(
+        f.run(&["snapshot", "push", "newhost", basis, "--yes"]),
+        "live snapshots cannot be restored",
+    );
+    fails(
+        f.run(&["snapshot", "local", basis, "--image", "fixture:local"]),
+        "live snapshots cannot be restored",
+    );
+    fails(
+        f.run(&["snapshot", "pull", "Koloki Demo", "--live", "--offline"]),
+        "cannot be used with",
+    );
+    assert_eq!(fs::read(f.path("calls")).unwrap(), calls);
+    let args = [
+        "snapshot",
+        "pull",
+        "Koloki Demo",
+        "--offline",
+        "--basis",
+        basis,
+        "-f",
+        "json",
+    ];
+    let mut dry = vec!["--dry-run"];
+    dry.extend(args);
+    let plan = json(f.run(&dry));
+    assert_eq!(plan["basis"], basis);
+    assert_eq!(plan["capture_mode"], "offline");
+    assert_eq!(fs::read(f.path("calls")).unwrap(), calls);
+    fails(f.run(&args), "running containers");
+    fs::remove_file(f.path("source/running")).unwrap();
+    fs::remove_file(pidfile).unwrap();
+    let offline = json(f.run(&args));
+    assert_eq!(offline["manifest"]["version"], 1);
+    assert_ne!(offline["path"], basis);
+    assert_eq!(fs::read(live_archive).unwrap(), original);
+    assert!(
+        fs::read_to_string(f.path("calls"))
+            .unwrap()
+            .contains(&format!("basis {basis}\n"))
+    );
+    json(f.run(&[
+        "snapshot",
+        "verify",
+        offline["path"].as_str().unwrap(),
+        "-f",
+        "json",
+    ]));
 }

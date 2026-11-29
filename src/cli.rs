@@ -3494,8 +3494,10 @@ pub enum SnapshotCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
-    /// Capture a stopped installation into a new, timestamped local directory.
-    #[command(after_help = "Examples:\n  dsc snapshot pull myforum ~/snapshots --offline")]
+    /// Capture a stopped installation or make a rough live copy.
+    #[command(
+        after_help = "Examples:\n  dsc snapshot pull myforum ~/snapshots --live\n  dsc snapshot pull myforum ~/snapshots --offline\n  dsc snapshot pull myforum ~/snapshots --offline --basis ./previous-snapshot"
+    )]
     Pull {
         /// Configured source Discourse.
         discourse: String,
@@ -3505,6 +3507,12 @@ pub enum SnapshotCommand {
         /// Confirm the source was cleanly stopped and will remain stopped during capture.
         #[arg(long, short = 'o')]
         offline: bool,
+        /// Capture a running source. The result cannot be restored.
+        #[arg(long, short = 'l', conflicts_with = "offline")]
+        live: bool,
+        /// Reuse a previous snapshot of this forum as an rsync basis without changing it.
+        #[arg(long, short = 'b', requires = "offline", value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        basis: Option<PathBuf>,
         /// Output format.
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,

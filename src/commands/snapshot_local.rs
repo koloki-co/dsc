@@ -4,7 +4,7 @@
 //! Headless restore rehearsal. Production configuration is never passed to Docker.
 
 use super::common::emit_with;
-use super::snapshot::{ARCHIVE, directory, open_regular, verified_manifest};
+use super::snapshot::{ARCHIVE, directory, open_regular, restorable_manifest};
 use crate::cli::ListFormat;
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::File;
@@ -175,7 +175,7 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
         .and_then(|s| s.to_str())
         .filter(|s| valid_name(s))
         .context("snapshot directory name is not a valid Docker container name")?;
-    let manifest = verified_manifest(&path)?;
+    let manifest = restorable_manifest(&path)?;
     let create = create_args(name, image);
     if dry_run {
         let plan = serde_json::json!({

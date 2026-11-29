@@ -6,6 +6,8 @@ R93 complements native Discourse backups with a verified transfer of the install
 
 ```text
 dsc snapshot pull <source-discourse> [<local-parent>] --offline
+dsc snapshot pull <source-discourse> [<local-parent>] --live
+dsc snapshot pull <source-discourse> [<local-parent>] --offline --basis <previous-snapshot>
 dsc snapshot verify <local-snapshot>
 dsc --dry-run snapshot push <target-discourse> <local-snapshot>
 dsc snapshot push <target-discourse> <local-snapshot> --yes
@@ -19,14 +21,22 @@ dsc snapshot push <target-discourse> <local-snapshot> --yes
 - Push requires `--yes`, refuses every existing `/var/discourse` (including an empty directory or dangling symlink), and requires a matching-architecture target with no containers on its rootful daemon. Rsync uploads to a private sibling spool; verify the uploaded hash, extract there, validate the staged layout, recheck eligibility and install using atomic no-replace rename. Never start Discourse, rebuild a container, switch DNS, or modify an existing installation. A failed push may leave a private remote spool for manual inspection/cleanup.
 - Dry-run pull and push print the resolved paths and ordered operations without SSH or writes. Push dry-run verifies the local snapshot; remote eligibility is checked only on apply. Text and structured output are supported.
 
+## Two-pass capture (R95)
+
+Start with `pull --live` while the forum is serving traffic. This is a best-effort archive, not a consistent PostgreSQL backup. DSC accepts GNU tar's changed-file status in live mode, but errors such as failed reads can still abort capture. A live archive uses manifest schema v2 with `capture_mode: live`, which earlier releases reject. `verify` can check its bytes, but both `push` and `local` refuse it. Offline archives retain their v1 schema and existing guards.
+
+For the final pass, stop the forum cleanly and run `pull --offline --basis <previous-snapshot>`. The basis must be a snapshot of the same configured forum. Rsync uses its archive as a read-only basis for block matching; the new timestamped bundle is independent, and its checksum must match the freshly captured archive. This is not an incremental backup chain. A new full archive is still built and checked on the source while it is stopped. Once DSC reports that the offline capture is sealed, the operator can restart the source while the download continues. DSC never stops or starts the source itself. File-level pre-seeding and native storage snapshots are outside this contract.
+
 ## Limits and acceptance
 
 This is not a host image. Docker images, external databases, object storage, and system services or credentials outside `/var/discourse` are not included. Match the source PostgreSQL/runtime and prepare the destination's host services before starting. Keep snapshots on encrypted storage outside Git: they can contain secrets and private forum data.
 
-Offline tests cover names, integrity, transport direction, and guard failures. Before relying on this for migration, perform a separately authorised capture and restore to a disposable host, boot it in isolation, and verify database contents and uploads. Hot capture, rootless/multi-container installations, overwrite/replace and automated cutover are out of scope. Existing backup and file commands are unchanged.
+Offline tests cover names, integrity, transport direction, and guard failures. Before relying on this for migration, perform a separately authorised capture and restore to a disposable host, boot it in isolation, and verify database contents and uploads. Restorable hot captures, rootless/multi-container installations, overwrite/replace and automated cutover are out of scope. Existing backup and file commands are unchanged.
 
 ## Isolated local boot (R94)
 
 `dsc snapshot local <local-snapshot> --image <local-app-image>` verifies a snapshot and boots a disposable local container named after the snapshot directory. It refuses a name collision and never modifies the original bundle. The selected image must already exist in local Docker and match the source application and plugins; architecture, PostgreSQL binaries and data directory ownership are checked before boot. Only the shared data is imported, into an anonymous volume. The snapshot's launcher and `app.yml` are not executed or passed to Docker.
 
 The first slice is headless: Docker uses `--network=none` before any process starts, with no host mounts or published ports. HTTP readiness is checked from inside the container without following redirects. Dry-run verifies the bundle without Docker calls. Clean up the container and volume on failure and print the cleanup command on success. Browser access is deferred until browser-side requests to production URLs can be isolated as well. Acceptance of a real Discourse rehearsal still requires a matching application image and a disposable snapshot with readable database content and uploads.
+
+For browser access, set `DISCOURSE_HOSTNAME` to a rehearsal-only name before boot, and resolve that name only in the isolated browser environment. Docker DNS can provide container aliases but does not configure the host browser. Do not remap the production hostname or edit host DNS or `/etc/hosts`. The browser's network must block arbitrary outbound requests, including links, redirects and absolute asset URLs retained in the database. Keep the current headless probe as the fallback.

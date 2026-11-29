@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Offline installation snapshots, with a private tar envelope for rsync.
+//! Installation snapshots, with a private tar envelope for rsync.
 
 use super::common::{emit_with, require_yes, select_discourse, shell_quote};
 use super::ssh::{build_ssh_command, run_ssh_capture_command};
@@ -25,10 +25,28 @@ pub(super) const ARCHIVE: &str = "tree.tar";
 const MANIFEST: &str = "manifest.json";
 const MANIFEST_LIMIT: u64 = 8192;
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CaptureMode {
+    Offline,
+    Live,
+}
+
+impl CaptureMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Live => "live",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_mode: Option<CaptureMode>,
     source: String,
     captured_at: DateTime<Utc>,
     exporter_version: String,
@@ -42,7 +60,13 @@ pub(super) struct Manifest {
 
 impl Manifest {
     fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "unsupported snapshot manifest version");
+        ensure!(
+            matches!(
+                (self.version, self.capture_mode),
+                (1, None) | (2, Some(CaptureMode::Live))
+            ),
+            "unsupported snapshot manifest version or capture mode"
+        );
         ensure!(
             self.docker_mode == "rootful",
             "unsupported snapshot Docker mode"
@@ -72,6 +96,14 @@ impl Manifest {
             "invalid archive SHA-256"
         );
         ensure!(self.archive_bytes > 0, "empty snapshot archive");
+        Ok(())
+    }
+
+    pub(super) fn require_offline(&self) -> Result<()> {
+        ensure!(
+            self.capture_mode.is_none(),
+            "live snapshots cannot be restored; take an --offline capture using this snapshot as --basis"
+        );
         Ok(())
     }
 }
@@ -134,7 +166,7 @@ fn hash_archive(path: &Path) -> Result<(u64, String)> {
     Ok((size, hex::encode(hash.finalize())))
 }
 
-pub(super) fn verified_manifest(path: &Path) -> Result<Manifest> {
+fn read_manifest(path: &Path) -> Result<Manifest> {
     let mut bytes = Vec::new();
     open_regular(&path.join(MANIFEST))?
         .take(MANIFEST_LIMIT + 1)
@@ -147,23 +179,44 @@ pub(super) fn verified_manifest(path: &Path) -> Result<Manifest> {
     let manifest: Manifest =
         serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid snapshot manifest"))?;
     manifest.validate()?;
-    let archive = path.join(ARCHIVE);
     ensure!(
-        open_regular(&archive)?.metadata()?.len() == manifest.archive_bytes,
+        open_regular(&path.join(ARCHIVE))?.metadata()?.len() == manifest.archive_bytes,
         "snapshot archive size mismatch"
     );
-    let (size, hash) = hash_archive(&archive)?;
+    Ok(manifest)
+}
+
+pub(super) fn verified_manifest(path: &Path) -> Result<Manifest> {
+    let manifest = read_manifest(path)?;
+    verify_archive(path, &manifest)?;
+    Ok(manifest)
+}
+
+pub(super) fn restorable_manifest(path: &Path) -> Result<Manifest> {
+    let manifest = read_manifest(path)?;
+    manifest.require_offline()?;
+    verify_archive(path, &manifest)?;
+    Ok(manifest)
+}
+
+fn verify_archive(path: &Path, manifest: &Manifest) -> Result<()> {
+    let (size, hash) = hash_archive(&path.join(ARCHIVE))?;
     ensure!(
         size == manifest.archive_bytes && hash == manifest.sha256,
         "snapshot archive checksum mismatch"
     );
-    Ok(manifest)
+    Ok(())
 }
 
 struct Host<'a> {
     host: &'a str,
     target: String,
     port: Option<String>,
+}
+
+enum Transfer<'a> {
+    Upload,
+    Download { basis: Option<&'a Path> },
 }
 
 impl<'a> Host<'a> {
@@ -244,7 +297,7 @@ impl<'a> Host<'a> {
         }
     }
 
-    fn transfer(&self, spool: &str, local: &Path, upload: bool) -> Result<()> {
+    fn transfer(&self, spool: &str, local: &Path, direction: Transfer<'_>) -> Result<()> {
         let ssh = self.ssh()?;
         let mut options: Vec<_> = ssh.get_args().collect();
         // rsync supplies the destination (including its SSH user) itself.
@@ -267,12 +320,19 @@ impl<'a> Host<'a> {
             "--rsync-path=sudo -n rsync",
             "-e",
             &rsh,
-            "--",
         ]);
-        if upload {
-            rsync.arg(local).arg(remote);
-        } else {
-            rsync.arg(remote).arg(local);
+        match direction {
+            Transfer::Upload => {
+                rsync.arg("--").arg(local).arg(remote);
+            }
+            Transfer::Download { basis } => {
+                if let Some(basis) = basis {
+                    rsync
+                        .args(["--no-whole-file", "--checksum", "--copy-dest"])
+                        .arg(basis);
+                }
+                rsync.arg("--").arg(remote).arg(local);
+            }
         }
         let status = rsync
             .env_remove("RSYNC_OLD_ARGS")
@@ -325,7 +385,15 @@ struct Plan<'a> {
     ssh_port: Option<&'a str>,
     local: &'a Path,
     remote: &'static str,
-    steps: &'static [&'static str],
+    steps: &'a [&'static str],
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pull: Option<PullPlan<'a>>,
+}
+
+#[derive(Serialize)]
+struct PullPlan<'a> {
+    capture_mode: CaptureMode,
+    basis: Option<&'a Path>,
 }
 
 fn plan(
@@ -333,7 +401,8 @@ fn plan(
     site: &DiscourseConfig,
     host: &Host<'_>,
     local: &Path,
-    steps: &'static [&'static str],
+    steps: &[&'static str],
+    pull: Option<PullPlan<'_>>,
     format: ListFormat,
 ) -> Result<()> {
     let plan = Plan {
@@ -344,6 +413,7 @@ fn plan(
         local,
         remote: REMOTE_TREE,
         steps,
+        pull,
     };
     emit_with(format, &plan, || {
         println!(
@@ -353,6 +423,12 @@ fn plan(
             host.port.as_deref().unwrap_or("from SSH config"),
             local.display()
         );
+        if let Some(pull) = &plan.pull {
+            println!("  Capture mode: {}", pull.capture_mode.as_str());
+            if let Some(basis) = pull.basis {
+                println!("  Rsync basis (read-only): {}", basis.display());
+            }
+        }
         for step in steps {
             println!("  {step}");
         }
@@ -364,47 +440,91 @@ fn pull(
     site: &DiscourseConfig,
     parent: &Path,
     offline: bool,
+    live: bool,
+    basis: Option<&Path>,
     format: ListFormat,
     dry_run: bool,
 ) -> Result<()> {
     let host = Host::new(site)?;
+    ensure!(
+        !offline || !live,
+        "choose either --offline or --live, not both"
+    );
+    ensure!(offline || basis.is_none(), "--basis requires --offline");
+    ensure!(
+        offline || live || dry_run,
+        "refusing to capture without --offline or --live; use --offline for a restorable snapshot"
+    );
+    let mode = if live {
+        CaptureMode::Live
+    } else {
+        CaptureMode::Offline
+    };
+    let basis = basis.map(directory).transpose()?;
+    if let Some(basis) = &basis {
+        // Only the new archive's digest is authoritative. Don't re-read the
+        // entire basis before sealing the offline capture.
+        ensure!(
+            read_manifest(basis)?.source == site.name,
+            "snapshot basis is from a different configured forum"
+        );
+    }
     let now = Utc::now();
     let local = directory(parent)?.join(snapshot_name(&site.name, now));
     if dry_run {
+        let preflight = if live {
+            "Check layout and storage on apply; archive best-effort while running. The result cannot be restored."
+        } else {
+            "Require --offline and a cleanly stopped source; check layout and compare the new archive with the source."
+        };
         return plan(
             "pull",
             site,
             &host,
             &local,
             &[
-                "Require --offline and a cleanly stopped source; check layout, Docker and storage over SSH on apply.",
-                "Create a private local directory and remote spool; archive and checksum the stopped installation.",
+                preflight,
+                "Create a private local directory and remote spool; archive and checksum the installation.",
                 "Download the archive via rsync over SSH, verify SHA-256, write the manifest, and remove the remote spool.",
             ],
+            Some(PullPlan {
+                capture_mode: mode,
+                basis: basis.as_deref(),
+            }),
             format,
         );
     }
-    ensure!(
-        offline,
-        "refusing to capture without --offline; cleanly stop the source and keep it stopped"
-    );
     create_private_dir(&local)?;
     let archive = local.join(ARCHIVE);
     let capture = (|| {
-        let spool = host.spool("source", &[])?;
+        let spool = host.spool("source", &[mode.as_str()])?;
         let result = (|| {
-            eprintln!("Capturing offline installation on {}", site.name);
-            let response = host.remote("capture", &[&spool])?;
+            eprintln!("Capturing {} installation on {}", mode.as_str(), site.name);
+            let response = host.remote("capture", &[&spool, mode.as_str()])?;
             let lines: Vec<_> = response.lines().collect();
             let [arch, commit, postgres, digest] = lines.as_slice() else {
                 bail!("invalid snapshot capture metadata");
             };
+            if offline {
+                eprintln!(
+                    "Offline capture sealed; you may restart the source while the download continues."
+                );
+            } else {
+                eprintln!("Live capture is best-effort and cannot be restored.");
+            }
             eprintln!("Downloading snapshot archive to {}", local.display());
-            host.transfer(&spool, &archive, false)?;
+            host.transfer(
+                &spool,
+                &archive,
+                Transfer::Download {
+                    basis: basis.as_deref(),
+                },
+            )?;
             let (archive_bytes, sha256) = hash_archive(&archive)?;
             ensure!(sha256 == *digest, "downloaded archive checksum mismatch");
             let manifest = Manifest {
-                version: 1,
+                version: if live { 2 } else { 1 },
+                capture_mode: live.then_some(mode),
                 source: site.name.clone(),
                 captured_at: now,
                 exporter_version: env!("CARGO_PKG_VERSION").into(),
@@ -429,7 +549,12 @@ fn pull(
         result
     })();
     match capture {
-        Ok(manifest) => emit_result("pulled", &local, &manifest, format),
+        Ok(manifest) => emit_result(
+            if live { "pulled_live" } else { "pulled" },
+            &local,
+            &manifest,
+            format,
+        ),
         Err(error) => {
             let _ = fs::remove_file(&archive);
             let _ = fs::remove_dir(&local);
@@ -450,7 +575,7 @@ fn push(
         require_yes(yes, "install an installation snapshot", true)?;
     }
     let local = directory(local)?;
-    let manifest = verified_manifest(&local)?;
+    let manifest = restorable_manifest(&local)?;
     if dry_run {
         return plan(
             "push",
@@ -463,13 +588,14 @@ fn push(
                 "Upload via rsync over SSH to a private sibling spool; verify SHA-256, extract and check the staged tree.",
                 "Recheck target eligibility and atomically install without replacing any path; remove the spool and leave Discourse stopped.",
             ],
+            None,
             format,
         );
     }
     let spool = host.spool("target", &[&manifest.architecture])?;
     eprintln!("Uploading verified snapshot to {}", site.name);
     let result = host
-        .transfer(&spool, &local.join(ARCHIVE), true)
+        .transfer(&spool, &local.join(ARCHIVE), Transfer::Upload)
         .and_then(|()| {
             eprintln!("Checking and installing staged snapshot on {}", site.name);
             host.remote(
@@ -521,7 +647,16 @@ fn emit_result(action: &str, path: &Path, manifest: &Manifest, format: ListForma
 pub fn verify(local: &Path, format: ListFormat) -> Result<()> {
     let local = directory(local)?;
     let manifest = verified_manifest(&local)?;
-    emit_result("verified", &local, &manifest, format)
+    emit_result(
+        if manifest.capture_mode.is_some() {
+            "verified live archive; not restorable"
+        } else {
+            "verified"
+        },
+        &local,
+        &manifest,
+        format,
+    )
 }
 
 /// Run a scoped pull or fresh-target push, or verify a local snapshot.
@@ -536,11 +671,15 @@ pub fn run(config: &Config, command: &SnapshotCommand, dry_run: bool) -> Result<
             discourse,
             local_parent,
             offline,
+            live,
+            basis,
             format,
         } => pull(
             select_discourse(config, Some(discourse))?,
             local_parent.as_deref().unwrap_or(Path::new(".")),
             *offline,
+            *live,
+            basis.as_deref(),
             *format,
             dry_run,
         ),

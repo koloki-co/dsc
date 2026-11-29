@@ -16,7 +16,18 @@ dsc snapshot push newhost ~/snapshots/myforum-20261129T105317.123456789Z --yes
 
 Use a Unix workstation and modern rsync (3.2.6 or newer on both ends), with non-interactive SSH and sudo on dedicated Linux hosts. Hosts need rootful Docker, Git, GNU tar and coreutils, and util-linux; the target also needs Python 3 and a filesystem supporting atomic no-replace rename. Budget temporary disk space on both hosts for the archive plus the extracted tree on the target. External databases, object storage, Docker images and system services outside `/var/discourse` are not captured. Dry-run does not connect to either host. Each command supports `--format text|json|yaml`.
 
+## Capture in two passes
+
+```sh
+dsc snapshot pull myforum ~/snapshots --live
+# Stop the source cleanly, then use the directory printed by the first command.
+dsc snapshot pull myforum ~/snapshots --offline --basis ~/snapshots/myforum-20261129T105317.123456789Z
+```
+
+`--live` makes a rough copy without stopping the service. It may contain inconsistent database files, so `snapshot push` and `snapshot local` refuse it. Use it as a transfer basis for an offline capture. The final snapshot is a new, independent bundle; DSC never modifies the basis. Rsync reuses matching archive blocks to reduce network traffic. DSC still builds and checks a full archive on the stopped source. Once it prints **Offline capture sealed**, you can restart the source while the download continues. DSC never stops or starts the source itself.
+
 ## Rehearse a restore locally
+
 
 ```sh
 dsc --dry-run snapshot local ./myforum-20261129T105317.123456789Z --image my-discourse-app:matching

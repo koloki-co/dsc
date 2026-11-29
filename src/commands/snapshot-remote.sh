@@ -20,7 +20,7 @@ layout() {
     done
     [ -d "$dir/.git" ] && [ -f "$dir/launcher" ] && [ -x "$dir/launcher" ] && [ -f "$dir/containers/app.yml" ] &&
         [ -f "$db/PG_VERSION" ] || fail 'not a standard single-container installation'
-    if exists "$db/postmaster.pid"; then fail 'PostgreSQL PID file exists; cleanly stop the source'; fi
+    if [ "$2" = offline ] && exists "$db/postmaster.pid"; then fail 'PostgreSQL PID file exists; cleanly stop the source'; fi
     [ -d "$db/pg_wal" ] && [ ! -L "$db/pg_wal" ] &&
         [ -d "$db/pg_tblspc" ] && [ ! -L "$db/pg_tblspc" ] &&
         [ -z "$(find "$db/pg_tblspc" -mindepth 1 -maxdepth 1 -print -quit)" ] ||
@@ -28,11 +28,17 @@ layout() {
 }
 
 source_ready() {
-    running=$(docker --host=unix:///var/run/docker.sock ps -q)
-    [ -z "$running" ] || fail 'rootful Docker has running containers; use a stopped dedicated host'
+    case "$1" in
+        offline)
+            running=$(docker --host=unix:///var/run/docker.sock ps -q)
+            [ -z "$running" ] || fail 'rootful Docker has running containers; use a stopped dedicated host'
+            ;;
+        live) ;;
+        *) fail 'unknown snapshot capture mode' ;;
+    esac
     mounts=$(findmnt -rn -o TARGET)
     if printf '%s\n' "$mounts" | grep -q "^$tree/"; then fail 'nested mounts are unsupported'; fi
-    layout "$tree"
+    layout "$tree" "$1"
 }
 
 target_ready() {
@@ -44,19 +50,25 @@ target_ready() {
 }
 
 case "$action" in
-    source) source_ready; mktemp -d "$parent/.dsc-snapshot.XXXXXXXXXX" ;;
+    source) source_ready "$3"; mktemp -d "$parent/.dsc-snapshot.XXXXXXXXXX" ;;
     target) target_ready "$3"; mktemp -d "$parent/.dsc-snapshot.XXXXXXXXXX" ;;
     capture)
         spool=$3
-        source_ready
+        mode=$4
+        source_ready "$mode"
         arch=$(uname -m)
         commit=$(git -c "safe.directory=$tree" -C "$tree" rev-parse --verify HEAD)
         pg=$(cat "$db/PG_VERSION")
-        tar --create --format=pax --numeric-owner --acls --xattrs --xattrs-include='*' --selinux \
-            --sparse --one-file-system --file="$spool/tree.tar" -C "$parent" discourse 2>/dev/null ||
-            fail 'could not archive the installation; check disk space and file access'
-        source_ready
-        tar --compare --file="$spool/tree.tar" -C "$parent" >/dev/null 2>&1 || fail 'installation changed during capture'
+        tar_status=0
+        tar --create --sort=name --format=pax --numeric-owner --acls --xattrs --xattrs-include='*' --selinux \
+            --sparse --one-file-system --file="$spool/tree.tar" -C "$parent" discourse 2>/dev/null || tar_status=$?
+        if [ "$tar_status" != 0 ] && { [ "$mode" != live ] || [ "$tar_status" != 1 ]; }; then
+            fail 'could not archive the installation; check disk space, file access and concurrent changes'
+        fi
+        if [ "$mode" = offline ]; then
+            tar --compare --file="$spool/tree.tar" -C "$parent" >/dev/null 2>&1 || fail 'installation changed during capture'
+            source_ready offline
+        fi
         digest=$(sha256sum < "$spool/tree.tar")
         printf '%s\n' "$arch" "$commit" "$pg" "${digest%% *}"
         ;;
@@ -70,7 +82,7 @@ case "$action" in
             --xattrs-include='*' --selinux --file="$spool/tree.tar" -C "$spool/unpack" 2>/dev/null ||
             fail 'could not extract the installation; check disk space and filesystem metadata support'
         staged=$spool/unpack/discourse
-        layout "$staged"
+        layout "$staged" offline
         [ "$(cat "$db/PG_VERSION")" = "$6" ] || fail 'staged PostgreSQL version does not match the manifest'
         [ "$(git -c "safe.directory=$staged" -C "$staged" rev-parse --verify HEAD)" = "$7" ] ||
             fail 'staged launcher commit does not match the manifest'
