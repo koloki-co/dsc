@@ -351,3 +351,76 @@ exec python3 "$@"
     );
     assert_eq!(fs::read_dir(f.path("target/discourse")).unwrap().count(), 0);
 }
+
+#[test]
+fn local_rehearsal_is_config_free_and_cleans_up_only_its_own_container() {
+    let f = Fixture::new();
+    let bundle = f.pull();
+    let local = bundle.to_str().unwrap();
+    let before = fs::read(bundle.join("tree.tar")).unwrap();
+    fs::remove_file(f.path("config.toml")).unwrap();
+    f.script(
+        "docker",
+        r#"
+test "$1 $2" = '--host unix:///var/run/docker.sock'
+shift 2
+printf '%s\n' "$*" >> "$FIXTURE/docker-calls"
+case "$1" in
+    create)
+        test ! -e "$FIXTURE/collision" || exit 1
+        printf '%064d\n' 1
+        ;;
+    exec)
+        if [ "$2" = -i ]; then
+            test ! -e "$FIXTURE/bad-import" || exit 1
+            cat > "$FIXTURE/imported.tar"
+        fi
+        ;;
+esac
+"#,
+    );
+    let args = [
+        "snapshot",
+        "local",
+        local,
+        "--image",
+        "fixture:local",
+        "-f",
+        "json",
+    ];
+    let mut dry = vec!["--dry-run"];
+    dry.extend(args);
+    let plan = json(f.run(&dry));
+    assert_eq!(plan["ports_published"], false);
+    assert_eq!(plan["browser_opened"], false);
+    assert!(!f.path("docker-calls").exists());
+    let outcome = json(f.run(&args));
+    assert_eq!(
+        outcome["container"],
+        bundle.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(outcome["network"], "none");
+    assert_eq!(fs::read(f.path("imported.tar")).unwrap(), before);
+    assert_eq!(fs::read(bundle.join("tree.tar")).unwrap(), before);
+    let log = fs::read_to_string(f.path("docker-calls")).unwrap();
+    let create = log.lines().next().unwrap();
+    assert!(create.contains("--network=none") && create.contains("--pull=never"));
+    assert!(!create.contains("--publish") && !create.contains("type=bind"));
+    assert!(log.contains("http://127.0.0.1/srv/status") && !log.contains("rm -fv"));
+
+    fs::write(f.path("collision"), "").unwrap();
+    fails(f.run(&args), "container name collision");
+    assert!(
+        !fs::read_to_string(f.path("docker-calls"))
+            .unwrap()
+            .contains("rm -fv")
+    );
+    fs::remove_file(f.path("collision")).unwrap();
+    fs::write(f.path("bad-import"), "").unwrap();
+    fails(f.run(&args), "could not import");
+    assert!(
+        fs::read_to_string(f.path("docker-calls"))
+            .unwrap()
+            .ends_with(&format!("rm -fv {:064}\n", 1))
+    );
+}

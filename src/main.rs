@@ -131,6 +131,14 @@ fn main() -> Result<()> {
                     format,
                 },
         } => return commands::snapshot::verify(&local_snapshot, format),
+        Commands::Snapshot {
+            command:
+                SnapshotCommand::Local {
+                    local_snapshot,
+                    image,
+                    format,
+                },
+        } => return commands::snapshot_local::run(&local_snapshot, &image, format, cli.dry_run),
         Commands::Version {
             discourse: None,
             all: false,

@@ -3479,6 +3479,21 @@ pub enum CompletionCommand {
 
 #[derive(Subcommand)]
 pub enum SnapshotCommand {
+    /// Boot a disposable local copy and verify HTTP without networking.
+    #[command(
+        after_help = "Examples:\n  dsc snapshot local ./snapshot --image local-discourse:matching\n  dsc --dry-run snapshot local ./snapshot --image local-discourse:matching"
+    )]
+    Local {
+        /// Local snapshot directory.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_snapshot: PathBuf,
+        /// Trusted, compatible Discourse application image already in local Docker.
+        #[arg(long, short = 'i')]
+        image: String,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// Capture a stopped installation into a new, timestamped local directory.
     #[command(after_help = "Examples:\n  dsc snapshot pull myforum ~/snapshots --offline")]
     Pull {

@@ -618,6 +618,11 @@ const CASES: &[Case] = &[
     ("backup setup-s3", &["backup", "setup-s3", "mock"], true),
     ("snapshot pull", &["snapshot", "pull", "mock"], true),
     (
+        "snapshot local",
+        &["snapshot", "local", "BODY", "--image", "fixture:local"],
+        false,
+    ),
+    (
         "snapshot push",
         &["snapshot", "push", "mock", "BODY"],
         false,

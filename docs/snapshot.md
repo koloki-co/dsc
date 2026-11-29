@@ -15,3 +15,14 @@ dsc snapshot push newhost ~/snapshots/myforum-20261129T105317.123456789Z --yes
 `push` refuses an existing `/var/discourse`, even an empty directory or dangling symlink. It stages and verifies the archive on a dedicated target of the same architecture, then installs it without replacing anything. It leaves Discourse stopped. Before starting it manually, review the captured configuration and check that your Docker build, PostgreSQL major version, external services, and host configuration are compatible. A failed push may leave a private spool; inspect the reported path and destination before retrying.
 
 Use a Unix workstation and modern rsync (3.2.6 or newer on both ends), with non-interactive SSH and sudo on dedicated Linux hosts. Hosts need rootful Docker, Git, GNU tar and coreutils, and util-linux; the target also needs Python 3 and a filesystem supporting atomic no-replace rename. Budget temporary disk space on both hosts for the archive plus the extracted tree on the target. External databases, object storage, Docker images and system services outside `/var/discourse` are not captured. Dry-run does not connect to either host. Each command supports `--format text|json|yaml`.
+
+## Rehearse a restore locally
+
+```sh
+dsc --dry-run snapshot local ./myforum-20261129T105317.123456789Z --image my-discourse-app:matching
+dsc snapshot local ./myforum-20261129T105317.123456789Z --image my-discourse-app:matching
+```
+
+Use Linux with Docker at `/var/run/docker.sock` and a trusted, already-loaded standalone Discourse application image built for the same site revision and plugins. A stock Ubuntu image is not sufficient. DSC checks architecture, the PostgreSQL major version and the data directory owner, but cannot infer image compatibility from the snapshot alone. Use only trusted snapshots and images.
+
+The container takes the snapshot directory’s name and gets a disposable copy of its shared data. The original bundle is not changed. DSC uses Docker’s `none` network with no published ports, and checks `/srv/status` from inside the container. This is a headless health check: there is no browser access or automatic opening. It does not verify every upload or external dependency. On success DSC prints an exact cleanup command for the container and its volume; it attempts that cleanup automatically if rehearsal fails.

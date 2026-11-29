@@ -21,21 +21,21 @@ const REMOTE_PARENT: &str = "/var";
 const REMOTE_TREE: &str = "/var/discourse";
 const SPOOL_PREFIX: &str = "/var/.dsc-snapshot.";
 const REMOTE_SCRIPT: &str = include_str!("snapshot-remote.sh");
-const ARCHIVE: &str = "tree.tar";
+pub(super) const ARCHIVE: &str = "tree.tar";
 const MANIFEST: &str = "manifest.json";
 const MANIFEST_LIMIT: u64 = 8192;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Manifest {
+pub(super) struct Manifest {
     version: u32,
     source: String,
     captured_at: DateTime<Utc>,
     exporter_version: String,
     docker_mode: String,
-    architecture: String,
+    pub(super) architecture: String,
     launcher_commit: String,
-    postgres_major: String,
+    pub(super) postgres_major: String,
     archive_bytes: u64,
     sha256: String,
 }
@@ -85,7 +85,7 @@ fn safe_token(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-fn directory(path: &Path) -> Result<PathBuf> {
+pub(super) fn directory(path: &Path) -> Result<PathBuf> {
     let path = path
         .canonicalize()
         .with_context(|| format!("resolving {}", path.display()))?;
@@ -93,7 +93,7 @@ fn directory(path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn open_regular(path: &Path) -> Result<File> {
+pub(super) fn open_regular(path: &Path) -> Result<File> {
     ensure!(
         fs::symlink_metadata(path)?.is_file(),
         "not a regular file: {}",
@@ -134,7 +134,7 @@ fn hash_archive(path: &Path) -> Result<(u64, String)> {
     Ok((size, hex::encode(hash.finalize())))
 }
 
-fn verified_manifest(path: &Path) -> Result<Manifest> {
+pub(super) fn verified_manifest(path: &Path) -> Result<Manifest> {
     let mut bytes = Vec::new();
     open_regular(&path.join(MANIFEST))?
         .take(MANIFEST_LIMIT + 1)
@@ -527,6 +527,11 @@ pub fn verify(local: &Path, format: ListFormat) -> Result<()> {
 /// Run a scoped pull or fresh-target push, or verify a local snapshot.
 pub fn run(config: &Config, command: &SnapshotCommand, dry_run: bool) -> Result<()> {
     match command {
+        SnapshotCommand::Local {
+            local_snapshot,
+            image,
+            format,
+        } => super::snapshot_local::run(local_snapshot, image, *format, dry_run),
         SnapshotCommand::Pull {
             discourse,
             local_parent,
