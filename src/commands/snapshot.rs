@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -362,19 +363,148 @@ fn snapshot_name(name: &str, time: DateTime<Utc>) -> String {
 }
 
 fn create_private_dir(path: &Path) -> Result<()> {
+    create_private_directory(path, false)
+}
+
+fn create_private_directory(path: &Path, recursive: bool) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new()
             .mode(0o700)
+            .recursive(recursive)
             .create(path)
             .with_context(|| format!("creating private snapshot directory {}", path.display()))
     }
     #[cfg(not(unix))]
     {
-        let _ = path;
+        let _ = (path, recursive);
         bail!("snapshot pull requires a Unix workstation to create a private directory")
     }
+}
+
+fn snapshot_directory(
+    config: &Config,
+    config_path: &Path,
+    explicit: Option<&Path>,
+) -> Result<PathBuf> {
+    let nonempty_env = |key| {
+        std::env::var_os(key)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let expand = |path| crate::utils::expand_tilde_path(path).map_err(anyhow::Error::msg);
+    let path = if let Some(path) = explicit {
+        path.to_owned()
+    } else if let Some(path) = nonempty_env("DSC_SNAPSHOT_DIR") {
+        expand(path)?
+    } else if let Some(settings) = &config.snapshot {
+        ensure!(
+            !settings.directory.as_os_str().is_empty(),
+            "snapshot.directory must not be empty"
+        );
+        config_path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join(expand(settings.directory.clone())?)
+    } else if let Some(data) = nonempty_env("XDG_DATA_HOME").filter(|path| path.is_absolute()) {
+        data.join("dsc/snapshots")
+    } else {
+        nonempty_env("HOME")
+            .context("set HOME or select a snapshot directory with --dir")?
+            .join(".local/share/dsc/snapshots")
+    };
+    std::path::absolute(path).context("resolving snapshot directory")
+}
+
+#[derive(Serialize)]
+struct InventoryEntry {
+    path: PathBuf,
+    source: Option<String>,
+    captured_at: Option<DateTime<Utc>>,
+    mode: &'static str,
+    archive_bytes: Option<u64>,
+}
+
+fn list(root: &Path, source: Option<&str>, format: ListFormat) -> Result<()> {
+    let mut entries = Vec::new();
+    match fs::read_dir(root) {
+        Ok(children) => {
+            for child in children {
+                let child = child?;
+                if !child.file_type()?.is_dir() {
+                    continue;
+                }
+                let path = child.path();
+                match fs::symlink_metadata(path.join(MANIFEST)) {
+                    Ok(_) => match read_manifest(&path) {
+                        Ok(m) if source.is_none_or(|name| name == m.source) => {
+                            entries.push(InventoryEntry {
+                                path,
+                                source: Some(m.source),
+                                captured_at: Some(m.captured_at),
+                                mode: if m.capture_mode.is_some() {
+                                    "live"
+                                } else {
+                                    "offline"
+                                },
+                                archive_bytes: Some(m.archive_bytes),
+                            })
+                        }
+                        Ok(_) => {}
+                        Err(_) => eprintln!(
+                            "warning: skipping invalid or incomplete snapshot at {}",
+                            path.display()
+                        ),
+                    },
+                    Err(e) if e.kind() == ErrorKind::NotFound => {
+                        if source.is_none()
+                            && fs::symlink_metadata(path.join("discourse"))
+                                .is_ok_and(|m| m.is_dir())
+                        {
+                            entries.push(InventoryEntry {
+                                path,
+                                source: None,
+                                captured_at: None,
+                                mode: "unmanaged",
+                                archive_bytes: None,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        return Err(e)
+                            .with_context(|| format!("inspecting snapshot at {}", path.display()));
+                    }
+                }
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // Distinguish a missing directory from a dangling explicit path.
+            if !matches!(fs::symlink_metadata(root), Err(e) if e.kind() == ErrorKind::NotFound) {
+                return Err(e).with_context(|| format!("listing {}", root.display()));
+            }
+        }
+        Err(e) => return Err(e).with_context(|| format!("listing {}", root.display())),
+    }
+    entries.sort_by(|a, b| {
+        b.captured_at
+            .cmp(&a.captured_at)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    emit_with(format, &entries, || {
+        if entries.is_empty() {
+            println!("No snapshots found in {}.", root.display());
+        }
+        for row in &entries {
+            println!(
+                "{}\t{}\t{}",
+                row.mode,
+                row.source.as_deref().unwrap_or("-"),
+                row.path.display()
+            );
+        }
+        Ok(())
+    })
 }
 
 #[derive(Serialize)]
@@ -470,8 +600,14 @@ fn pull(
         );
     }
     let now = Utc::now();
-    let local = directory(parent)?.join(snapshot_name(&site.name, now));
+    let name = snapshot_name(&site.name, now);
     if dry_run {
+        let parent = match fs::symlink_metadata(parent) {
+            Ok(_) => directory(parent)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => parent.to_owned(),
+            Err(e) => return Err(e).context("inspecting snapshot directory"),
+        };
+        let local = parent.join(&name);
         let preflight = if live {
             "Check layout and storage on apply; archive best-effort while running. The result cannot be restored."
         } else {
@@ -484,7 +620,7 @@ fn pull(
             &local,
             &[
                 preflight,
-                "Create a private local directory and remote spool; archive and checksum the installation.",
+                "Create the snapshot parent if missing, a private local bundle and a remote spool; archive and checksum the installation.",
                 "Download the archive via rsync over SSH, verify SHA-256, write the manifest, and remove the remote spool.",
             ],
             Some(PullPlan {
@@ -494,6 +630,8 @@ fn pull(
             format,
         );
     }
+    create_private_directory(parent, true)?;
+    let local = directory(parent)?.join(name);
     create_private_dir(&local)?;
     let archive = local.join(ARCHIVE);
     let capture = (|| {
@@ -660,8 +798,22 @@ pub fn verify(local: &Path, format: ListFormat) -> Result<()> {
 }
 
 /// Run a scoped pull or fresh-target push, or verify a local snapshot.
-pub fn run(config: &Config, command: &SnapshotCommand, dry_run: bool) -> Result<()> {
+pub fn run(
+    config: &Config,
+    config_path: &Path,
+    command: &SnapshotCommand,
+    dry_run: bool,
+) -> Result<()> {
     match command {
+        SnapshotCommand::List {
+            discourse,
+            dir,
+            format,
+        } => list(
+            &snapshot_directory(config, config_path, dir.as_deref())?,
+            discourse.as_deref(),
+            *format,
+        ),
         SnapshotCommand::Local {
             local_snapshot,
             image,
@@ -670,13 +822,18 @@ pub fn run(config: &Config, command: &SnapshotCommand, dry_run: bool) -> Result<
         SnapshotCommand::Pull {
             discourse,
             local_parent,
+            dir,
             offline,
             live,
             basis,
             format,
         } => pull(
             select_discourse(config, Some(discourse))?,
-            local_parent.as_deref().unwrap_or(Path::new(".")),
+            &snapshot_directory(
+                config,
+                config_path,
+                dir.as_deref().or(local_parent.as_deref()),
+            )?,
             *offline,
             *live,
             basis.as_deref(),

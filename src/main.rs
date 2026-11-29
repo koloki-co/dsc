@@ -2009,7 +2009,9 @@ fn main() -> Result<()> {
         }
 
         Commands::File { command } => commands::file::run(&config, &command, dry_run),
-        Commands::Snapshot { command } => commands::snapshot::run(&config, &command, dry_run),
+        Commands::Snapshot { command } => {
+            commands::snapshot::run(&config, &config_path, &command, dry_run)
+        }
 
         Commands::Completions { .. } | Commands::Man { .. } => {
             unreachable!("dispatched before config resolution")

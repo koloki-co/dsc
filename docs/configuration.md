@@ -26,6 +26,7 @@ All CLI path arguments expand a bare `~` or leading `~/` themselves, including q
 | `DSC_CONFIG` | Absolute or relative path to a `dsc.toml`. Overrides discovery and errors if missing for commands that use configuration. |
 | `DSC_CONFIG_HOME` | Directory containing `dsc.toml`. Defaults to `$XDG_CONFIG_HOME/dsc` -> `~/.config/dsc`. |
 | `XDG_CONFIG_HOME` | Standard XDG base; used when `DSC_CONFIG_HOME` is unset. |
+| `DSC_SNAPSHOT_DIR` | Override the local installation snapshot directory for `snapshot pull` and `snapshot list`. See [snapshot directory precedence](snapshot.md#find-local-snapshots). |
 | `XDG_CONFIG_DIRS` | Standard XDG system list; each entry contributes a `<dir>/dsc/dsc.toml` candidate. |
 
 Run `dsc config` to see env-var state, the active config, and (when discovery applies) the full search order with markers.

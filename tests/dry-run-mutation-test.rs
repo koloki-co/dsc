@@ -1082,6 +1082,7 @@ const NO_SERVER_MUTATION_LEAVES: &[&str] = &[
     "file audit",
     "file pull",
     "snapshot verify",
+    "snapshot list",
     "group info",
     "group list",
     "group members",

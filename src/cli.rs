@@ -775,6 +775,7 @@ Examples:
         command: FileCommand,
     },
     /// Capture and restore offline Discourse Docker installations over SSH.
+    #[command(visible_alias = "snapshots")]
     #[command(
         arg_required_else_help = true,
         after_help = "Examples:
@@ -3479,6 +3480,20 @@ pub enum CompletionCommand {
 
 #[derive(Subcommand)]
 pub enum SnapshotCommand {
+    /// List local installation snapshots, optionally filtered by source forum.
+    #[command(
+        after_help = "Examples:\n  dsc snapshot list\n  dsc snapshots list myforum --format json"
+    )]
+    List {
+        /// Exact source forum name stored in the manifest. Omit to list all.
+        discourse: Option<String>,
+        /// Snapshot directory to inspect, overriding normal path discovery.
+        #[arg(long, short = 'd', value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        dir: Option<PathBuf>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// Boot a disposable local copy and verify HTTP without networking.
     #[command(
         after_help = "Examples:\n  dsc snapshot local ./snapshot --image local-discourse:matching\n  dsc --dry-run snapshot local ./snapshot --image local-discourse:matching"
@@ -3501,9 +3516,12 @@ pub enum SnapshotCommand {
     Pull {
         /// Configured source Discourse.
         discourse: String,
-        /// Existing parent directory (defaults to the current directory).
-        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        /// Override the snapshot directory (same as --dir).
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath, conflicts_with = "dir")]
         local_parent: Option<PathBuf>,
+        /// Snapshot directory to write to, overriding normal path discovery.
+        #[arg(long, short = 'd', value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        dir: Option<PathBuf>,
         /// Confirm the source was cleanly stopped and will remain stopped during capture.
         #[arg(long, short = 'o')]
         offline: bool,

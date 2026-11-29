@@ -168,21 +168,25 @@ esac
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
         let path = std::env::join_paths(
             std::iter::once(self.path("bin"))
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
         )
         .unwrap();
-        Command::new(env!("CARGO_BIN_EXE_dsc"))
-            .current_dir(self.path("local"))
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_dsc"));
+        cmd.current_dir(self.path("local"))
             .arg("--config")
             .arg(self.path("config.toml"))
             .args(args)
             .env("PATH", path)
             .env("FIXTURE", self.root.path())
             .env_remove("DSC_SSH_OPTIONS")
-            .output()
-            .unwrap()
+            .env("DSC_SNAPSHOT_DIR", self.path("local"));
+        cmd
     }
 
     fn pull(&self) -> PathBuf {
@@ -190,6 +194,105 @@ esac
             json(self.run(&["snapshot", "pull", "Koloki Demo", "--offline", "-f", "json"]));
         PathBuf::from(pulled["path"].as_str().unwrap())
     }
+}
+
+#[test]
+fn snapshot_inventory_lists_locally_and_filters_by_manifest_source() {
+    let f = Fixture::new();
+    let bundle = f.pull();
+    fs::create_dir_all(f.path("local/manual/discourse")).unwrap();
+    symlink(&bundle, f.path("local/linked-bundle")).unwrap();
+    let calls = fs::read(f.path("calls")).unwrap();
+    let all = json(f.run(&["snapshots", "list", "-f", "json"]));
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert_eq!(all[0]["path"], bundle.to_str().unwrap());
+    assert_eq!(all[0]["source"], "Koloki Demo");
+    assert_eq!(all[0]["mode"], "offline");
+    assert_eq!(all[1]["mode"], "unmanaged");
+    let filtered = json(f.run(&["snapshot", "list", "Koloki Demo", "-f", "json"]));
+    assert_eq!(filtered, serde_json::json!([all[0]]));
+    let empty = json(f.run(&["snapshot", "list", "retired-forum", "-f", "json"]));
+    assert_eq!(empty, serde_json::json!([]));
+    assert_eq!(fs::read(f.path("calls")).unwrap(), calls);
+}
+
+#[test]
+fn snapshot_directory_precedence_is_shared_and_dry_run_does_not_create_it() {
+    let f = Fixture::new();
+    let config = f.path("config.toml");
+    let mut content = fs::read_to_string(&config).unwrap();
+    content.push_str("\n[snapshot]\ndirectory = 'configured'\n");
+    fs::write(&config, &content).unwrap();
+    let args = ["--dry-run", "snapshot", "pull", "Koloki Demo", "-f", "json"];
+    let parent = |output| {
+        PathBuf::from(json(output)["local"].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(parent(f.run(&args)), f.path("local"));
+    let explicit = f.path("override");
+    let mut override_args = args.to_vec();
+    override_args.extend(["--dir", explicit.to_str().unwrap()]);
+    assert_eq!(parent(f.run(&override_args)), explicit);
+    assert_eq!(
+        parent(
+            f.command(&args)
+                .env_remove("DSC_SNAPSHOT_DIR")
+                .output()
+                .unwrap()
+        ),
+        f.path("configured")
+    );
+    fs::write(&config, content.split("\n[snapshot]").next().unwrap()).unwrap();
+    assert_eq!(
+        parent(
+            f.command(&args)
+                .env_remove("DSC_SNAPSHOT_DIR")
+                .env("XDG_DATA_HOME", f.path("xdg"))
+                .output()
+                .unwrap()
+        ),
+        f.path("xdg/dsc/snapshots")
+    );
+    assert_eq!(
+        parent(
+            f.command(&args)
+                .env_remove("DSC_SNAPSHOT_DIR")
+                .env_remove("XDG_DATA_HOME")
+                .env("HOME", f.path("home"))
+                .output()
+                .unwrap()
+        ),
+        f.path("home/.local/share/dsc/snapshots")
+    );
+    let empty = json(f.run(&[
+        "snapshot",
+        "list",
+        "--dir",
+        explicit.to_str().unwrap(),
+        "-f",
+        "json",
+    ]));
+    assert_eq!(empty, serde_json::json!([]));
+    assert!(
+        !explicit.exists()
+            && !f.path("configured").exists()
+            && !f.path("xdg").exists()
+            && !f.path("home").exists()
+            && !f.path("calls").exists()
+    );
+    json(f.run(&[
+        "snapshot",
+        "pull",
+        "Koloki Demo",
+        "--offline",
+        "--dir",
+        explicit.to_str().unwrap(),
+        "-f",
+        "json",
+    ]));
+    assert_eq!(fs::metadata(explicit).unwrap().mode() & 0o777, 0o700);
 }
 
 fn json(output: Output) -> Value {
