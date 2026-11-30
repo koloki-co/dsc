@@ -251,7 +251,7 @@ Discourse reserves some slugs (`contact`, `about`, …) as system routes; renami
 dsc topic tags <discourse> <topic-id> [<tag>...]
 ```
 
-Sets a topic's **full** tag list atomically, replacing any existing tags (`PUT /t/{id}.json`). Pass no tags to clear all tags. This differs from `topic tag`/`topic untag`, which add or remove a single tag. Supports `--dry-run`.
+Sets a topic's **full** tag list atomically, replacing any existing tags (`PUT /t/{id}.json`). Pass no tags to clear all tags. This differs from `topic tag`/`topic untag`, which add or remove a single tag. Supports `--dry-run`, which reads the topic and prints the current and target lists plus the exact request without sending it (clearing is sent as a single empty `tags[]=` field).
 
 ```bash
 # Initialise tags on a freshly-created topic

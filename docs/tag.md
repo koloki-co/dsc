@@ -83,7 +83,7 @@ Rename a tag, preserving every topic association. Discourse rewrites topic tag l
 
 ```bash
 dsc tag rename myforum old-name new-name        # rename
-dsc -n tag rename myforum old-name new-name     # dry-run
+dsc -n tag rename myforum old-name new-name     # dry-run: prints the exact PUT /tag/old-name.json body
 ```
 
 Aliases: `rn`.

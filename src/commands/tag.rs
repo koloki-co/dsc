@@ -147,8 +147,12 @@ pub fn tag_rename(
 
     if dry_run {
         println!(
-            "[dry-run] would rename tag '{}' -> '{}' on '{}'",
-            old_norm, new_norm, discourse_name
+            "[dry-run] would rename tag '{}' -> '{}' on '{}' (PUT /tag/{}.json {})",
+            old_norm,
+            new_norm,
+            discourse_name,
+            old_norm,
+            crate::api::rename_tag_payload(&new_norm)
         );
         return Ok(());
     }
