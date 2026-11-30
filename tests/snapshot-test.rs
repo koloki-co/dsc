@@ -459,6 +459,33 @@ exec python3 "$@"
 }
 
 #[test]
+fn offline_pull_refuses_uninspectable_tablespaces_and_nested_mounts() {
+    let f = Fixture::new();
+    let args = ["snapshot", "pull", "Koloki Demo", "--offline"];
+    f.script("find", "exit 1");
+    fails(f.run(&args), "could not inspect PostgreSQL tablespaces");
+    fs::remove_file(f.path("bin/find")).unwrap();
+    let external = f.path("source/discourse/shared/standalone/postgres_data/pg_tblspc/external");
+    symlink("/external", &external).unwrap();
+    fails(
+        f.run(&args),
+        "external PostgreSQL tablespaces are unsupported",
+    );
+    fs::remove_file(external).unwrap();
+    f.script(
+        "findmnt",
+        r#"printf '%s\n' "$FIXTURE/source/discourse/shared""#,
+    );
+    fails(f.run(&args), "nested mounts are unsupported");
+    assert_eq!(fs::read_dir(f.path("local")).unwrap().count(), 0);
+    assert!(
+        !fs::read_to_string(f.path("calls"))
+            .unwrap()
+            .contains("download")
+    );
+}
+
+#[test]
 fn local_help_explains_how_to_find_and_load_the_source_app_image() {
     let output = Command::new(env!("CARGO_BIN_EXE_dsc"))
         .args(["snapshot", "local", "--help"])

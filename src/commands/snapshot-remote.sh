@@ -22,9 +22,11 @@ layout() {
         [ -f "$db/PG_VERSION" ] || fail 'not a standard single-container installation'
     if [ "$2" = offline ] && exists "$db/postmaster.pid"; then fail 'PostgreSQL PID file exists; cleanly stop the source'; fi
     [ -d "$db/pg_wal" ] && [ ! -L "$db/pg_wal" ] &&
-        [ -d "$db/pg_tblspc" ] && [ ! -L "$db/pg_tblspc" ] &&
-        [ -z "$(find "$db/pg_tblspc" -mindepth 1 -maxdepth 1 -print -quit)" ] ||
+        [ -d "$db/pg_tblspc" ] && [ ! -L "$db/pg_tblspc" ] ||
         fail 'external PostgreSQL WAL or tablespaces are unsupported'
+    tablespace=$(find "$db/pg_tblspc" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ||
+        fail 'could not inspect PostgreSQL tablespaces'
+    [ -z "$tablespace" ] || fail 'external PostgreSQL tablespaces are unsupported'
 }
 
 source_ready() {
@@ -37,7 +39,11 @@ source_ready() {
         *) fail 'unknown snapshot capture mode' ;;
     esac
     mounts=$(findmnt -rn -o TARGET)
-    if printf '%s\n' "$mounts" | grep -q "^$tree/"; then fail 'nested mounts are unsupported'; fi
+    while IFS= read -r mount; do
+        case "$mount" in "$tree/"*) fail 'nested mounts are unsupported' ;; esac
+    done <<EOF
+$mounts
+EOF
     layout "$tree" "$1"
 }
 
