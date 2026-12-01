@@ -57,6 +57,7 @@ pub use settings::SiteSettingDetail;
 pub use staff_action_logs::{StaffActionLog, StaffActionLogFilter, StaffLogLinkage, StaffLogUser};
 pub use tags::TagGroupInfo;
 pub use tags::TagInfo;
+pub use tags::{rename_tag_payload, topic_tags_payload};
 pub use topics::{DeletedTopicSummary, PmTopicSummary, PostEditOptions, PostInfo};
 pub use upcoming_changes::{UpcomingChange, UpcomingChangeDetail};
 pub use uploads::UploadInfo;

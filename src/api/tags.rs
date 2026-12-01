@@ -191,7 +191,7 @@ impl DiscourseClient {
     /// in-place.
     pub fn rename_tag(&self, old_name: &str, new_name: &str) -> Result<()> {
         let path = format!("/tag/{}.json", old_name);
-        let payload = serde_json::json!({ "tag": { "id": new_name } });
+        let payload = rename_tag_payload(new_name);
         let response = self.send_retrying(|| Ok(self.put(&path)?.json(&payload)))?;
         let status = response.status();
         let text = response
@@ -236,13 +236,7 @@ impl DiscourseClient {
     /// Replace the full tag list on a topic. Returns the resulting tag set.
     pub fn set_topic_tags(&self, topic_id: u64, tags: &[String]) -> Result<Vec<String>> {
         let path = format!("/t/{}.json", topic_id);
-        let payload: Vec<(&str, &str)> = if tags.is_empty() {
-            // Discourse needs at least one form field to clear tags;
-            // sending an empty `tags[]` removes them all.
-            vec![("tags[]", "")]
-        } else {
-            tags.iter().map(|t| ("tags[]", t.as_str())).collect()
-        };
+        let payload = topic_tags_payload(tags);
         let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
         let status = response.status();
         let text = response
@@ -254,6 +248,25 @@ impl DiscourseClient {
         // Confirm the post-update state by re-reading the topic; the PUT response
         // shape is awkward to depend on across versions.
         self.fetch_topic_tags(topic_id)
+    }
+}
+
+/// JSON body for `PUT /tag/{old}.json` that renames the existing tag record
+/// in place (so every topic association is kept). Shared with the
+/// `tag rename --dry-run` plan, which prints exactly this body.
+pub fn rename_tag_payload(new_name: &str) -> serde_json::Value {
+    serde_json::json!({ "tag": { "id": new_name } })
+}
+
+/// Form body for `PUT /t/{id}.json` that replaces a topic's whole tag list.
+/// Discourse needs at least one form field to clear tags, so an empty list is
+/// sent as a single empty `tags[]`, which removes them all. Shared with the
+/// `topic tags --dry-run` plan, which prints exactly these fields.
+pub fn topic_tags_payload(tags: &[String]) -> Vec<(&'static str, &str)> {
+    if tags.is_empty() {
+        vec![("tags[]", "")]
+    } else {
+        tags.iter().map(|t| ("tags[]", t.as_str())).collect()
     }
 }
 

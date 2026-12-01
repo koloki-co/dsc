@@ -358,6 +358,26 @@ fn move_topic_json(category_id: u64) -> String {
 /// PUT - always plans from the frozen starting state.
 const STATUS_TOPICS: &[(u64, bool)] = &[(707, false), (708, true)];
 
+/// `topic tags` fixture: topic 909 starts tagged `bug`, `ops`. Its re-read
+/// reports the list a real `PUT /t/909.json` last set (`Recorder::topic_tags`),
+/// so the real run's success line reflects the write, while the dry-run -
+/// which sends no PUT - always plans from the frozen starting list.
+const TAGS_TOPIC_ID: u64 = 909;
+const TAGS_TOPIC_START: &[&str] = &["bug", "ops"];
+
+fn tags_topic_json(tags: &[String]) -> String {
+    serde_json::json!({
+        "id": TAGS_TOPIC_ID,
+        "title": "Tagged topic",
+        "slug": "tagged-topic",
+        "category_id": 4,
+        "tags": tags,
+        "posts_count": 1,
+        "post_stream": {"posts": []},
+    })
+    .to_string()
+}
+
 fn status_topic_json(topic_id: u64, closed: bool) -> String {
     format!(
         r#"{{"id":{topic_id},"title":"Status topic {topic_id}","slug":"status-topic-{topic_id}","category_id":4,"closed":{closed},"archived":false,"posts_count":2,"post_stream":{{"posts":[]}}}}"#
@@ -386,6 +406,8 @@ struct Recorder {
     /// The `closed` state a real `topic close`/`reopen` run last set, per
     /// status-fixture topic ID.
     topic_closed: BTreeMap<u64, bool>,
+    /// The tag list a real `topic tags` run last sent for topic 909.
+    topic_tags: Option<Vec<String>>,
 }
 
 fn start_mock(recorder: Arc<Mutex<Recorder>>) -> String {
@@ -688,6 +710,45 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .puts
             .push((format!("PUT {path}"), fields.join("&")));
         ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+    } else if method == "GET" && path == format!("/t/{TAGS_TOPIC_ID}.json") {
+        let tags = recorder
+            .lock()
+            .expect("recorder lock")
+            .topic_tags
+            .clone()
+            .unwrap_or_else(|| TAGS_TOPIC_START.iter().map(|t| t.to_string()).collect());
+        ("HTTP/1.1 200 OK", tags_topic_json(&tags))
+    } else if method == "PUT" && path == format!("/t/{TAGS_TOPIC_ID}.json") {
+        // `topic tags`: recorded as `PUT <path> -> <every sent form key=value,
+        // in wire order>`. Order is kept (Discourse stores the list as sent)
+        // and repeated `tags[]` keys are kept, so a dropped, extra, reordered
+        // or unplanned field (title, category) fails the comparison.
+        let fields: Vec<String> = body
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                let key = urlencoding_decode(key)
+                    .replace("%5B", "[")
+                    .replace("%5D", "]");
+                format!("{key}={}", form_field(&format!("k={value}"), "k"))
+            })
+            .collect();
+        let sent: Vec<String> = fields
+            .iter()
+            .filter_map(|field| field.strip_prefix("tags[]="))
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect();
+        let mut recorder = recorder.lock().expect("recorder lock");
+        recorder.topic_tags = Some(sent);
+        recorder
+            .puts
+            .push((format!("PUT {path}"), fields.join("&")));
+        (
+            "HTTP/1.1 200 OK",
+            format!(r#"{{"basic_topic":{{"id":{TAGS_TOPIC_ID}}}}}"#),
+        )
     } else if method == "GET" && path == format!("/t/{MOVE_TOPIC_ID}.json") {
         let category = recorder
             .lock()
@@ -789,7 +850,15 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .and_then(|p| p.strip_suffix(".json"))
             .unwrap_or_default();
         let payload: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-        if let Some(desc) = payload["tag"]["description"].as_str() {
+        if payload["tag"].get("id").is_some() {
+            // `tag rename`: recorded as `PUT <path> -> <whole JSON body>`, so
+            // any key beyond the planned body fails the comparison.
+            recorder
+                .lock()
+                .expect("recorder lock")
+                .puts
+                .push((format!("PUT {path}"), payload.to_string()));
+        } else if let Some(desc) = payload["tag"]["description"].as_str() {
             recorder
                 .lock()
                 .expect("recorder lock")
@@ -2292,5 +2361,141 @@ fn topic_close_and_reopen_already_in_target_state_plan_and_send_nothing() {
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "a topic already in the target state must receive no request"
+    );
+}
+
+/// Parse `dsc topic tags`'s `[dry-run] <forum>: would set tags on topic <id>:
+/// [<from>] → [<to>] (PUT <path> <k=v> <k=v>)` line into
+/// `PUT <path> -> <k=v&k=v, in printed order>`, matching how the mock records
+/// the real run's `PUT /t/:id.json` form body.
+fn parse_topic_tags_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter(|line| line.contains(": would set tags on topic "))
+        .filter_map(|line| {
+            let (_, request) = line.trim_end().rsplit_once(" (PUT ")?;
+            let request = request.strip_suffix(')')?;
+            let mut parts = request.split(' ');
+            let path = parts.next()?;
+            let fields: Vec<&str> = parts.collect();
+            Some((format!("PUT {path}"), fields.join("&")))
+        })
+        .collect()
+}
+
+#[test]
+fn topic_tags_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // Replacing the list, and clearing it: the clear case sends one empty
+    // `tags[]` field rather than no field, which the plan must state too.
+    for (tags, expected_form, expected_to) in [
+        (
+            &["ops", "urgent"][..],
+            "tags[]=ops&tags[]=urgent",
+            "[ops, urgent]",
+        ),
+        (&[][..], "tags[]=", "[]"),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+
+        let mut dry_args = vec!["--dry-run", "topic", "tags", "mock", "909"];
+        dry_args.extend_from_slice(tags);
+        let mut real_args = vec!["topic", "tags", "mock", "909"];
+        real_args.extend_from_slice(tags);
+
+        let dry_run = run_dsc(&dry_args, &config_path);
+        let dry_stdout = String::from_utf8_lossy(&dry_run.stdout);
+        assert!(
+            dry_stdout.contains(&format!("[bug, ops] → {expected_to}")),
+            "the plan must name the frozen current list and the target list: {dry_stdout}"
+        );
+
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &dry_args,
+            &real_args,
+            parse_topic_tags_planned_changes,
+            &BTreeMap::from([("PUT /t/909.json".to_string(), expected_form.to_string())]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `topic tags {tags:?}` run must send exactly one PUT"
+        );
+    }
+}
+
+/// Parse `dsc tag rename`'s `[dry-run] would rename tag '<old>' -> '<new>' on
+/// '<forum>' (PUT <path> <json>)` line into `PUT <path> -> <json>`, matching
+/// how the mock records the real run's `PUT /tag/:old.json` body.
+fn parse_tag_rename_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter(|line| line.starts_with("[dry-run] would rename tag "))
+        .filter_map(|line| {
+            let (_, request) = line.trim_end().split_once(" (PUT ")?;
+            let request = request.strip_suffix(')')?;
+            let (path, body) = request.split_once(' ')?;
+            let body: serde_json::Value = serde_json::from_str(body).ok()?;
+            Some((format!("PUT {path}"), body.to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn tag_rename_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // The rename must target the OLD tag's own URL and name only the new
+    // slug: the plan's stated request must be exactly the one PUT sent.
+    assert_dry_run_plan_matches_real_run(
+        &config_path,
+        &recorder,
+        &["--dry-run", "tag", "rename", "mock", "tag_a", "tag_renamed"],
+        &["tag", "rename", "mock", "tag_a", "tag_renamed"],
+        parse_tag_rename_planned_changes,
+        &BTreeMap::from([(
+            "PUT /tag/tag_a.json".to_string(),
+            r#"{"tag":{"id":"tag_renamed"}}"#.to_string(),
+        )]),
+    );
+    assert_eq!(
+        recorder.lock().expect("recorder lock").puts.len(),
+        1,
+        "the real `tag rename` run must send exactly one PUT"
+    );
+}
+
+#[test]
+fn tag_rename_onto_an_existing_tag_is_refused_identically_by_plan_and_real_run() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // `tag_b` already exists in the frozen listing, so a rename onto it
+    // would merge: both phases must refuse before planning or sending.
+    for args in [
+        &["--dry-run", "tag", "rename", "mock", "tag_a", "tag_b"][..],
+        &["tag", "rename", "mock", "tag_a", "tag_b"][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(!output.status.success(), "{args:?} must refuse a merge");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("already exists"), "{args:?}: {stderr}");
+        assert!(
+            parse_tag_rename_planned_changes(&String::from_utf8_lossy(&output.stdout)).is_empty(),
+            "{args:?} must not plan a rename"
+        );
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "a rename onto an existing tag must send no request"
     );
 }
