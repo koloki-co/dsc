@@ -5,7 +5,49 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
-## [0.25.0] - 2026-11-27
+## [0.26.0] - 2026-12-01
+
+### Bug fixes
+
+- **install**: Guard the RootlessKit APT hook and list its files (R86) ([d4c6e07](https://github.com/koloki-co/dsc/commit/d4c6e07d0a6530e62d8f0b5e247d48d62361ea35))
+
+- **install**: Preserve RootlessKit privileged ports across reboot ([38ba872](https://github.com/koloki-co/dsc/commit/38ba8721525efa8579307cd326915df27e45d6d5))
+
+- **snapshot**: Make the commands usable from their help alone ([4c9bb9f](https://github.com/koloki-co/dsc/commit/4c9bb9f3f534de64155cf3a311832007160deffe))
+
+- **snapshot**: Fail closed when checking PostgreSQL storage ([83875e3](https://github.com/koloki-co/dsc/commit/83875e37b9f5b9f23bdcac944d67088e8aae4d09))
+
+- **snapshot**: Explain how to obtain the local restore image ([41fc285](https://github.com/koloki-co/dsc/commit/41fc2853b9a6031b315459738072fdf03a28eb37))
+
+### Documentation
+
+- **boards**: Specify custom board setup (R96) ([e89e26d](https://github.com/koloki-co/dsc/commit/e89e26d3dd2ac46a618fe38de002b70cc0d78e23))
+
+- List installation snapshots in the README and reference docs ([8514fe2](https://github.com/koloki-co/dsc/commit/8514fe2fccff1bc06e208c71ec1b381e7667352b))
+
+- **snapshot**: Compare stopped copy with live seeding ([4acbecf](https://github.com/koloki-co/dsc/commit/4acbecffe4e77148034204f07bb08f6662d6787c))
+
+- **snapshot**: Record direct rsync field trial ([c5fa17b](https://github.com/koloki-co/dsc/commit/c5fa17b38c09ad862aca29dea7f7279989e2fa1e))
+
+### Features
+
+- **snapshot**: Discover and list local snapshots ([332ec22](https://github.com/koloki-co/dsc/commit/332ec22777c8ab7235f63c7cb4a037583b6a8d68))
+
+- **snapshot**: Seed offline transfers with live captures (R95) ([3a8c210](https://github.com/koloki-co/dsc/commit/3a8c21076885b819c73f47d80bccec6759f1e787))
+
+- **snapshot**: Rehearse restores in isolated local Docker (R94) ([66f97b9](https://github.com/koloki-co/dsc/commit/66f97b9fbfdd2753fd77d2ce2b301151c12841a7))
+
+- **snapshot**: Migrate offline Discourse installations (R93) ([76a294a](https://github.com/koloki-co/dsc/commit/76a294ae2c10dddd407d0671dd68b6ba04f953f8))
+
+- **palette**: Write snapshot provenance header on pull (R71) ([130a8fc](https://github.com/koloki-co/dsc/commit/130a8fc20c097b5464042b4a14aa8b02c0fa2f2d))
+
+### Tests
+
+- **tag**: Check topic tags and tag rename dry-run plans against the real run (R73) ([e6368a5](https://github.com/koloki-co/dsc/commit/e6368a572e653fcfbfce5c3fe6b63eda81b42522))
+
+- **topic**: Check topic close/reopen dry-run plans against the real run (R73) ([b078a92](https://github.com/koloki-co/dsc/commit/b078a929d998f36a8e8499c7465d166c6d883fba))
+
+## [0.25.0] - 2026-11-28
 
 ### Bug fixes
 
