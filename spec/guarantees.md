@@ -27,6 +27,7 @@ Each guarantee below is phrased as a promise to someone running `dsc`, not as an
 | Guarantee | Enforced by |
 |---|---|
 | `dsc completions`, `dsc man`, and bare `dsc version` never resolve or require configuration, even when none is discoverable | `tests/config-free-generation-test.rs::generation_commands_do_not_resolve_config` |
+| `dsc board templates`, `dsc snapshot verify` and `dsc snapshot local` run without loading configuration, even when an explicit `--config` file is missing | `tests/board-test.rs::board_templates_are_offline_and_list_the_standard_columns`; `tests/snapshot-test.rs::pull_verify_and_fresh_install_preserve_the_tree_and_its_metadata` (verify) and `local_rehearsal_is_config_free_and_cleans_up_only_its_own_container` |
 
 ## Config discovery and selection
 

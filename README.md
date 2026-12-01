@@ -45,7 +45,7 @@ A glance at where `dsc` is, so you can tell whether it covers your use case befo
 | **Discourse AI** | safe non-secret list / show of LLM definitions | reviewable definition sync, recipes, and explicitly authorised synthetic provider tests |
 | **Themes & palettes** | list / install / remove / pull / push / duplicate / show; component settings and fields; assets; enable / disable; attach / detach; colour palettes; remote update | — |
 | **Users & access** | list / info / find-by-email, suspend / silence, promote / demote, group membership, activity export, create, password reset, email change; invites; private messages; API keys; **one-shot SAR / GDPR export** | scoped API keys; deterministic Chat archival for SAR inclusion |
-| **Backups, emoji, uploads** | backup create / list / pull / push / restore, fleet backup creation and S3 health/setup, bulk emoji, file upload | S3 key rotation and retention |
+| **Backups, emoji, uploads** | backup create / list / pull / push / restore, fleet backup creation and S3 health/setup; installation snapshots over rsync (pull / list / verify, fresh-host push, network-isolated local boot check); bulk emoji, file upload | S3 key rotation and retention; automated two-pass snapshot capture |
 | **Fleet (multi-install)** | one config for N forums, tag filtering, write/audit settings, update-all over SSH, cross-forum search and user lookup, backup fan-out | aggregate reports |
 | **Server lifecycle** | `harden` a fresh box, stages 1-2 (new sudo user, pubkey auth, sshd lockdown to a non-standard port); one-shot `install` on a hardened box (clone discourse_docker, render app.yml, bootstrap + start, poll for a live site, record in dsc.toml); `update` over SSH with skip-if-current | `harden` stage 3 - firewall, Docker, swap, fail2ban (config keys wired, SSH execution pending); `install --image`/`--bootstrap-admin` |
 | **Reporting** | analytics snapshot (growth / activity / health); single raw admin report by id; saved Data Explorer query inspection/execution; `log staff` audit-trail inspection | aggregate/cross-forum reports, notifications |
@@ -162,7 +162,7 @@ dsc update myforum
   - [import](docs/import.md) — import installs from file or stdin
   - [update](docs/update.md) — run OS and Discourse updates over SSH
   - [file](docs/file.md) — checksum-verified audit/push of a file to hosts over SSH
-  - [snapshot](docs/snapshot.md) - capture a stopped installation over SSH and restore it to a fresh host
+  - [snapshot](docs/snapshot.md) - capture, list and verify installation snapshots over SSH, and restore them to a fresh host
   - [search](docs/search.md) — search topics on a Discourse
   - [analytics](docs/analytics.md) — community-health snapshot (growth, activity, health)
   - [report](docs/report.md) — fetch a single raw Discourse admin report by id
