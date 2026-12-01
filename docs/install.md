@@ -41,6 +41,17 @@ dsc install <name> --host <host>
 
 Every step is written to be safely re-run: cloning is skipped if `/var/discourse` already exists (pulled instead), the `app.yml` write is a plain overwrite (not a diff — this is a from-zero bootstrap, not a declarative sync), and `launcher bootstrap`/`start` are themselves idempotent on the Discourse side. If `dsc install` fails partway through, fix the underlying problem and run the same command again.
 
+## RootlessKit reboot protection
+
+A Docker package upgrade replaces `/usr/bin/rootlesskit` and drops its `cap_net_bind_service` capability, so after the next reboot the rootless daemon cannot publish ports 80 and 443. Step 1 writes four root-owned files to prevent that. It writes each only when absent and refuses to overwrite a different existing file:
+
+- `/usr/local/sbin/dsc-rootlesskit-ports` checks that `/usr/bin/rootlesskit` is the unmodified, package-owned binary, and sets `cap_net_bind_service=ep` only when it has no capabilities.
+- `/etc/systemd/system/dsc-rootlesskit-ports.service` runs that check once at boot.
+- `/etc/systemd/system/user@<uid>.service.d/90-dsc-rootlesskit-ports.conf` runs the check before the SSH user's systemd manager, and so before rootless Docker starts.
+- `/etc/apt/apt.conf.d/80-dsc-rootlesskit-ports` runs the check after each package transaction, while the helper exists.
+
+To remove the protection, delete the APT file first, then the other three, and run `sudo systemctl daemon-reload`. The capability already on the binary stays until the next upgrade replaces it.
+
 ## Prerequisites
 
 `dsc install` assumes a `dsc harden`-prepared box: a non-root sudo user with NOPASSWD sudo, and **rootless Docker** already installed and working for that user. Stage 3 of `dsc harden` (which will install Docker as part of hardening) is not yet shipped — see [harden](harden.md) — so for now, install Docker yourself first:

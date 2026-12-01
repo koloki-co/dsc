@@ -1,5 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+//
 // SPDX-License-Identifier: GPL-2.0-or-later
+
+//! RootlessKit privileged-port safeguard (R86). A Docker package upgrade
+//! replaces `/usr/bin/rootlesskit` and drops `cap_net_bind_service`, so a
+//! rootless forum cannot bind 80/443 after the next reboot. `dsc install`
+//! fits a root-owned helper that restores only that capability, run by an
+//! APT hook and by a boot check ordered before the user's systemd manager.
 
 const INSTALL: &str = include_str!("rootlesskit-ports/install.sh");
 const ENSURE: &str = include_str!("rootlesskit-ports/ensure.sh");
@@ -38,7 +45,9 @@ mod tests {
             assert!(child.wait().unwrap().success());
         }
         assert!(command.contains("After=dsc-rootlesskit-ports.service"));
-        assert!(command.contains("DPkg::Post-Invoke"));
+        assert!(command.contains(
+            r#"DPkg::Post-Invoke { "if [ -x /usr/local/sbin/dsc-rootlesskit-ports ]; then"#
+        ));
         assert!(!command.contains("systemctl restart"));
     }
 }

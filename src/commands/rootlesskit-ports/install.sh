@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+#
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 umask 077
 
-[ "$(id -u)" = 0 ] || exit 1
+[ "$(id -u)" = 0 ] || { echo 'RootlessKit ports: must run as root' >&2; exit 1; }
 uid=$1
 case "$uid" in ''|0|*[!0-9]*) echo 'Expected a non-root Docker user UID' >&2; exit 1 ;; esac
-getent passwd "$uid" >/dev/null
+getent passwd "$uid" >/dev/null || { echo "RootlessKit ports: no account has UID $uid" >&2; exit 1; }
 
 helper=/usr/local/sbin/dsc-rootlesskit-ports
 unit=/etc/systemd/system/dsc-rootlesskit-ports.service
@@ -37,8 +38,9 @@ Wants=dsc-rootlesskit-ports.service
 After=dsc-rootlesskit-ports.service
 DSC_ROOTLESSKIT_DROPIN
 
+# Guarded like Ubuntu's own hooks: deleting the helper must not break APT.
 cat > "$tmp/apt" <<'DSC_ROOTLESSKIT_APT'
-DPkg::Post-Invoke { "/usr/local/sbin/dsc-rootlesskit-ports --apt"; };
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/dsc-rootlesskit-ports ]; then /usr/local/sbin/dsc-rootlesskit-ports --apt; fi"; };
 DSC_ROOTLESSKIT_APT
 
 check_dir() {
