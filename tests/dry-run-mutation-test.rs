@@ -616,6 +616,17 @@ const CASES: &[Case] = &[
         false,
     ),
     ("backup setup-s3", &["backup", "setup-s3", "mock"], true),
+    ("snapshot pull", &["snapshot", "pull", "mock"], true),
+    (
+        "snapshot local",
+        &["snapshot", "local", "BODY", "--image", "fixture:local"],
+        false,
+    ),
+    (
+        "snapshot push",
+        &["snapshot", "push", "mock", "BODY"],
+        false,
+    ),
     (
         "file push",
         &["file", "push", "mock", "BODY", "/remote/path.sh"],
@@ -1070,6 +1081,8 @@ const NO_SERVER_MUTATION_LEAVES: &[&str] = &[
     "explorer show",
     "file audit",
     "file pull",
+    "snapshot verify",
+    "snapshot list",
     "group info",
     "group list",
     "group members",

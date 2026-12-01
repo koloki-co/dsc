@@ -48,6 +48,15 @@ pub struct Config {
     pub harden: HardenConfig,
     #[serde(default, skip_serializing_if = "TemplateConfig::is_empty")]
     pub template: TemplateConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotConfig>,
+}
+
+/// Local installation snapshot settings in `[snapshot]`.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotConfig {
+    pub directory: PathBuf,
 }
 
 /// `[template]` section of `dsc.toml`: global variables available to
@@ -614,6 +623,9 @@ mod tests {
             template: TemplateConfig {
                 vars: template_vars,
             },
+            snapshot: Some(SnapshotConfig {
+                directory: PathBuf::from("snapshots"),
+            }),
         };
         save_config(&path, &config).unwrap();
         let written = fs::read_to_string(&path).unwrap();
@@ -623,6 +635,8 @@ mod tests {
         assert!(written.contains(r#"organisation = "Koloki""#));
         assert!(written.contains("[discourse.template]"));
         assert!(written.contains(r#"region = "EU""#));
+        assert!(written.contains("[snapshot]"));
+        assert!(written.contains(r#"directory = "snapshots""#));
     }
 
     #[test]

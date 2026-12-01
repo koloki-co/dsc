@@ -37,6 +37,8 @@ pub mod report;
 pub mod sar;
 pub mod search;
 pub mod setting;
+pub mod snapshot;
+pub mod snapshot_local;
 pub(crate) mod ssh;
 pub mod tag;
 pub mod theme;

@@ -774,6 +774,19 @@ Examples:
         #[command(subcommand)]
         command: FileCommand,
     },
+    /// Capture, list, verify and restore Discourse Docker installations over SSH.
+    #[command(visible_alias = "snapshots")]
+    #[command(
+        arg_required_else_help = true,
+        after_help = "Examples:
+  dsc snapshot pull myforum --offline
+  dsc snapshot list
+  dsc --dry-run snapshot push newhost ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z"
+    )]
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCommand,
+    },
 }
 
 impl Commands {
@@ -3463,6 +3476,133 @@ pub enum CompletionCommand {
             value_hint = ValueHint::DirPath
         )]
         dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SnapshotCommand {
+    /// List local installation snapshots, optionally filtered by source forum.
+    #[command(
+        after_help = "Examples:\n  dsc snapshot list\n  dsc snapshots list myforum --format json"
+    )]
+    List {
+        /// Exact source forum name stored in the manifest. Omit to list all.
+        discourse: Option<String>,
+        /// Snapshot directory to inspect, overriding normal path discovery.
+        #[arg(long, short = 'd', value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        dir: Option<PathBuf>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Check that a snapshot boots, in a disposable container without networking.
+    #[command(after_help = r#"What this checks:
+  Boots the snapshot's data in a throwaway local container with networking
+  disabled, using the app image the source forum was running, and checks
+  that Discourse answers /srv/status. It is not a migration test: for that,
+  push the snapshot to a disposable host and run ./launcher rebuild app.
+
+Which image:
+  Capture records the image ID of the source's app container, and this
+  command boots that image unless you pass --image. The snapshot does not
+  contain the image itself. If it is not in local Docker, DSC stops before
+  creating anything and prints the command that copies it from the source:
+    ssh SOURCE_HOST 'sudo -n docker image save IMAGE_ID' |
+      docker -H unix:///var/run/docker.sock image load
+  The source host must still have the image, so copy it before you rebuild,
+  clean up or decommission the source. Pass --image to boot another
+  compatible image, for example when Docker loads it under a different ID
+  or the source had no app container at capture.
+
+  Needs Linux and access to /var/run/docker.sock. The image must match the
+  snapshot's architecture, PostgreSQL major version, Discourse revision and
+  plugins. DSC never pulls or builds an image. Dry-run shows the image and
+  requirements without contacting Docker.
+
+Examples:
+  dsc snapshot list myforum
+  dsc --dry-run snapshot local ./myforum-20261129T105317.123456789Z
+  dsc snapshot local ./myforum-20261129T105317.123456789Z
+  dsc snapshot local ./myforum-20261129T105317.123456789Z --image IMAGE_ID"#)]
+    Local {
+        /// Offline DSC snapshot directory containing manifest.json and tree.tar (not an unmanaged rsync copy).
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_snapshot: PathBuf,
+        /// Boot this local image (ID or repo:tag) instead of the app image recorded at capture.
+        #[arg(long, short = 'i', value_name = "IMAGE")]
+        image: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Capture a stopped installation or make a rough live copy.
+    #[command(after_help = r#"Capture modes:
+  --offline  Restorable copy. Stop the forum cleanly first and keep it
+             stopped until DSC prints "Offline capture sealed".
+  --live     Rough copy while the forum keeps running; it cannot be
+             restored. Pass it as --basis to a later --offline capture so
+             rsync reuses matching data and downloads less.
+
+Each capture creates a new directory named after the forum and the UTC
+time. It goes in the first of --dir, $DSC_SNAPSHOT_DIR, [snapshot].directory
+in dsc.toml, or $XDG_DATA_HOME/dsc/snapshots (default
+~/.local/share/dsc/snapshots). `dsc snapshot list` shows what is there.
+
+Examples:
+  dsc snapshot pull myforum --live
+  dsc snapshot pull myforum --offline --basis ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
+  dsc snapshot pull myforum --offline --dir ~/private/snapshots"#)]
+    Pull {
+        /// Configured source Discourse.
+        discourse: String,
+        /// Snapshot directory to write to, overriding normal path discovery.
+        #[arg(long, short = 'd', value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        dir: Option<PathBuf>,
+        /// Confirm the source was cleanly stopped and will remain stopped during capture.
+        #[arg(long, short = 'o')]
+        offline: bool,
+        /// Capture a running source. The result cannot be restored.
+        #[arg(long, short = 'l', conflicts_with = "offline")]
+        live: bool,
+        /// Reuse a previous snapshot of this forum as an rsync basis without changing it.
+        #[arg(long, short = 'b', requires = "offline", value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        basis: Option<PathBuf>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Install a trusted snapshot on a fresh host. Never overwrite or start Discourse.
+    #[command(after_help = r#"After installing:
+  Discourse stays stopped. On the target, review
+  /var/discourse/containers/app.yml (hostname, mail and external services),
+  then build and start it:
+    cd /var/discourse && sudo ./launcher rebuild app
+
+Examples:
+  dsc --dry-run snapshot push newhost ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
+  dsc snapshot push newhost ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z --yes"#)]
+    Push {
+        /// Configured destination Discourse.
+        discourse: String,
+        /// Offline snapshot directory from `dsc snapshot pull --offline` (see `dsc snapshot list`).
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_snapshot: PathBuf,
+        /// Confirm installation on the selected fresh host.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Check the manifest and archive checksum offline.
+    #[command(after_help = "Examples:\n  dsc snapshot verify ./snapshot --format json")]
+    Verify {
+        /// Local snapshot directory.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::DirPath)]
+        local_snapshot: PathBuf,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
     },
 }
 

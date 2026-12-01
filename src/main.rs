@@ -124,6 +124,28 @@ fn main() -> Result<()> {
         Commands::Board {
             command: BoardCommand::Templates { format },
         } => return commands::board::board_templates(format),
+        Commands::Snapshot {
+            command:
+                SnapshotCommand::Verify {
+                    local_snapshot,
+                    format,
+                },
+        } => return commands::snapshot::verify(&local_snapshot, format),
+        Commands::Snapshot {
+            command:
+                SnapshotCommand::Local {
+                    local_snapshot,
+                    image,
+                    format,
+                },
+        } => {
+            return commands::snapshot_local::run(
+                &local_snapshot,
+                image.as_deref(),
+                format,
+                cli.dry_run,
+            );
+        }
         Commands::Version {
             discourse: None,
             all: false,
@@ -1994,6 +2016,9 @@ fn main() -> Result<()> {
         }
 
         Commands::File { command } => commands::file::run(&config, &command, dry_run),
+        Commands::Snapshot { command } => {
+            commands::snapshot::run(&config, &config_path, &command, dry_run)
+        }
 
         Commands::Completions { .. } | Commands::Man { .. } => {
             unreachable!("dispatched before config resolution")

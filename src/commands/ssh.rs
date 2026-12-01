@@ -84,8 +84,17 @@ pub(crate) fn run_ssh_capture(
     stdout_cap: usize,
 ) -> Result<(Vec<u8>, String)> {
     let mut ssh = build_ssh_command(target, &[])?;
-    ssh.arg(command)
-        .stdin(Stdio::null())
+    ssh.arg(command);
+    run_ssh_capture_command(ssh, target, stdout_cap)
+}
+
+/// Capture a prebuilt SSH command when the caller must select a port.
+pub(crate) fn run_ssh_capture_command(
+    mut ssh: Command,
+    target: &str,
+    stdout_cap: usize,
+) -> Result<(Vec<u8>, String)> {
+    ssh.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -110,6 +119,9 @@ pub(crate) fn run_ssh_capture(
         .read_to_end(&mut stdout_buf)
         .with_context(|| format!("reading stdout from {target}"))?;
     if stdout_buf.len() > stdout_cap {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stderr_handle.join();
         return Err(anyhow!(
             "remote stdout exceeded {stdout_cap} bytes on {target}"
         ));
