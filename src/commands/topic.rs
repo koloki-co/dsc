@@ -866,12 +866,18 @@ pub fn topic_tags(
     let current = client.fetch_topic_tags(topic_id)?;
 
     if dry_run {
+        let form: Vec<String> = crate::api::topic_tags_payload(tags)
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
         println!(
-            "[dry-run] {}: would set tags on topic {}: [{}] → [{}]",
+            "[dry-run] {}: would set tags on topic {}: [{}] → [{}] (PUT /t/{}.json {})",
             discourse.name,
             topic_id,
             current.join(", "),
-            tags.join(", ")
+            tags.join(", "),
+            topic_id,
+            form.join(" ")
         );
         return Ok(());
     }
