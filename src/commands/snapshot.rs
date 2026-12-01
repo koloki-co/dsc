@@ -48,13 +48,17 @@ pub(super) struct Manifest {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture_mode: Option<CaptureMode>,
-    source: String,
+    pub(super) source: String,
     captured_at: DateTime<Utc>,
     exporter_version: String,
     docker_mode: String,
     pub(super) architecture: String,
     launcher_commit: String,
     pub(super) postgres_major: String,
+    /// Image ID of the source `app` container at capture. Absent when no
+    /// such container existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) app_image: Option<String>,
     archive_bytes: u64,
     sha256: String,
 }
@@ -88,13 +92,10 @@ impl Manifest {
             self.postgres_major.parse::<u32>().is_ok_and(|v| v >= 10),
             "invalid PostgreSQL major version"
         );
+        ensure!(is_lower_hex(&self.sha256, 64), "invalid archive SHA-256");
         ensure!(
-            self.sha256.len() == 64
-                && self
-                    .sha256
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "invalid archive SHA-256"
+            self.app_image.as_deref().is_none_or(is_image_id),
+            "invalid source app image ID"
         );
         ensure!(self.archive_bytes > 0, "empty snapshot archive");
         Ok(())
@@ -107,6 +108,21 @@ impl Manifest {
         );
         Ok(())
     }
+}
+
+fn is_lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A Docker image ID as `docker inspect` reports it: `sha256:` and 64
+/// lower-case hex digits.
+fn is_image_id(value: &str) -> bool {
+    value
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| is_lower_hex(hex, 64))
 }
 
 fn safe_token(value: &str) -> bool {
@@ -640,9 +656,16 @@ fn pull(
             eprintln!("Capturing {} installation on {}", mode.as_str(), site.name);
             let response = host.remote("capture", &[&spool, mode.as_str()])?;
             let lines: Vec<_> = response.lines().collect();
-            let [arch, commit, postgres, digest] = lines.as_slice() else {
+            let [arch, commit, postgres, digest, app_image] = lines.as_slice() else {
                 bail!("invalid snapshot capture metadata");
             };
+            let app_image = is_image_id(app_image).then(|| app_image.to_string());
+            if app_image.is_none() {
+                eprintln!(
+                    "warning: no app container image found on {}; `snapshot local` will need --image",
+                    host.host
+                );
+            }
             if offline {
                 eprintln!(
                     "Offline capture sealed; you may restart the source while the download continues."
@@ -670,6 +693,7 @@ fn pull(
                 architecture: (*arch).into(),
                 launcher_commit: (*commit).into(),
                 postgres_major: (*postgres).into(),
+                app_image,
                 archive_bytes,
                 sha256,
             };
@@ -818,10 +842,9 @@ pub fn run(
             local_snapshot,
             image,
             format,
-        } => super::snapshot_local::run(local_snapshot, image, *format, dry_run),
+        } => super::snapshot_local::run(local_snapshot, image.as_deref(), *format, dry_run),
         SnapshotCommand::Pull {
             discourse,
-            local_parent,
             dir,
             offline,
             live,
@@ -829,11 +852,7 @@ pub fn run(
             format,
         } => pull(
             select_discourse(config, Some(discourse))?,
-            &snapshot_directory(
-                config,
-                config_path,
-                dir.as_deref().or(local_parent.as_deref()),
-            )?,
+            &snapshot_directory(config, config_path, dir.as_deref())?,
             *offline,
             *live,
             basis.as_deref(),

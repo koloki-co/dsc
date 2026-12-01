@@ -138,7 +138,14 @@ fn main() -> Result<()> {
                     image,
                     format,
                 },
-        } => return commands::snapshot_local::run(&local_snapshot, &image, format, cli.dry_run),
+        } => {
+            return commands::snapshot_local::run(
+                &local_snapshot,
+                image.as_deref(),
+                format,
+                cli.dry_run,
+            );
+        }
         Commands::Version {
             discourse: None,
             all: false,

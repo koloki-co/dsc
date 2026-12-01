@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+#
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 set -eu
@@ -65,6 +66,10 @@ case "$action" in
         arch=$(uname -m)
         commit=$(git -c "safe.directory=$tree" -C "$tree" rev-parse --verify HEAD)
         pg=$(cat "$db/PG_VERSION")
+        # Record the app image so `snapshot local` can boot the same runtime.
+        # A missing app container leaves this empty rather than failing capture.
+        image=$(docker --host=unix:///var/run/docker.sock inspect --type container --format '{{.Image}}' app 2>/dev/null) ||
+            image=
         tar_status=0
         tar --create --sort=name --format=pax --numeric-owner --acls --xattrs --xattrs-include='*' --selinux \
             --sparse --one-file-system --file="$spool/tree.tar" -C "$parent" discourse 2>/dev/null || tar_status=$?
@@ -76,7 +81,7 @@ case "$action" in
             source_ready offline
         fi
         digest=$(sha256sum < "$spool/tree.tar")
-        printf '%s\n' "$arch" "$commit" "$pg" "${digest%% *}"
+        printf '%s\n' "$arch" "$commit" "$pg" "${digest%% *}" "$image"
         ;;
     install)
         spool=$3

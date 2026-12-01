@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
+/// Image ID the fixture's source Docker reports for the `app` container.
+const SOURCE_IMAGE: &str =
+    "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 struct Fixture {
     root: TempDir,
 }
@@ -81,9 +85,17 @@ esac
         );
         f.script(
             "docker",
-            r#"
-if [ -f "$FIXTURE/$FIXTURE_HOST/running" ]; then printf '12345\n'; fi
-"#,
+            &format!(
+                r#"
+case " $* " in
+    *' inspect '*)
+        if [ -e "$FIXTURE/$FIXTURE_HOST/no-app" ]; then exit 1; fi
+        printf '%s\n' '{SOURCE_IMAGE}'
+        ;;
+    *) if [ -f "$FIXTURE/$FIXTURE_HOST/running" ]; then printf '12345\n'; fi ;;
+esac
+"#
+            ),
         );
         f.script("findmnt", "printf '/\\n'");
         f.script(
@@ -342,6 +354,7 @@ fn pull_verify_and_fresh_install_preserve_the_tree_and_its_metadata() {
     let verified = json(f.run(&["snapshot", "verify", local, "-f", "json"]));
     fs::rename(f.path("saved-config.toml"), f.path("config.toml")).unwrap();
     assert_eq!(verified["manifest"]["source"], "Koloki Demo");
+    assert_eq!(verified["manifest"]["app_image"], SOURCE_IMAGE);
     let installed = json(f.run(&["snapshot", "push", "newhost", local, "--yes", "-f", "json"]));
     assert_eq!(installed["path"], "/var/discourse");
     assert_eq!(spool_count(&f.path("target")), 0);
@@ -486,7 +499,7 @@ fn offline_pull_refuses_uninspectable_tablespaces_and_nested_mounts() {
 }
 
 #[test]
-fn local_help_explains_how_to_find_and_load_the_source_app_image() {
+fn local_help_explains_its_purpose_and_the_recorded_image() {
     let output = Command::new(env!("CARGO_BIN_EXE_dsc"))
         .args(["snapshot", "local", "--help"])
         .output()
@@ -494,16 +507,49 @@ fn local_help_explains_how_to_find_and_load_the_source_app_image() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for hint in [
-        "{{.Image}}' app",
+        "What this checks",
+        "not a migration test",
+        "./launcher rebuild app",
+        "Capture records the image ID",
         "docker image save IMAGE_ID",
         "image load",
-        "image ls --all --no-trunc",
         "PostgreSQL",
         "tree.tar",
         "--image IMAGE_ID",
     ] {
         assert!(help.contains(hint), "missing {hint:?} from help:\n{help}");
     }
+}
+
+#[test]
+fn capture_without_an_app_container_needs_an_explicit_local_image() {
+    let f = Fixture::new();
+    fs::write(f.path("source/no-app"), "").unwrap();
+    let output = f.run(&["snapshot", "pull", "Koloki Demo", "--offline", "-f", "json"]);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let pulled = json(output);
+    assert!(
+        stderr.contains("no app container image found on source"),
+        "{stderr}"
+    );
+    assert!(pulled["manifest"].get("app_image").is_none());
+    let local = pulled["path"].as_str().unwrap();
+    fails(
+        f.run(&["--dry-run", "snapshot", "local", local]),
+        "does not record the source app image",
+    );
+    let plan = json(f.run(&[
+        "--dry-run",
+        "snapshot",
+        "local",
+        local,
+        "--image",
+        "fixture:local",
+        "-f",
+        "json",
+    ]));
+    assert_eq!(plan["image"], "fixture:local");
+    assert_eq!(plan["image_origin"], "--image");
 }
 
 #[test]
@@ -552,6 +598,11 @@ esac
     let plan = json(f.run(&dry));
     assert_eq!(plan["ports_published"], false);
     assert_eq!(plan["browser_opened"], false);
+    assert_eq!(plan["image_origin"], "--image");
+    // Without --image, the rehearsal boots the app image recorded at capture.
+    let recorded = json(f.run(&["--dry-run", "snapshot", "local", local, "-f", "json"]));
+    assert_eq!(recorded["image"], SOURCE_IMAGE);
+    assert_eq!(recorded["image_origin"], "recorded at capture");
     assert!(!f.path("docker-calls").exists());
     fs::create_dir(f.path("local/unmanaged")).unwrap();
     fails(
@@ -563,6 +614,13 @@ esac
     fails(
         f.run(&args),
         "image \"fixture:local\" was not found in local Docker",
+    );
+    // A missing recorded image names the forum and the exact copy command.
+    let output = f.run(&["snapshot", "local", local]);
+    fails(output.clone(), "recorded for \"Koloki Demo\" at capture");
+    fails(
+        output,
+        &format!("ssh SOURCE_HOST 'sudo -n docker image save {SOURCE_IMAGE}'"),
     );
     fs::write(f.path("no-daemon"), "").unwrap();
     fails(f.run(&args), "cannot access local Docker");
@@ -589,6 +647,14 @@ esac
     assert!(create.contains("--network=none") && create.contains("--pull=never"));
     assert!(!create.contains("--publish") && !create.contains("type=bind"));
     assert!(log.contains("http://127.0.0.1/srv/status") && !log.contains("rm -fv"));
+    json(f.run(&["snapshot", "local", local, "-f", "json"]));
+    let log = fs::read_to_string(f.path("docker-calls")).unwrap();
+    assert!(log.contains(&format!("image inspect -- {SOURCE_IMAGE}")));
+    let create = log
+        .lines()
+        .rfind(|line| line.starts_with("create "))
+        .unwrap();
+    assert!(create.contains(&format!("-- {SOURCE_IMAGE} -ec")));
 
     fs::write(f.path("collision"), "").unwrap();
     fails(f.run(&args), "container name collision");

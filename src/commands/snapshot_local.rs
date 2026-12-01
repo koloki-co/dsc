@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+//
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Headless restore rehearsal. Production configuration is never passed to Docker.
@@ -73,11 +74,30 @@ fn checked(action: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn require_local_image(image: &str) -> Result<()> {
+/// The image to boot: the source app image recorded at capture, or an
+/// operator's `--image` override.
+struct BootImage<'a> {
+    reference: &'a str,
+    /// Source forum name when the image came from the manifest.
+    recorded_for: Option<&'a str>,
+}
+
+impl BootImage<'_> {
+    fn origin(&self) -> &'static str {
+        if self.recorded_for.is_some() {
+            "recorded at capture"
+        } else {
+            "--image"
+        }
+    }
+}
+
+fn require_local_image(image: &BootImage<'_>) -> Result<()> {
     let timeout = Duration::from_secs(20);
+    let reference = image.reference;
     if step(
         "inspect local image",
-        &["image", "inspect", "--", image],
+        &["image", "inspect", "--", reference],
         None,
         timeout,
     )? {
@@ -92,9 +112,17 @@ fn require_local_image(image: &str) -> Result<()> {
         )?,
         "cannot access local Docker at {DOCKER_SOCKET}; check that Docker is running and your user can access its socket"
     );
-    bail!(
-        "image {image:?} was not found in local Docker at {DOCKER_SOCKET}; run `dsc snapshot local --help` for commands to load the source forum's app image"
-    )
+    match image.recorded_for {
+        Some(source) => bail!(
+            "the app image recorded for {source:?} at capture is not in local Docker at {DOCKER_SOCKET}.\n\
+             Copy it from that forum's SSH host while the host still has it, then rerun this command:\n  \
+             ssh SOURCE_HOST 'sudo -n docker image save {reference}' | docker -H {DOCKER_SOCKET} image load\n\
+             If Docker loads it under a different image ID, pass that ID with --image."
+        ),
+        None => bail!(
+            "image {reference:?} was not found in local Docker at {DOCKER_SOCKET}; load it first, or omit --image to boot the app image recorded at capture"
+        ),
+    }
 }
 
 fn create_args<'a>(name: &'a str, image: &'a str) -> Vec<&'a str> {
@@ -189,13 +217,15 @@ fn restore(id: &str, archive: File, arch: &str, pg: &str) -> Result<()> {
 }
 
 /// Verify and boot a snapshot without contacting a forum or exposing a port.
-pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Result<()> {
+pub fn run(path: &Path, image: Option<&str>, format: ListFormat, dry_run: bool) -> Result<()> {
     ensure!(
         cfg!(target_os = "linux"),
         "local snapshot rehearsal requires Linux with a local Docker socket"
     );
     ensure!(
-        !image.is_empty() && !image.starts_with('-') && !image.contains(char::is_whitespace),
+        image.is_none_or(|image| !image.is_empty()
+            && !image.starts_with('-')
+            && !image.contains(char::is_whitespace)),
         "--image must be a local Docker image ID or tag; see `dsc snapshot local --help`"
     );
     let path = directory(path)?;
@@ -213,10 +243,26 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
         .filter(|s| valid_name(s))
         .context("snapshot directory name is not a valid Docker container name")?;
     let manifest = restorable_manifest(&path)?;
-    let create = create_args(name, image);
+    let image = match image {
+        Some(reference) => BootImage {
+            reference,
+            recorded_for: None,
+        },
+        None => BootImage {
+            reference: manifest.app_image.as_deref().with_context(|| {
+                format!(
+                    "{} does not record the source app image (the source had no app container at capture); pass --image with a compatible image already in local Docker",
+                    path.display()
+                )
+            })?,
+            recorded_for: Some(&manifest.source),
+        },
+    };
+    let create = create_args(name, image.reference);
     if dry_run {
         let plan = serde_json::json!({
             "action": "planned", "snapshot": path, "container": name, "docker_socket": DOCKER_SOCKET,
+            "image": image.reference, "image_origin": image.origin(),
             "create_args": create, "architecture": manifest.architecture, "postgres_major": manifest.postgres_major,
             "steps": ["Check that the image is loaded in local Docker", "Create an isolated container from the local image with a new anonymous volume", "Start the paused boot wrapper and check runtime compatibility", "Import the archive's shared data and check the PostgreSQL cluster", "Boot and probe /srv/status inside the container; remove container and volume on failure"],
             "ports_published": false, "browser_opened": false
@@ -226,6 +272,7 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
                 "[dry-run] snapshot local: {} as {name} on {DOCKER_SOCKET}",
                 path.display()
             );
+            println!("  Image: {} ({})", image.reference, image.origin());
             println!("  Docker arguments: {create:?}");
             println!(
                 "  Require architecture {} and PostgreSQL {}",
@@ -241,7 +288,7 @@ pub fn run(path: &Path, image: &str, format: ListFormat, dry_run: bool) -> Resul
         });
     }
     let archive = open_regular(&path.join(ARCHIVE))?;
-    require_local_image(image)?;
+    require_local_image(&image)?;
     // Docker atomically reserves the name. Only clean up the ID returned for
     // our own successful create, never an existing container with that name.
     let output = docker(&create)
