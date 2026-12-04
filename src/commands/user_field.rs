@@ -210,13 +210,11 @@ fn plan(
     // Compare credential-free forms so a snapshot written before pull
     // stripped URL user-info still matches, and neither side's embedded
     // credentials reach the error message or the plan.
-    let source = snapshot_source(&discourse.baseurl);
+    let target = snapshot_source(&discourse.baseurl);
     let file_source = snapshot_source(&file.source);
-    if file_source != source {
+    if file_source != target {
         bail!(
-            "snapshot source '{}' does not match target '{}'; remove IDs and set source deliberately before cross-forum creation",
-            file_source,
-            source
+            "snapshot source '{file_source}' does not match target '{target}'; remove IDs and set source deliberately before cross-forum creation"
         );
     }
     validate(&file)?;
@@ -243,13 +241,7 @@ fn plan(
         }
         create.push(field.clone());
     }
-    Ok((
-        UserFieldPlan {
-            target: source,
-            create,
-        },
-        file,
-    ))
+    Ok((UserFieldPlan { target, create }, file))
 }
 
 fn validate(file: &UserFieldsFile) -> Result<()> {

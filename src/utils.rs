@@ -97,8 +97,10 @@ pub fn snapshot_provenance(baseurl: &str) -> SnapshotProvenance {
     }
 }
 
-/// Normalize a configured site URL for local snapshot provenance without
-/// retaining credentials that may have been embedded in its authority.
+/// Normalize a configured site URL for a snapshot's recorded source, without
+/// credentials that may have been embedded in its authority. Snapshot
+/// provenance and the `user-field` same-site check both use it, so one site
+/// compares equal whatever user-info its URL carries.
 pub fn snapshot_source(baseurl: &str) -> String {
     let normalized = normalize_baseurl(baseurl);
     match reqwest::Url::parse(&normalized) {
