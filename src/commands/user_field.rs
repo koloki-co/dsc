@@ -6,7 +6,7 @@ use crate::api::DiscourseClient;
 use crate::cli::ListFormat;
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
-use crate::utils::{normalize_baseurl, slugify};
+use crate::utils::{slugify, snapshot_source};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -133,7 +133,7 @@ pub fn user_field_pull(
     }
     let file = UserFieldsFile {
         version: SNAPSHOT_VERSION,
-        source: normalize_baseurl(&discourse.baseurl),
+        source: snapshot_source(&discourse.baseurl),
         user_fields,
     };
     let content = if path.extension().is_some_and(|ext| ext == "json") {
@@ -207,12 +207,14 @@ fn plan(
         bail!("unsupported user field snapshot version {}", file.version);
     }
     let discourse = select_discourse(config, Some(discourse_name))?;
-    let source = normalize_baseurl(&discourse.baseurl);
-    if normalize_baseurl(&file.source) != source {
+    // Compare credential-free forms so a snapshot written before pull
+    // stripped URL user-info still matches, and neither side's embedded
+    // credentials reach the error message or the plan.
+    let target = snapshot_source(&discourse.baseurl);
+    let file_source = snapshot_source(&file.source);
+    if file_source != target {
         bail!(
-            "snapshot source '{}' does not match target '{}'; remove IDs and set source deliberately before cross-forum creation",
-            file.source,
-            source
+            "snapshot source '{file_source}' does not match target '{target}'; remove IDs and set source deliberately before cross-forum creation"
         );
     }
     validate(&file)?;
@@ -239,13 +241,7 @@ fn plan(
         }
         create.push(field.clone());
     }
-    Ok((
-        UserFieldPlan {
-            target: source,
-            create,
-        },
-        file,
-    ))
+    Ok((UserFieldPlan { target, create }, file))
 }
 
 fn validate(file: &UserFieldsFile) -> Result<()> {

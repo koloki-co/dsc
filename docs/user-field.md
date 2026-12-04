@@ -25,7 +25,7 @@ dsc user-field pull <discourse> <local-path> [--force]
 dsc user-field pull <discourse> <field-id> [local-path] [--force]
 ```
 
-Exports every definition as a versioned YAML snapshot, or JSON when `<local-path>` ends in `.json`. A numeric `<field-id>` pulls only that definition. Without `[local-path]`, a single-field pull writes `user-field-<id>-<field-name>-<YYYY-MM-DD>.yaml` in the current directory, where the field name is slugified. Pulled entries retain their forum-local IDs and source URL. The command refuses to overwrite an existing file without `--force`.
+Exports every definition as a versioned YAML snapshot, or JSON when `<local-path>` ends in `.json`. A numeric `<field-id>` pulls only that definition. Without `[local-path]`, a single-field pull writes `user-field-<id>-<field-name>-<YYYY-MM-DD>.yaml` in the current directory, where the field name is slugified. Pulled entries retain their forum-local IDs and source URL. Any credentials embedded in the configured `baseurl` (`https://user:pass@host`) are stripped from `source`. The command refuses to overwrite an existing file without `--force`.
 
 ## dsc user-field diff
 
@@ -33,7 +33,7 @@ Exports every definition as a versioned YAML snapshot, or JSON when `<local-path
 dsc user-field diff <discourse> <local-path> [--format text|json|yaml]
 ```
 
-Compares a curated snapshot with the live forum. This initial implementation is create-only: entries with IDs, or names that already exist remotely, are refused rather than updating a definition. To copy definitions to another forum, remove their IDs and set `source` to the target URL deliberately.
+Compares a curated snapshot with the live forum. This initial implementation is create-only: entries with IDs, or names that already exist remotely, are refused rather than updating a definition. To copy definitions to another forum, remove their IDs and set `source` to the target URL deliberately. The same-site check ignores URL credentials on both sides, so snapshots written by earlier releases with credentials in `source` still match, and neither URL's credentials appear in the refusal or the plan.
 
 ## dsc user-field push
 
