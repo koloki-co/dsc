@@ -99,7 +99,7 @@ pub fn snapshot_provenance(baseurl: &str) -> SnapshotProvenance {
 
 /// Normalize a configured site URL for local snapshot provenance without
 /// retaining credentials that may have been embedded in its authority.
-fn snapshot_source(baseurl: &str) -> String {
+pub fn snapshot_source(baseurl: &str) -> String {
     let normalized = normalize_baseurl(baseurl);
     match reqwest::Url::parse(&normalized) {
         Ok(mut url) => {

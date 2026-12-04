@@ -281,3 +281,111 @@ fn pull_path_remains_a_full_export_for_compatibility() {
     let snapshot = std::fs::read_to_string(&snapshot).expect("read snapshot");
     assert!(snapshot.contains("user_fields: []"));
 }
+
+/// Insert URL user-info into a mock base URL, as a `baseurl` fronted by HTTP
+/// basic auth would carry it.
+fn with_user_info(url: &str) -> String {
+    url.replacen("http://", "http://admin:hunter2@", 1)
+}
+
+#[test]
+fn pull_strips_url_credentials_from_the_snapshot_source() {
+    let (url, _requests, handle) = start_mock(vec![MockResponse {
+        body: r#"{"user_fields":[]}"#,
+    }]);
+    let dir = TempDir::new().expect("tempdir");
+    let snapshot = dir.path().join("user-fields.yaml");
+    let config = config_for(&with_user_info(&url), &dir);
+
+    let output = run_dsc(
+        &[
+            "user-field",
+            "pull",
+            "mock",
+            snapshot.to_str().expect("path"),
+        ],
+        &config,
+    );
+    handle.join().expect("mock thread");
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let snapshot = std::fs::read_to_string(&snapshot).expect("read snapshot");
+    assert!(snapshot.contains(&format!("source: {url}")), "{snapshot}");
+    assert!(
+        !snapshot.contains("admin") && !snapshot.contains("hunter2"),
+        "{snapshot}"
+    );
+}
+
+#[test]
+fn push_matches_a_legacy_credentialed_source_without_echoing_credentials() {
+    let (url, requests, handle) = start_mock(vec![MockResponse {
+        body: r#"{"user_fields":[]}"#,
+    }]);
+    let dir = TempDir::new().expect("tempdir");
+    // Written by a release that kept URL user-info in `source`.
+    let snapshot = write_snapshot(&dir, &with_user_info(&url));
+    let config = config_for(&with_user_info(&url), &dir);
+
+    let output = run_dsc(
+        &[
+            "--dry-run",
+            "user-field",
+            "push",
+            "mock",
+            snapshot.to_str().expect("path"),
+        ],
+        &config,
+    );
+    handle.join().expect("mock thread");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains(&format!("target: \"{url}\"")), "{stdout}");
+    assert!(stdout.contains("+ create: \"Movements\""), "{stdout}");
+    assert!(
+        !format!("{stdout}{stderr}").contains("hunter2"),
+        "credentials leaked: {stdout}{stderr}"
+    );
+    assert_eq!(requests.lock().expect("request log").len(), 1);
+}
+
+#[test]
+fn push_source_mismatch_refuses_without_echoing_credentials() {
+    let dir = TempDir::new().expect("tempdir");
+    let snapshot = write_snapshot(&dir, "https://ops:s3cret@staging.example");
+    let config = config_for("https://admin:hunter2@forum.example", &dir);
+
+    let output = run_dsc(
+        &[
+            "--dry-run",
+            "user-field",
+            "push",
+            "mock",
+            snapshot.to_str().expect("path"),
+        ],
+        &config,
+    );
+
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{combined}");
+    assert!(
+        combined.contains(
+            "snapshot source 'https://staging.example' does not match target 'https://forum.example'"
+        ),
+        "{combined}"
+    );
+    assert!(
+        !combined.contains("s3cret") && !combined.contains("hunter2"),
+        "credentials leaked: {combined}"
+    );
+}

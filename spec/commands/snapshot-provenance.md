@@ -29,7 +29,7 @@ The initial R71 implementation covered `setting pull`, `theme setting pull`, and
 
 | Family | Current origin fields | Status |
 | --- | --- | --- |
-| `user-field pull` | top-level `source` string from `normalize_baseurl` | Deliberately different: push *enforces* `source` as a same-site guard before creation, which is the opposite of informational provenance. Note that `source` is not stripped of URL user-info the way `provenance.source` is; any change needs both pull and the push comparison to strip together. Needs an author decision before adopting `provenance`. |
+| `user-field pull` | top-level `source` string, credential-free since 2026-12-04 | Deliberately different: push *enforces* `source` as a same-site guard before creation, which is the opposite of informational provenance. Pull now writes `source` through the same `snapshot_source` redaction as `provenance.source`, and push strips URL user-info from both the file and the target before comparing, so legacy snapshots carrying credentials still match and neither side's credentials reach the refusal or plan output (`tests/user-field-test.rs`). Adopting `provenance` alongside or instead of `source` still needs an author decision. |
 | `palette pull` / `theme palette pull` | `provenance` (2026-11-28) | Adopted; the file stays unversioned because it tolerates unknown fields in both directions. |
 | `theme pull` / `theme field pull` | none | Candidate; theme payload files mirror the API object, so a header needs push to strip it. |
 | `topic`/`post`/`category pull` (Markdown front matter) | `url`, `pulled_at` | Out of scope: the front-matter `url` already identifies the source. |

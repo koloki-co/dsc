@@ -274,6 +274,8 @@ When neither `--since` nor `--limit` is supplied, the command intentionally requ
 
 **Recommendation:** Stream pages into text/Markdown/CSV renderers and stream a JSON sequence where practical. Preserve all-history semantics but show page/item progress and add a repeated-page or total-budget guard.
 
+**Contract conflict (2026-12-04):** the item budget has since landed, and [docs/user.md](../docs/user.md) now promises that a failed activity listing produces no partial output (enforced by `run_dsc` in `tests/pagination-budget-test.rs`). Streaming rows page by page would break that promise on a later-page HTTP error or budget overflow. A streaming attempt was reverted for this reason; P22 needs an author decision between the no-partial-output contract and streaming (for example, streaming only behind an explicit flag) before more work.
+
 ### P23 - Low - Per-file atomic durability can dominate bulk pulls on slow filesystems
 
 **Evidence:** `src/utils.rs:114-155,242-259`; bulk callers include category, SAR, and emoji output loops.
