@@ -12,6 +12,7 @@ Cross-cutting documents that sit above any single command:
 - [live-compatibility-tests.md](live-compatibility-tests.md) - R36's explicit opt-in, disposable-forum, serialization, and cleanup contract for real-Discourse tests.
 - [guarantees.md](guarantees.md) - R72's named-guarantee index: every cross-cutting behavioural promise `dsc` makes, linked to the test(s) that enforce it.
 - [roadmap.md](roadmap.md) - the single list of planned and in-progress work, with stable `RXX` reference codes for each actionable item. Shipped history is in [CHANGELOG.md](../CHANGELOG.md).
+- [nightly.md](nightly.md) - the nightly agent's runbook: which roadmap items it may take and in what order, what it may and may not do, and its checks.
 
 ## Per-command ([commands/](commands/))
 
