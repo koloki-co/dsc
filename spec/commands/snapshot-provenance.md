@@ -31,6 +31,7 @@ The initial R71 implementation covered `setting pull`, `theme setting pull`, and
 | --- | --- | --- |
 | `user-field pull` | top-level `source` string, credential-free since 2026-12-04 | Deliberately different: push *enforces* `source` as a same-site guard before creation, which is the opposite of informational provenance. Pull now writes `source` through the same `snapshot_source` redaction as `provenance.source`, and push strips URL user-info from both the file and the target before comparing, so legacy snapshots carrying credentials still match and neither side's credentials reach the refusal or plan output (`tests/user-field-test.rs`). Adopting `provenance` alongside or instead of `source` still needs an author decision. |
 | `palette pull` / `theme palette pull` | `provenance` (2026-11-28) | Adopted; the file stays unversioned because it tolerates unknown fields in both directions. |
-| `theme pull` / `theme field pull` | none | Candidate; theme payload files mirror the API object, so a header needs push to strip it. |
+| `theme pull` | `provenance` (2026-12-05) | Adopted as a top-level key of the pulled theme object. `theme push` builds its request from an allowlist of writable keys, so the header is never sent; `tests/snapshot-provenance-test.rs` retargets it and proves neither the dry-run plan nor the real `PUT` carries it. |
+| `theme field pull` | none | Out of scope: writes one field's raw body (SCSS, HTML, JS), which has no place for a header. |
 | `topic`/`post`/`category pull` (Markdown front matter) | `url`, `pulled_at` | Out of scope: the front-matter `url` already identifies the source. |
 | `emoji pull`, `backup pull` | binary assets/archives | Out of scope: no declarative document to carry a header. |

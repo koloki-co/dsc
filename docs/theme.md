@@ -55,6 +55,8 @@ Pulls the specified theme into a local JSON file. `<theme-id>` can be found usin
 
 If `<local-path>` is omitted, the file is written to the current directory named from the theme name (slugified). The path to the written file is printed to stdout. Refuses to overwrite an existing file unless `--force` is given.
 
+The file carries an informational `provenance` object (`source` site URL with any credentials removed, and `exporter_version`). `theme push` never sends it, so a theme file reviewed on one forum can be applied to another, and files without it remain valid.
+
 ## dsc theme push
 
 ```
