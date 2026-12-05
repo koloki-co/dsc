@@ -256,7 +256,8 @@ pub fn theme_pull(
         }
     };
 
-    let content = serde_json::to_string_pretty(theme).context("serializing theme to JSON")?;
+    let snapshot = with_theme_provenance(theme, &discourse.baseurl)?;
+    let content = serde_json::to_string_pretty(&snapshot).context("serializing theme to JSON")?;
     atomic_write_private(&path, content, force)?;
     println!("{}", path.display());
     Ok(())
@@ -445,6 +446,23 @@ fn print_push_request_plan(request: &str, payload: &Value) {
 
 /// Build a payload suitable for creating or updating a theme.
 /// Strips server-generated and read-only fields.
+/// Add the R71 informational `provenance` header to a pulled theme object.
+/// `theme push` builds its payload from an allowlist of keys
+/// (`build_push_payload`), so the header is never sent and a theme file can
+/// still be applied to another site.
+fn with_theme_provenance(theme: &Value, baseurl: &str) -> Result<Value> {
+    let mut snapshot = theme.clone();
+    let object = snapshot
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("theme response is not a JSON object"))?;
+    object.insert(
+        "provenance".to_string(),
+        serde_json::to_value(crate::utils::snapshot_provenance(baseurl))
+            .context("serializing theme provenance")?,
+    );
+    Ok(snapshot)
+}
+
 fn build_push_payload(theme: &Value) -> Value {
     let mut map = serde_json::Map::new();
     for key in &[
@@ -2015,6 +2033,25 @@ mod tests {
         assert_eq!(payload["dark_color_scheme_id"], 22);
         assert!(payload.get("id").is_none());
         assert!(payload.get("updated_at").is_none());
+    }
+
+    #[test]
+    fn theme_pull_provenance_is_credential_free_and_never_pushed() {
+        let theme = json!({ "id": 44, "name": "Brand" });
+        let snapshot =
+            with_theme_provenance(&theme, "https://admin:secret@forum.example.com/").unwrap();
+
+        assert_eq!(
+            snapshot["provenance"]["source"],
+            "https://forum.example.com"
+        );
+        assert_eq!(
+            snapshot["provenance"]["exporter_version"],
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(snapshot["name"], "Brand");
+        assert!(build_push_payload(&snapshot).get("provenance").is_none());
+        assert!(with_theme_provenance(&json!([]), "https://forum.example.com").is_err());
     }
 
     #[test]

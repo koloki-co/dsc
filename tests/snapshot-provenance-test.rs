@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Functional coverage for the R71 snapshot provenance header on
-//! `tag pull`, `category def pull` and `theme palette pull`, against a mocked Discourse. See
+//! `tag pull`, `category def pull`, `theme palette pull` and `theme pull`, against a mocked
+//! Discourse. See
 //! `spec/commands/snapshot-provenance.md` for the contract: pulls write a
 //! credential-free `provenance` object, and push treats it as informational
 //! only, so a snapshot copied from another site still applies.
@@ -57,10 +58,18 @@ fn handle(mut stream: TcpStream, requests: &Mutex<Vec<String>>) {
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("").to_string();
-    requests.lock().unwrap().push(format!("{method} {path}"));
+    let body_text = String::from_utf8_lossy(&body).into_owned();
+    requests.lock().unwrap().push(
+        format!("{method} {path} {body_text}")
+            .trim_end()
+            .to_string(),
+    );
 
     let category = r##"{"id":4,"name":"General","slug":"general","color":"0088CC","text_color":"FFFFFF","position":1,"custom_fields":{}}"##;
-    let (status_line, body) = if method != "GET" {
+    let theme = r#"{"id":44,"name":"Brand","component":false,"enabled":true,"default":false,"user_selectable":true,"color_scheme_id":19,"theme_fields":[{"target":"common","name":"scss","value":"body { color: red; }","type_id":1}]}"#;
+    let (status_line, body) = if method == "PUT" && path == "/admin/themes/44.json" {
+        ("HTTP/1.1 200 OK", format!(r#"{{"theme":{theme}}}"#))
+    } else if method != "GET" {
         ("HTTP/1.1 500 Internal Server Error", "{}".to_string())
     } else if path.starts_with("/tags.json") {
         (
@@ -77,6 +86,8 @@ fn handle(mut stream: TcpStream, requests: &Mutex<Vec<String>>) {
         )
     } else if path.starts_with("/c/4/show.json") {
         ("HTTP/1.1 200 OK", format!(r#"{{"category":{category}}}"#))
+    } else if path.starts_with("/admin/themes/44.json") {
+        ("HTTP/1.1 200 OK", format!(r#"{{"theme":{theme}}}"#))
     } else if path.starts_with("/admin/color_schemes.json") {
         (
             "HTTP/1.1 200 OK",
@@ -273,4 +284,90 @@ fn palette_pull_writes_provenance_and_push_ignores_it() {
         "provenance must not plan a change, got: {stdout}"
     );
     assert_only_reads(&requests);
+}
+
+#[test]
+fn theme_pull_writes_provenance_and_push_never_sends_it() {
+    let (url, requests) = start_mock();
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let path = dir.path().join("brand.json");
+
+    let output = run_dsc(
+        &["theme", "pull", "alpha", "44", path.to_str().unwrap()],
+        &config,
+    );
+    assert!(
+        output.status.success(),
+        "theme pull failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let content = std::fs::read_to_string(&path).unwrap();
+    let mut snapshot: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(snapshot["id"], 44);
+    assert_eq!(snapshot["theme_fields"][0]["name"], "scss");
+    let as_yaml: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
+    assert_provenance(&as_yaml, &url, &content);
+
+    // Retarget to another site, as when a staging theme file is reviewed and
+    // applied to production. JSON stays JSON so push can parse it.
+    snapshot["provenance"]["source"] = "https://staging.example.com".into();
+    std::fs::write(&path, serde_json::to_string_pretty(&snapshot).unwrap()).unwrap();
+
+    let output = run_dsc(
+        &[
+            "--dry-run",
+            "theme",
+            "push",
+            "alpha",
+            path.to_str().unwrap(),
+            "44",
+        ],
+        &config,
+    );
+    assert!(
+        output.status.success(),
+        "theme push --dry-run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("PUT /admin/themes/44.json")
+            && !stdout.contains("provenance")
+            && !stdout.contains("staging.example.com"),
+        "provenance must not appear in the plan, got: {stdout}"
+    );
+    assert_only_reads(&requests);
+
+    let output = run_dsc(
+        &[
+            "theme",
+            "push",
+            "alpha",
+            path.to_str().unwrap(),
+            "44",
+            "--yes",
+        ],
+        &config,
+    );
+    assert!(
+        output.status.success(),
+        "theme push failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let requests = requests.lock().unwrap();
+    let puts: Vec<&String> = requests.iter().filter(|r| r.starts_with("PUT ")).collect();
+    assert_eq!(puts.len(), 1, "expected one theme PUT, got: {requests:?}");
+    let body: serde_json::Value = serde_json::from_str(
+        puts[0]
+            .strip_prefix("PUT /admin/themes/44.json ")
+            .expect("PUT to the selected theme"),
+    )
+    .unwrap();
+    assert_eq!(body["theme"]["name"], "Brand");
+    assert!(
+        body["theme"].get("provenance").is_none() && !puts[0].contains("staging.example.com"),
+        "provenance must never be sent: {}",
+        puts[0]
+    );
 }
