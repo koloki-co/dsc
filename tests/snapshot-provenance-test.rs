@@ -2,12 +2,12 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Functional coverage for the R71 snapshot provenance header on
-//! `tag pull`, `category def pull`, `theme palette pull` and `theme pull`, against a mocked
-//! Discourse. See
-//! `spec/commands/snapshot-provenance.md` for the contract: pulls write a
-//! credential-free `provenance` object, and push treats it as informational
-//! only, so a snapshot copied from another site still applies.
+//! Functional coverage for the R71 snapshot provenance header on `tag pull`,
+//! `category def pull`, `theme palette pull` and `theme pull`, against a
+//! mocked Discourse. See `spec/commands/snapshot-provenance.md` for the
+//! contract: pulls write a credential-free `provenance` object, and push
+//! treats it as informational only, so a snapshot copied from another site
+//! still applies.
 
 mod common;
 use common::*;
@@ -16,9 +16,11 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
-/// A read-only mock Discourse serving one tag (tag groups refused, as for a
-/// non-admin key) and one category. Every request line is recorded so tests
-/// can prove push dry-runs stayed read-only.
+/// A mock Discourse serving one tag (tag groups refused, as for a non-admin
+/// key), one category, one palette and theme 44. The only write it accepts
+/// is `PUT /admin/themes/44.json`; any other gets a 500. Each request's
+/// method, path and body are recorded, so tests can prove push dry-runs
+/// stayed read-only and check what a real push sent.
 fn start_mock() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock listener");
     let addr = listener.local_addr().expect("mock addr");

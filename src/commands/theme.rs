@@ -444,8 +444,6 @@ fn print_push_request_plan(request: &str, payload: &Value) {
     }
 }
 
-/// Build a payload suitable for creating or updating a theme.
-/// Strips server-generated and read-only fields.
 /// Add the R71 informational `provenance` header to a pulled theme object.
 /// `theme push` builds its payload from an allowlist of keys
 /// (`build_push_payload`), so the header is never sent and a theme file can
@@ -463,6 +461,8 @@ fn with_theme_provenance(theme: &Value, baseurl: &str) -> Result<Value> {
     Ok(snapshot)
 }
 
+/// Build a payload suitable for creating or updating a theme.
+/// Strips server-generated and read-only fields.
 fn build_push_payload(theme: &Value) -> Value {
     let mut map = serde_json::Map::new();
     for key in &[
