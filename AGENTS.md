@@ -115,3 +115,7 @@ redacted. Note the Discourse version you tested against.>
 - Authoring component source (SCSS/JS) - that belongs in the component's own repo.
 - Holding secrets beyond what `dsc.toml` already does (no key-manager integration planned).
 - Wrapping Discourse features that have no admin API (the CLI cannot exceed the API).
+
+## Scheduled runs
+
+The nightly agent follows [spec/nightly.md](spec/nightly.md), which sets its work queue, permissions, limits and checks. To change what it works on, edit that file in a reviewed commit; the next run reads it from `main`.
