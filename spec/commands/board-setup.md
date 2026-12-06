@@ -40,7 +40,7 @@ The earlier [R58 capture](boards.md#reference-captured-exchanges) exercised crea
 
 ## Acceptance
 
-- [ ] Mock tests prove dry-run uses no writes or mutating detail GET, edit preserves unmentioned fields, unavailable tags fail safely, repeated create does not duplicate a column, and a dropped or altered write is not reported as success. *Create half done in `tests/board-test.rs` (`board_column_create_*`): zero-write dry-run without the detail GET, unknown and case-variant tags refused, repeat create is a no-op, dropped and tag-stripped writes fail verification. Remaining: the `edit` cases.*
+- [ ] Mock tests prove dry-run uses no writes or mutating detail GET, edit preserves unmentioned fields, unavailable tags fail safely, repeated create does not duplicate a column, and a dropped or altered write is not reported as success. *Create half done in `tests/board-test.rs` (`board_column_create_*`): zero-write dry-run without the detail GET, unknown and case-variant tags refused, repeat create is a no-op, dropped and tag-stripped writes fail verification, and a POST whose response is lost is not replayed. Remaining: the `edit` cases.*
 - [ ] On an authorised demo, create a restricted six-column board with existing tags and verify the exact column order and topic IDs after normal board sync. Confirm topic IDs, tags and category membership are unchanged by setup. Confirm a group member can move a disposable topic card but cannot configure the board, and outsiders see neither the board nor its cards. A test move on a tag-bound board can change the disposable topic's tags.
 
 Existing R58 inspection and scaffolding behaviour is unchanged. Card CRUD, topic copying/moving, tag creation, pruning and legacy navigation changes are out of scope for R96.

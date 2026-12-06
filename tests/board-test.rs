@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Functional coverage for `dsc board list|show|pull|scaffold|column create` against a mocked
-//! `/boards/api/*` plugin API. See `spec/commands/boards.md` for the API
-//! shapes captured against a live forum.
+//! Functional coverage for `dsc board list|show|pull|scaffold|column create`
+//! against a mocked `/boards/api/*` plugin API. See `spec/commands/boards.md`
+//! for the API shapes captured against a live forum.
 
 mod common;
 use common::*;
@@ -593,6 +593,9 @@ enum ColumnWrite {
     Drop,
     /// Persist the column with its tag binding silently removed.
     StripTag,
+    /// Persist the column, then close the connection without answering, as
+    /// when the response is lost in transit.
+    LoseResponse,
 }
 
 #[derive(Default)]
@@ -689,6 +692,9 @@ fn handle_column(mut stream: TcpStream, state: &Arc<Mutex<ColumnMock>>) {
             }
             if state.write != ColumnWrite::Drop {
                 state.columns.push(stored);
+            }
+            if state.write == ColumnWrite::LoseResponse {
+                return;
             }
             (
                 "201 Created",
@@ -891,4 +897,28 @@ fn board_column_create_does_not_report_a_dropped_or_altered_write_as_success() {
         assert!(!String::from_utf8_lossy(&output.stdout).contains("Created column"));
         assert_eq!(state.lock().expect("lock state").posts.len(), 1);
     }
+}
+
+#[test]
+fn board_column_create_never_replays_a_post_whose_response_was_lost() {
+    let (url, state) = start_column_mock(ColumnMock {
+        write: ColumnWrite::LoseResponse,
+        ..column_mock(existing_columns())
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let output = column_create(&config, &["Review", "--tag", "needs-review"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("may still have been created")
+            && stderr.contains("dsc board list alpha --format json"),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Created column"));
+    assert_eq!(
+        state.lock().expect("lock state").posts.len(),
+        1,
+        "the POST must not be replayed"
+    );
 }
