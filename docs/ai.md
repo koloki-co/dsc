@@ -38,4 +38,4 @@ dsc ai llm show myforum -200 --format json
 
 `show` selects the exact ID from the documented list response. It does not call the browser-oriented edit route.
 
-Pull, diff, push, recipes and provider tests are planned under [R88](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-llm-management.md). Do not use a browser route or an ad-hoc HTTP request as a substitute.
+Feature status and guided setup are planned under [R98](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-setup.md), and LLM definition pull, diff, push and provider tests under [R88](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-llm-management.md). Do not use a browser route or an ad-hoc HTTP request as a substitute.

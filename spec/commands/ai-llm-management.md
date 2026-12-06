@@ -2,6 +2,8 @@
 
 Roadmap: R88. This feature makes Discourse AI LLM definitions inspectable and repeatable through `dsc`; it does not make `dsc` a chat client, an AI agent, or a provider credential store.
 
+Feature status and guided setup are specified in [ai-setup.md](ai-setup.md) (R98). Its `ai status` replaces the `ai capability` command below, and its declarative profile replaces the recipe format below. The secret, redaction and provider-test rules here apply to R98 unchanged.
+
 ## Motivation
 
 Configuring a self-hosted Discourse AI provider is currently a browser-only sequence of plugin settings, a provider definition, masked credentials, endpoint details, model identifiers, and a live test. An experienced administrator can still select the wrong protocol, lose a working secret while correcting a URL, make an unreviewed production change, or mistake a provider response-format failure for an authentication failure.

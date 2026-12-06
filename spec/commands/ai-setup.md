@@ -1,0 +1,182 @@
+# `dsc ai` - set up Discourse AI features (R98)
+
+Spec for status and guided setup of Discourse AI's main features. Goal: an operator can see what Discourse AI is doing on every forum, and switch on its useful features for one forum through a reviewed, dependency-ordered plan instead of six admin pages. Builds on [R88](ai-llm-management.md), whose secret-handling, redaction and provider-test rules apply unchanged.
+
+## Motivation
+
+The maintainer runs 17 forums. Setting up Discourse AI on one of them in the admin UI means creating an AI Secret and an LLM, choosing a default LLM, then working through the Features page, agent editors, site settings, and separate embeddings and spam pages. The order is enforced only by validation errors: summarisation, the AI helper and translation cannot be enabled until `ai_default_llm_model` is set, and some features stay off until their agent has allowed groups, with nothing on the toggle to say so. Checking whether a forum's AI features actually work means opening its Features page, one forum at a time.
+
+Today `dsc` can only list LLM definitions ([R88](ai-llm-management.md) Phase 1). `dsc setting set` can flip a toggle but knows nothing about the dependencies, agents or effective LLMs behind it.
+
+Decisions (maintainer, 2026-12-06): deliver read-only status first, then guided setup, then a declarative profile. Reads may span the fleet; every change names exactly one forum, because each forum needs its own provider key and spend decision.
+
+## How Discourse AI wires a feature
+
+Source-derived from Discourse core [`b69b9c0`](https://github.com/discourse/discourse/tree/b69b9c02e63f78d44c1598919081d0e6406abf4f/plugins/discourse-ai) (2026-12-04), where Discourse AI ships as the bundled `discourse-ai` plugin. "Personas" are now "agents": the old `ai-personas` admin routes redirect to `ai-agents`.
+
+A feature works only when every layer below is in place:
+
+| Layer | Where it lives | Example |
+| --- | --- | --- |
+| Master switch | site setting `discourse_ai_enabled` | while it is off, the admin routes return 404 (R88 capture, 2026-11-21) |
+| LLM and credential | an `ai-llms` record, optionally referencing an `ai-secrets` record | Anthropic `claude-opus-5` using the secret named `anthropic` |
+| Default LLM | site setting `ai_default_llm_model`, holding an LLM ID | used when nothing more specific is set |
+| Module toggle | one site setting per module | `ai_summarization_enabled`, `ai_helper_enabled`, `ai_bot_enabled` |
+| Feature toggle | a site setting per feature, where one exists | `ai_summary_gists_enabled`, `ai_embeddings_semantic_search_enabled` |
+| Feature agent | a site setting holding an agent ID | `ai_summarization_agent`, `ai_helper_proofreader_agent` |
+| Agent | an `ai-agents` record: enabled, allowed groups, default LLM | who may use the feature, and which LLM it prefers |
+| Module prerequisites | module-specific settings or records | the spam LLM via `ai-spam`; an embedding definition and `ai_embeddings_selected_model`; `content_localization_supported_locales` for translation |
+
+A feature's effective LLM is the module's own model setting where one exists, then its agent's `default_llm_id`, then `ai_default_llm_model`. Validators enforce part of the order: `LlmDependencyValidator` rejects `ai_summarization_enabled`, `ai_helper_enabled` and `ai_translation_enabled` until `ai_default_llm_model` is set, and `SpamDetectionValidator`, `EmbeddingsModuleValidator` and `DiscoverEnabledValidator` guard their own modules. Features marked `access_by_agent_groups` report disabled until their agent has allowed groups.
+
+Modules and features, as `module/feature` with the server's names:
+
+- `summarization`: `topic_summaries`, `chat_summaries`, `gists`
+- `search`: `discoveries`, `ask_ai`
+- `ai_helper`: `proofread`, `title_suggestions`, `explain`, `smart_dates`, `markdown_tables`, `translator`, `custom_prompt`, `post_illustrator`, `chat_thread_titles`
+- `bot`: `bot`
+- `translation`: `locale_detector`, `post_raw_translator`, `topic_title_translator`, `short_text_translator`
+- `embeddings`: `related_topics`, `semantic_search`, `quick_search`, `hyde`
+- `spam`: `inspect_posts`
+- also `image_caption`, `sentiment`, `review_queue`, `concepts` and `discord`, plus `automation_reports` and `automation_triage` when Discourse Automation is enabled.
+
+Some feature names, such as the sentiment classifiers and translation automations, are generated at runtime. The Phase 1 capture records them.
+
+## Proposed CLI surface
+
+### Phase 1: status
+
+```text
+dsc ai status [<discourse>] [--all | --tags <tag1,tag2>] [--format text|json|yaml]
+```
+
+Read-only, and the first command to run on any forum. For each forum it reports:
+
+- whether `discourse_ai_enabled` is on, and the Discourse version;
+- the default LLM by name, and the names of the LLM definitions and AI Secrets;
+- for each visible module, whether it is on; and for each feature, its state, agent and allowed groups, effective LLMs, and the server's `needs_setup` note.
+
+A feature that is switched on but cannot work, such as one whose agent has no allowed groups, is reported as a problem with the reason, not as "on".
+
+- Sources: `GET /admin/plugins/discourse-ai/ai-features.json`, R88's safe LLM summary, the masked AI Secrets index, and the relevant site settings. Fields are allowlisted; unknown fields are counted, never echoed.
+- Discourse AI being off or absent is a reported state, not a failure. `discourse_ai_enabled` is read first and explains a 404 from the features route.
+- Fleet mode mirrors `dsc explorer run`: `--all` or `--tags` selects forums, results are ordered and labelled by forum, one forum's failure does not hide the others, and the exit status is non-zero if any forum could not be read. Text output gives one block per forum with problems first; JSON and YAML carry the full per-forum detail.
+- It never enables anything to make a capability appear, and never calls a route that returns a secret.
+- It replaces R88's planned `ai capability` command, so there is one read-only entry point.
+
+### Phase 2: setup primitives
+
+```text
+dsc ai llm presets <discourse> [--format text|json|yaml]
+dsc ai secret list <discourse> [--format text|json|yaml]
+dsc ai secret create <discourse> <name> --secret-stdin
+dsc ai llm create <discourse> --preset <provider>/<model> --secret <name> [--name <display-name>] [--default]
+dsc ai llm default <discourse> <llm>
+dsc ai enable <discourse> <module>[/<feature>]... [--groups <group1,group2>]
+dsc ai disable <discourse> <module>[/<feature>]...
+```
+
+Every write names exactly one forum, honours global `--dry-run` with an ordered plan showing before and after values, re-reads state immediately before writing, and verifies the result with a fresh read.
+
+- `llm presets` lists the server's own presets from the `meta.presets` block of the LLM list: provider and model names, context and output limits, vision support and listed costs. `dsc` ships no model list of its own, so presets track the installed Discourse version.
+- `secret list` reads the masked AI Secrets index: ID, name, and which LLMs or embeddings use each secret. It never calls `GET ai-secrets/:id`, which returns the secret unmasked.
+- `secret create` reads exactly one non-empty line from stdin. It refuses an interactive terminal, where the value would echo, and refuses to read a secret under `--dry-run`, as R88 requires. It refuses an existing name rather than overwrite it; rotation is a later, separate command. Output is the new ID and name only.
+- `llm create --preset` builds the create request from the chosen preset and references the named AI Secret by ID, so no secret value passes through `dsc`. The exact preset-to-request mapping is pinned from the admin UI's preset handling during the Phase 2 capture. An existing definition with the same provider, model and endpoint is a no-op when its allowlisted fields match, and refused otherwise. `--default` also sets `ai_default_llm_model`, showing the previous default in the plan.
+- `llm default` sets `ai_default_llm_model` to an existing LLM, given by ID or exact display name.
+- `enable` resolves module and feature names against the features response, then plans in dependency order: turn on `discourse_ai_enabled` if needed, check module prerequisites, set the module toggle, set any named feature toggles and, for features that need agent access, set the agent's allowed groups from `--groups`. A missing prerequisite is refused with the command that fixes it, such as `dsc ai llm default`; `enable` never creates LLMs or secrets. Access is never granted implicitly: an agent-access feature whose agent has no allowed groups is refused unless `--groups` is given. Success means the features response now reports each requested feature enabled; otherwise the command fails and prints the server's `needs_setup` note.
+- `disable` switches off the named module or feature toggles and leaves LLMs, secrets and agents in place.
+- Plans flag features that start background work on every post or topic, which calls the provider and costs money: gists, translation, embeddings backfill, spam scanning, sentiment and image captions.
+
+Agent updates send only `allowed_group_ids`. At `b69b9c0` the agent update is partial: tools, examples, response format, subagents and MCP servers change only when the request includes them.
+
+### Phase 3: one-command setup
+
+```text
+dsc ai setup <discourse> --preset <provider>/<model> (--secret <name> | --secret-stdin --secret-name <name>) [--enable <module>[/<feature>],...] [--groups <group1,group2>]
+```
+
+Runs the Phase 2 steps as one plan: master switch, AI Secret, LLM, default LLM, then the requested modules and their access, then a status read. `--dry-run` prints the whole ordered plan without reading a secret. A failure stops further writes and reports exactly which steps were applied, so a re-run plans only what remains. `setup` does not test the provider. Once R88's `ai llm test` exists, `setup` prints that command as the next step.
+
+### Phase 4: declarative AI profile
+
+```text
+dsc ai pull <discourse> <file>
+dsc ai diff <discourse> <file>
+dsc ai push <discourse> <file>
+```
+
+A secret-free, reviewable profile of one forum's AI configuration: the master switch, LLM definitions by name with their AI Secret referenced by name, the default LLM, module and feature toggles, feature agents by name, agent allowed groups by name, the selected embedding model and the spam configuration. `push` resolves names to the target forum's IDs, refuses missing or ambiguous references, never creates secrets (they must already exist on the target), and applies the same dependency order and verification as Phase 2. The profile replaces R88's recipe format (R88 Phase 3); R88's definition snapshot rules still govern the LLM section.
+
+### Phase 5: further coverage
+
+Each item waits for a real need:
+
+- Embeddings: list presets, create a definition from a preset, select it, and report backfill progress.
+- Spam: show and set the spam LLM and custom instructions through `ai-spam`.
+- Agents: list, show, and pull or push custom agents, with system prompts as separate files.
+- Usage: `dsc ai usage [<discourse>] [--all | --tags <tags>]`, reporting tokens and cost by forum, feature and model.
+- Quotas: per-group LLM quotas.
+- Translation: supported locales and backfill progress.
+
+## Safety model
+
+- **Secrets** follow R88: stdin only, never echoed, never written to plans, files or output. `dsc` never calls `GET ai-secrets/:id` and never emits the LLM list's `api_key` or provider parameters.
+- **Spend**: no command calls a provider. Plans name the steps that start paid background work, and provider tests stay in R88's separate, explicitly confirmed `ai llm test`.
+- **Scope**: reads may span the fleet; every write names one forum.
+- **Access**: allowed groups are given by name and never widened implicitly.
+- **Contracts**: unknown response shapes and missing routes are refused, never guessed around. A 404 means Discourse AI is off, absent or changed.
+
+## Reference: source contract
+
+From Discourse core [`b69b9c0`](https://github.com/discourse/discourse/tree/b69b9c02e63f78d44c1598919081d0e6406abf4f/plugins/discourse-ai) (2026-12-04). All paths are under `/admin/plugins/discourse-ai` and need an admin API key. Nothing here has yet been captured from a live forum.
+
+| Operation | Method and path | Finding |
+| --- | --- | --- |
+| Feature status | `GET ai-features.json` | Array of visible modules: `id`, `module_name`, `module_enabled`, `enabled_setting` (`name`, `value`, `can_enable`), `status`, `model_names`, `features`. Each feature has `name`, `agents` (`id`, `name`, `allowed_groups`), `llm_models` (`id`, `name`), `enabled`, `enabled_setting`, `needs_setup`, optional `agentless`, `access_by_agent_groups` and `shared_with`, plus feature metadata. `GET ai-features/:id/edit` returns one module. |
+| LLM list and presets | `GET ai-llms.json` | `ai_llms` plus `meta`: `presets` (providers `anthropic`, `google`, `google_vertex_ai`, `open_ai`, `open_router`; per model: name, display name, context tokens, maximum output, costs, vision, provider parameters), `providers`, `provider_params`, `tokenizers` and `ai_secrets`. The list returns raw `api_key` values for custom definitions; see R88. |
+| LLM create | `POST ai-llms.json` | `ai_llm` envelope; a secret is referenced by `ai_secret_id`. |
+| AI Secrets | `GET ai-secrets.json`, `POST ai-secrets.json` | The index masks `secret` as `********` and includes `used_by`. Create takes `ai_secret: {name, secret}`. `GET ai-secrets/:id` returns the secret unmasked. |
+| Agents | `GET ai-agents.json`, `PUT ai-agents/:id.json` | Partial update of permitted fields, including `allowed_group_ids`, `default_llm_id` and `enabled`. |
+| Spam | `GET ai-spam`, `PUT ai-spam`, `POST ai-spam/test` | Update takes fields including `llm_model_id`, `ai_agent_id`, `custom_instructions` and `is_enabled`. The test runs the spam check on a given post, calling the LLM. |
+| Embeddings | `ai-embeddings` create, update, delete and `POST ai-embeddings/test` | Presets include `text-embedding-3-small`, `text-embedding-3-large`, `gemini-embedding-001`, `cohere-embed-v4` and `bge-m3`. |
+| Toggles | `PUT /admin/site_settings/:name` | The existing `dsc setting` client. The validators named above reject out-of-order changes. |
+
+Phase 1 starts with an authorised, read-only capture of `ai-features.json` and the setting values on a forum with Discourse AI enabled, recorded here with the Discourse version. Phase 2 needs a disposable-forum capture of every write, using synthetic secrets and an unreachable provider endpoint, as R88 did on 2026-11-21.
+
+## Phases
+
+### Phase 1 - blocking
+
+- [ ] Capture `ai-features.json` read-only on an authorised forum, and record the response shape and runtime feature names here.
+- [ ] Implement `dsc ai status` for one forum and for `--all` or `--tags`. Mock tests cover allowlisted output with no secret values, a feature switched on but not working, Discourse AI off, a 404, and one forum failing in a fleet read.
+
+### Phase 2 - setup primitives
+
+- [ ] Capture AI Secret create, LLM create from a preset, default LLM, module and feature toggles, and agent group updates on a disposable forum.
+- [ ] Implement `ai llm presets`, `ai secret list|create`, `ai llm create|default` and `ai enable|disable`, each with zero-write dry-run tests, plan-fidelity tests and post-write verification. Tests prove a secret read from stdin never appears in any output.
+
+### Phase 3 - one-command setup
+
+- [ ] Implement `ai setup` from the Phase 2 operations, with a partial-failure test showing which steps applied and that a re-run plans only the rest.
+
+### Phase 4 - declarative profile
+
+- [ ] Implement `ai pull|diff|push` with name-based references, missing-reference refusal and dependency-ordered apply, and retire R88's recipe phase.
+
+### Phase 5 - nice to have
+
+- [ ] Embeddings, spam, agents, usage, quotas and translation, as listed above.
+
+## Backward compatibility
+
+Additive. `dsc ai llm list|show` and `dsc setting` behave as before, and `dsc setting set` can still flip any toggle without the dependency checks.
+
+## Out of scope
+
+- Changing more than one forum in one command (decision 2026-12-06).
+- Sending prompts, chatting with the AI bot, running agents, or acting as an MCP client.
+- Provider connection tests, which R88 Phase 4 owns.
+- Reading, exporting or rotating secret values, or storing provider keys in `dsc.toml` or local files.
+- Editing system prompts before Phase 5.
+- Discord search, concepts, the admin dashboard, the review queue and automation scripts, until there is demand.
+- Browser routes and guessed endpoints.
