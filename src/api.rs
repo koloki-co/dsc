@@ -33,7 +33,10 @@ mod user_fields;
 mod users;
 mod webhooks;
 
-pub use ai::AiLlmSummary;
+pub use ai::{
+    AiAgentRef, AiChatbotAgent, AiFeature, AiGroupRef, AiLlmRef, AiLlmSummary, AiModule,
+    AiModuleStatus, AiSecretSummary, AiToggle,
+};
 pub use api_keys::{ApiKeySummary, CreatedApiKey};
 pub use boards::{
     Board, BoardAssignee, BoardCard, BoardCardTag, BoardCardTopic, BoardColumn, BoardDetail,

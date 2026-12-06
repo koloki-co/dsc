@@ -4,6 +4,7 @@
 
 pub mod add;
 pub mod ai;
+pub mod ai_status;
 pub mod analytics;
 pub mod api_key;
 pub mod app;

@@ -269,6 +269,8 @@ pub enum Commands {
     },
     /// Inspect non-secret Discourse AI configuration. Does not send provider requests.
     #[command(after_help = "Examples:
+  dsc ai status myforum
+  dsc ai status --all
   dsc ai llm list myforum
   dsc ai llm show myforum 1 --format yaml")]
     Ai {
@@ -2115,6 +2117,25 @@ pub enum AiCommand {
     Llm {
         #[command(subcommand)]
         command: AiLlmCommand,
+    },
+    /// Show which Discourse AI features are working, what powers each one, and what is missing.
+    #[command(after_help = "Examples:
+  dsc ai status myforum
+  dsc ai status --tags production
+  dsc ai status --all --format json")]
+    Status {
+        /// Discourse name. Omit with --all or --tags.
+        #[arg(required_unless_present_any = ["all", "tags"], conflicts_with_all = ["all", "tags"])]
+        discourse: Option<String>,
+        /// Summarise every configured forum.
+        #[arg(long, conflicts_with = "tags")]
+        all: bool,
+        /// Summarise forums matching these tags.
+        #[arg(long, value_name = "tag1,tag2", conflicts_with = "all")]
+        tags: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
     },
 }
 

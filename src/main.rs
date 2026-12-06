@@ -1181,6 +1181,17 @@ fn main() -> Result<()> {
                     format,
                 } => commands::ai::ai_llm_show(&config, &discourse, llm_id, format),
             },
+            AiCommand::Status {
+                discourse,
+                all: _,
+                tags,
+                format,
+            } => commands::ai_status::ai_status(
+                &config,
+                discourse.as_deref(),
+                tags.as_deref(),
+                format,
+            ),
         },
 
         Commands::Theme { command } => match command {

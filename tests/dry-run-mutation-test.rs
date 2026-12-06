@@ -1064,6 +1064,7 @@ const NO_SERVER_MUTATION_LEAVES: &[&str] = &[
     "add",
     "ai llm list",
     "ai llm show",
+    "ai status",
     "analytics",
     "api-key list",
     "api-key show",

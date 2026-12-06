@@ -58,7 +58,7 @@ Read-only, and the first command to run on any forum. For each forum it reports:
 
 A feature that is switched on but cannot work, such as one whose agent has no allowed groups, is reported as a problem with the reason, not as "on".
 
-- Sources: `GET /admin/plugins/discourse-ai/ai-features.json`, R88's safe LLM summary, the masked AI Secrets index, and the relevant site settings. Fields are allowlisted; unknown fields are counted, never echoed.
+- Sources: `GET /admin/plugins/discourse-ai/ai-features.json`, R88's safe LLM summary, the masked AI Secrets index, and the relevant site settings. Fields are allowlisted; unknown fields are ignored, never echoed.
 - Discourse AI being off or absent is a reported state, not a failure. `discourse_ai_enabled` is read first and explains a 404 from the features route.
 - Fleet mode mirrors `dsc explorer run`: `--all` or `--tags` selects forums, results are ordered and labelled by forum, one forum's failure does not hide the others, and the exit status is non-zero if any forum could not be read. Text output gives one block per forum with problems first; JSON and YAML carry the full per-forum detail.
 - It never enables anything to make a capability appear, and never calls a route that returns a secret.
@@ -128,27 +128,44 @@ Each item waits for a real need:
 
 ## Reference: source contract
 
-From Discourse core [`b69b9c0`](https://github.com/discourse/discourse/tree/b69b9c02e63f78d44c1598919081d0e6406abf4f/plugins/discourse-ai) (2026-12-04). All paths are under `/admin/plugins/discourse-ai` and need an admin API key. Nothing here has yet been captured from a live forum.
+From Discourse core [`b69b9c0`](https://github.com/discourse/discourse/tree/b69b9c02e63f78d44c1598919081d0e6406abf4f/plugins/discourse-ai) (2026-12-04). All paths are under `/admin/plugins/discourse-ai` and need an admin API key. The live capture below confirms or corrects it.
 
 | Operation | Method and path | Finding |
 | --- | --- | --- |
-| Feature status | `GET ai-features.json` | Array of visible modules: `id`, `module_name`, `module_enabled`, `enabled_setting` (`name`, `value`, `can_enable`), `status`, `model_names`, `features`. Each feature has `name`, `agents` (`id`, `name`, `allowed_groups`), `llm_models` (`id`, `name`), `enabled`, `enabled_setting`, `needs_setup`, optional `agentless`, `access_by_agent_groups` and `shared_with`, plus feature metadata. `GET ai-features/:id/edit` returns one module. |
+| Feature status | `GET ai-features.json` | Visible modules, as a bare array at `b69b9c0` but wrapped as `{"ai_features": [...]}` on the live 2026-12-06 capture; `dsc` accepts both. Each module has `id`, `module_name`, `module_enabled`, `enabled_setting` (`name`, `value`, `can_enable`), `status`, `model_names`, `features`. Each feature has `name`, `agents` (`id`, `name`, `allowed_groups`), `llm_models` (`id`, `name`), `enabled`, `enabled_setting`, `needs_setup`, optional `agentless`, `access_by_agent_groups` and `shared_with`, plus feature metadata. `GET ai-features/:id/edit` returns one module. |
 | LLM list and presets | `GET ai-llms.json` | `ai_llms` plus `meta`: `presets` (providers `anthropic`, `google`, `google_vertex_ai`, `open_ai`, `open_router`; per model: name, display name, context tokens, maximum output, costs, vision, provider parameters), `providers`, `provider_params`, `tokenizers` and `ai_secrets`. The list returns raw `api_key` values for custom definitions; see R88. |
 | LLM create | `POST ai-llms.json` | `ai_llm` envelope; a secret is referenced by `ai_secret_id`. |
 | AI Secrets | `GET ai-secrets.json`, `POST ai-secrets.json` | The index masks `secret` as `********` and includes `used_by`. Create takes `ai_secret: {name, secret}`. `GET ai-secrets/:id` returns the secret unmasked. |
-| Agents | `GET ai-agents.json`, `PUT ai-agents/:id.json` | Partial update of permitted fields, including `allowed_group_ids`, `default_llm_id` and `enabled`. |
-| Spam | `GET ai-spam`, `PUT ai-spam`, `POST ai-spam/test` | Update takes fields including `llm_model_id`, `ai_agent_id`, `custom_instructions` and `is_enabled`. The test runs the spam check on a given post, calling the LLM. |
+| Agents | `GET ai-agents.json`, `PUT ai-agents/:id.json`, `POST ai-agents/:id/create-user` | Partial update of permitted fields, including `allowed_group_ids`, `default_llm_id` and `enabled`. An agent is a chatbot when it is enabled, has a bot user, and allows at least one of personal messages, topic mentions, chat DMs or chat channel mentions. |
+| Spam | `GET ai-spam`, `PUT ai-spam`, `POST ai-spam/test` | Update takes fields including `llm_model_id`, `ai_agent_id`, `custom_instructions` and `is_enabled`. `is_enabled` sets `ai_spam_detection_enabled` itself and is refused until a spam model is saved. An agent must declare a boolean `spam` response format. The test runs the spam check on a given post, calling the LLM. |
 | Embeddings | `ai-embeddings` create, update, delete and `POST ai-embeddings/test` | Presets include `text-embedding-3-small`, `text-embedding-3-large`, `gemini-embedding-001`, `cohere-embed-v4` and `bge-m3`. |
 | Toggles | `PUT /admin/site_settings/:name` | The existing `dsc setting` client. The validators named above reject out-of-order changes. |
 
 Phase 1 starts with an authorised, read-only capture of `ai-features.json` and the setting values on a forum with Discourse AI enabled, recorded here with the Discourse version. Phase 2 needs a disposable-forum capture of every write, using synthetic secrets and an unreachable provider endpoint, as R88 did on 2026-11-21.
 
+### Live capture - `koloki-demo`, 2026-12-06
+
+Authorised read-only capture of `ai-features.json`, `ai-agents.json`, `ai-secrets.json`, `ai-spam.json`, `ai-llms.json` and `ai-embeddings.json` on `koloki-demo`, Discourse `2026.12.0-latest`. Discourse AI was on and nothing else was configured: no LLMs, AI Secrets or embeddings, no default LLM, and every module off. Raw responses were kept in a private temporary directory, summarised, and deleted.
+
+- `ai-features.json` returned `{"ai_features": [...]}` with 12 modules: `summarization`, `search`, `discord`, `ai_helper`, `image_caption`, `translation`, `bot`, `review_queue`, `spam`, `embeddings`, `sentiment`, and `discourse_workflows` from another plugin, with the hashed ID 91574. `concepts`, the admin dashboard and the automation modules were not listed.
+- `search` listed only `ask_ai`, with four agents: Ask AI Synthesis (-41), Ask AI query rewriter (-40), Ask AI reporter (-42) and Forum Helper (-1). The source's `discoveries` feature was absent.
+- Features without a toggle of their own, such as `topic_summaries`, reported `enabled: true` while their module was off and no LLM existed.
+- `bot` reported `can_enable: true` with no LLM. Its feature listed 12 enabled chat agents, none with `chatbot: true`.
+- The sentiment features reported `backend: classification_model, ready: false`, and the review queue `backend: decision_model, ready: false`.
+- Module status notes: discord `missing` (`app_id`, `public_key`, `allowed_servers`), translation `no_languages`, embeddings `no_embedding_model`.
+- `ai-agents.json` listed 44 agents, all `system: true` and none with a `default_llm_id`. The chat agents (Forum Helper, Discourse Helper and others) were enabled; most feature agents (Summarizer, Proofreader, Spam detector) were disabled. Only the admin dashboard feature requires an enabled agent, so this blocks nothing else.
+- `ai-spam.json` returned `is_enabled: false`, `llm_id: null` and `ai_agent_id: -31`, with `available_llms`, `available_agents` and scan statistics.
+- The LLM presets in `ai-llms.json` covered `anthropic` (`claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, `claude-haiku-4-5-20251001`), `google` (`gemini-3.1-pro-preview`, `gemini-3.8-flash`), `google_vertex_ai` (`google/gemini-3.8-flash`), `open_ai` (`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`) and seven `open_router` models. Each provider preset carries `endpoint`, `provider` and `tokenizer`; each model carries `name`, `display_name`, `tokens`, `max_output_tokens`, costs, `vision_enabled` and sometimes `provider_params`.
+- The embedding presets were `cohere-embed-v4`, `bge-large-en`, `bge-m3`, `gemini-embedding-001`, `multilingual-e5-large`, `text-embedding-3-large`, `text-embedding-3-small` and `text-embedding-ada-002`.
+
+`dsc ai status koloki-demo` then reported every module off with the reasons above, and one problem: no LLMs are configured.
+
 ## Phases
 
 ### Phase 1 - blocking
 
-- [ ] Capture `ai-features.json` read-only on an authorised forum, and record the response shape and runtime feature names here.
-- [ ] Implement `dsc ai status` for one forum and for `--all` or `--tags`. Mock tests cover allowlisted output with no secret values, a feature switched on but not working, Discourse AI off, a 404, and one forum failing in a fleet read.
+- [x] Capture `ai-features.json` read-only on an authorised forum, and record the response shape and runtime feature names here.
+- [x] Implement `dsc ai status` for one forum and for `--all` or `--tags`. Mock tests cover allowlisted output with no secret values, a feature switched on but not working, Discourse AI off, a 404, and one forum failing in a fleet read.
 
 ### Phase 2 - setup primitives
 
