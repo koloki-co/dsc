@@ -7,6 +7,7 @@ use super::error::http_error;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// A single site setting with its full metadata, as returned by
 /// `GET /admin/site_settings.json`.
@@ -96,6 +97,15 @@ impl DiscourseClient {
         if setting.is_empty() {
             return Err(anyhow!("missing site setting name"));
         }
+        self.fetch_site_settings(&[setting])?
+            .remove(setting)
+            .ok_or_else(|| anyhow!("setting not found: {}", setting))
+    }
+
+    /// Fetch several site settings with one request, as display strings
+    /// (`true`, `42`, or empty for null). Settings the server does not list are
+    /// absent from the map.
+    pub fn fetch_site_settings(&self, names: &[&str]) -> Result<BTreeMap<String, String>> {
         // The admin site settings API returns all settings; we filter by name.
         let all = self.list_site_settings()?;
         // Response shape: { "site_settings": [ { "setting": "...", "value": ... }, ... ] }
@@ -104,19 +114,19 @@ impl DiscourseClient {
             .get("site_settings")
             .and_then(|v| v.as_array())
             .ok_or_else(|| anyhow!("site_settings response missing 'site_settings' array"))?;
+        let mut found = BTreeMap::new();
         for entry in arr {
             let name = entry.get("setting").and_then(|v| v.as_str()).unwrap_or("");
-            if name == setting {
-                let value = entry.get("value").unwrap_or(&Value::Null);
-                let display = match value {
+            if names.contains(&name) {
+                let display = match entry.get("value").unwrap_or(&Value::Null) {
                     Value::String(s) => s.clone(),
                     Value::Null => String::new(),
                     other => other.to_string(),
                 };
-                return Ok(display);
+                found.insert(name.to_string(), display);
             }
         }
-        Err(anyhow!("setting not found: {}", setting))
+        Ok(found)
     }
 }
 

@@ -269,6 +269,8 @@ pub enum Commands {
     },
     /// Inspect non-secret Discourse AI configuration. Does not send provider requests.
     #[command(after_help = "Examples:
+  dsc ai status myforum
+  dsc ai status --all
   dsc ai llm list myforum
   dsc ai llm show myforum 1 --format yaml")]
     Ai {
@@ -2111,10 +2113,70 @@ pub enum PaletteCommand {
 #[derive(Subcommand)]
 #[command(next_display_order = None)]
 pub enum AiCommand {
-    /// Inspect LLM definitions without emitting credentials or provider parameters.
+    /// Inspect and set up LLM definitions without emitting credentials or provider parameters.
     Llm {
         #[command(subcommand)]
         command: AiLlmCommand,
+    },
+    /// List and create AI Secrets: provider keys stored once and shared by LLMs.
+    Secret {
+        #[command(subcommand)]
+        command: AiSecretCommand,
+    },
+    /// Switch Discourse AI modules or features on, in dependency order, and check they work.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai enable myforum summarization ai_helper
+  dsc ai enable myforum search/ask_ai
+  dsc ai enable myforum spam --llm \"Claude Sonnet 5\"
+  dsc ai enable myforum ai_helper --groups trust_level_1")]
+    Enable {
+        /// Discourse name.
+        discourse: String,
+        /// Modules or module/feature pairs, as named by `dsc ai status`.
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Groups allowed to use the agents behind the targeted features.
+        #[arg(long, value_name = "group1,group2")]
+        groups: Option<String>,
+        /// LLM for spam detection, by ID or exact name. Defaults to its current LLM, then the default LLM.
+        #[arg(long)]
+        llm: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Switch Discourse AI modules or features off. LLMs, secrets and agents are kept.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai disable myforum summarization/gists
+  dsc ai disable myforum spam")]
+    Disable {
+        /// Discourse name.
+        discourse: String,
+        /// Modules or module/feature pairs, as named by `dsc ai status`.
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Show which Discourse AI features are working, what powers each one, and what is missing.
+    #[command(after_help = "Examples:
+  dsc ai status myforum
+  dsc ai status --tags production
+  dsc ai status --all --format json")]
+    Status {
+        /// Discourse name. Omit with --all or --tags.
+        #[arg(required_unless_present_any = ["all", "tags"], conflicts_with_all = ["all", "tags"])]
+        discourse: Option<String>,
+        /// Summarise every configured forum.
+        #[arg(long, conflicts_with = "tags")]
+        all: bool,
+        /// Summarise forums matching these tags.
+        #[arg(long, value_name = "tag1,tag2", conflicts_with = "all")]
+        tags: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
     },
 }
 
@@ -2137,6 +2199,103 @@ pub enum AiLlmCommand {
         /// LLM definition ID. Built-in/seeded definitions can have negative IDs.
         #[arg(allow_negative_numbers = true)]
         llm_id: i64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// List the server's LLM presets as <provider>/<model>.
+    #[command(after_help = "Examples:
+  dsc ai llm presets myforum
+  dsc ai llm presets myforum --format json")]
+    Presets {
+        /// Discourse name.
+        discourse: String,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Create an LLM from a server preset, using an existing AI Secret.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
+  dsc ai llm create myforum --preset open_ai/gpt-5.6-sol --secret openai")]
+    Create {
+        /// Discourse name.
+        discourse: String,
+        /// Preset as <provider>/<model>; see `dsc ai llm presets`.
+        #[arg(long)]
+        preset: String,
+        /// AI Secret holding the provider key, by name or ID.
+        #[arg(long)]
+        secret: String,
+        /// Display name. Defaults to the preset's.
+        #[arg(long)]
+        name: Option<String>,
+        /// Also make it the default LLM.
+        #[arg(long = "default")]
+        make_default: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Switch an LLM to another model of the same provider, keeping its ID, endpoint, secret and provider settings.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai llm update myforum \"GPT-5.6 Luna\" --preset open_ai/gpt-5.6-sol
+  dsc ai llm update myforum 4 --preset open_ai/gpt-5.6-sol --name \"GPT-5.6 Sol\"")]
+    Update {
+        /// Discourse name.
+        discourse: String,
+        /// LLM ID or exact display name.
+        llm: String,
+        /// Preset to switch to, as <provider>/<model>.
+        #[arg(long)]
+        preset: String,
+        /// Display name. Defaults to the new preset's.
+        #[arg(long)]
+        name: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Make an LLM the default for agents that have none of their own.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai llm default myforum \"Claude Opus 5\"
+  dsc ai llm default myforum 4")]
+    Default {
+        /// Discourse name.
+        discourse: String,
+        /// LLM ID or exact display name.
+        #[arg(allow_negative_numbers = true)]
+        llm: String,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+}
+
+#[derive(Subcommand)]
+#[command(next_display_order = None)]
+pub enum AiSecretCommand {
+    /// List AI Secrets by name. Values are never shown.
+    #[command(visible_alias = "ls")]
+    List {
+        /// Discourse name.
+        discourse: String,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Create an AI Secret from a provider key piped on stdin.
+    #[command(after_help = "Examples:
+  pass show anthropic | dsc ai secret create myforum anthropic --secret-stdin
+  dsc --dry-run ai secret create myforum anthropic --secret-stdin")]
+    Create {
+        /// Discourse name.
+        discourse: String,
+        /// Secret name, used by `dsc ai llm create --secret`.
+        name: String,
+        /// Read the key from stdin. Required: a key is never accepted as an argument.
+        #[arg(long, required = true)]
+        secret_stdin: bool,
         /// Output format.
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
