@@ -367,7 +367,7 @@ pub fn ai_llm_update(
     let (provider, model) = resolve_preset(&catalogue, preset)?;
     if provider.provider != current.provider {
         bail!(
-            "LLM {} uses provider {}, but preset {preset} is for {}. Discourse cannot change an LLM's provider: create a new LLM with `dsc ai llm create` and make it the default instead",
+            "LLM {} uses provider {}, but preset {preset} is for {}. A model switch keeps the LLM's endpoint, key and provider settings, which would all be wrong for another provider: create a new LLM with `dsc ai llm create` and make it the default instead",
             current.id,
             current.provider,
             provider.provider

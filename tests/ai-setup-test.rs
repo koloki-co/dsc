@@ -439,7 +439,7 @@ fn llm_update_refuses_another_provider() {
         &config,
     );
     assert!(!output.status.success());
-    assert!(all_output(&output).contains("cannot change an LLM's provider"));
+    assert!(all_output(&output).contains("would all be wrong for another provider"));
     assert!(state.lock().expect("state").writes.is_empty());
 }
 

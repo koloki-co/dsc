@@ -110,7 +110,7 @@ dsc ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GP
 
 `llm update` switches an LLM to another preset model of the same provider, in place. The LLM keeps its ID, so the default LLM and every agent and feature using it move to the new model together. When a Discourse update adds a newer model, `dsc ai llm presets` lists it and the same command moves to it.
 
-The model name, display name, limits and listed costs change. The secret, provider settings and vision settings stay as they are. The endpoint follows the new preset only if the LLM still uses its old preset's endpoint, so a customised endpoint, such as an OpenAI-compatible service, is kept. Discourse cannot change an LLM's provider: to move to another provider, create a new LLM and make it the default.
+The model name, display name, limits and listed costs change. The secret, provider settings and vision settings stay as they are. The endpoint follows the new preset only if the LLM still uses its old preset's endpoint, so a customised endpoint, such as an OpenAI-compatible service, is kept. `llm update` refuses a preset from another provider, because the endpoint, key and provider settings it keeps would all be wrong; to move to another provider, create a new LLM and make it the default.
 
 ## Switch features on and off
 
