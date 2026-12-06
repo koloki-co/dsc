@@ -372,7 +372,8 @@ pub fn board_column_create(
         .with_context(|| {
             format!(
                 "creating column '{title}' on board {board_id}; the column may still have been \
-                 created. Re-list with `dsc board list {}` before retrying; do not replay blindly",
+                 created. Check the board's columns with `dsc board list {} --format json` \
+                 before retrying; do not replay blindly",
                 discourse.name
             )
         })?;

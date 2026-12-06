@@ -54,7 +54,7 @@ Appends one column to an existing board, optionally bound to an existing tag. Pl
 - `--tag` must match exactly one tag visible to the API user. An unknown, case-variant or ambiguous name is refused: `dsc` never creates a replacement tag or falls back to an unbound column. A tag already bound to another column on the board is refused.
 - A column with the same title (ignoring case) is refused unless its definition is identical, in which case the command is a no-op. A same-title column whose binding the index hides is refused.
 - `--sort` omitted leaves the server default.
-- If the request fails in transit, the column may still exist. Re-list with `dsc board list` before retrying; `dsc` does not replay the `POST`.
+- If the request fails in transit, the column may still exist. Check the board's columns with `dsc board list <discourse> --format json` before retrying; `dsc` does not replay the `POST`.
 - Success is reported only after a fresh index read shows the new column by ID with the requested title, tag and sort.
 
 Binding a tag can add the board's matching topic cards to the column on the next board sync. The command does not move cards or edit topics.
