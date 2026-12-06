@@ -1234,6 +1234,26 @@ fn main() -> Result<()> {
                     &config, &discourse, &name, format, dry_run,
                 ),
             },
+            AiCommand::Enable {
+                discourse,
+                targets,
+                groups,
+                llm,
+                format,
+            } => commands::ai_features::ai_enable(
+                &config,
+                &discourse,
+                &targets,
+                groups.as_deref(),
+                llm.as_deref(),
+                format,
+                dry_run,
+            ),
+            AiCommand::Disable {
+                discourse,
+                targets,
+                format,
+            } => commands::ai_features::ai_disable(&config, &discourse, &targets, format, dry_run),
             AiCommand::Status {
                 discourse,
                 all: _,

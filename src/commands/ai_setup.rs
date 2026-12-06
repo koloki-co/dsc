@@ -21,6 +21,7 @@ use crate::api::{
     AiLlmSummary, AiSecretSummary, DiscourseClient, ai_llm_path,
 };
 use crate::cli::ListFormat;
+use crate::commands::ai_status::parse_llm_id;
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow, bail};
@@ -71,7 +72,7 @@ pub struct SetupResult {
     pub steps: Vec<PlanStep>,
 }
 
-fn connect(config: &Config, discourse_name: &str) -> Result<(String, DiscourseClient)> {
+pub(crate) fn connect(config: &Config, discourse_name: &str) -> Result<(String, DiscourseClient)> {
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     Ok((discourse.name.clone(), DiscourseClient::new(discourse)?))
@@ -676,7 +677,7 @@ fn model_switch_changes(
 }
 
 /// Find an LLM by numeric ID or exact display name.
-fn resolve_llm<'a>(llms: &'a [AiLlmSummary], wanted: &str) -> Result<&'a AiLlmSummary> {
+pub(crate) fn resolve_llm<'a>(llms: &'a [AiLlmSummary], wanted: &str) -> Result<&'a AiLlmSummary> {
     let wanted = wanted.trim();
     if let Ok(id) = wanted.parse::<i64>() {
         return llms
@@ -715,13 +716,11 @@ fn resolve_secret(secrets: &[AiSecretSummary], wanted: &str) -> Result<AiSecretS
         })
 }
 
-fn current_default_llm(client: &DiscourseClient) -> Result<Option<i64>> {
-    let value = client
+pub(crate) fn current_default_llm(client: &DiscourseClient) -> Result<Option<i64>> {
+    Ok(client
         .fetch_site_settings(&[DEFAULT_LLM_SETTING])?
-        .remove(DEFAULT_LLM_SETTING)
-        .unwrap_or_default();
-    let value = value.trim();
-    Ok(value.strip_prefix("custom:").unwrap_or(value).parse().ok())
+        .get(DEFAULT_LLM_SETTING)
+        .and_then(|value| parse_llm_id(value)))
 }
 
 fn default_llm_step(current: Option<i64>, new: Option<i64>, display_name: &str) -> PlanStep {
@@ -774,7 +773,7 @@ fn emit_setup(format: ListFormat, result: SetupResult) -> Result<()> {
     })
 }
 
-fn render_setup(result: &SetupResult) -> String {
+pub(crate) fn render_setup(result: &SetupResult) -> String {
     let id = result
         .id
         .map(|id| format!(" (id {id})"))

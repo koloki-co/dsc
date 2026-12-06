@@ -170,6 +170,9 @@ With a synthetic key and a secret named `dsc-synthetic-openai`; no provider was 
 - `ai llm create --preset open_ai/gpt-5.6-luna --default` sent the preset-built `ai_llm` object. The Luna preset gave the model endpoint `https://api.openai.com/v1/responses`, not the provider's `/v1/chat/completions`. The response was 201 with `{"ai_llm": {...}}`, and `ai_default_llm_model` then read back as the new ID. A repeat run sent nothing.
 - `ai llm update ... --preset open_ai/gpt-5.6-sol` sent a partial `PUT ai-llms/:id.json` and the LLM read back with the new model under the same ID. An Anthropic preset was refused before any request.
 - `ai status` then showed the default LLM on every agent-backed feature, and summarization and the AI helper as able to be switched on.
+- `ai enable summarization ai_helper search/ask_ai` set the three site settings, and the read-back showed topic summaries, seven helper features and Ask AI on. `ai_helper/post_illustrator` stayed blocked with `needs_setup: no_image_generation_tool`, so a module target only fails when none of its features work.
+- `ai enable spam` sent one `PUT ai-spam.json` with `{"is_enabled": true, "llm_model_id": 3}`, the default LLM, and `ai_spam_detection_enabled` read back `true`.
+- `ai enable bot` set `ai_bot_enabled`, and by the verification read all 12 enabled chat agents reported `chatbot: true`, with no LLM of their own (so the default LLM) and `trust_level_0` access except Admin Assistant (`admins`) and Web Artifact Creator (`staff`). Bot users are provisioned at once, so switching the bot on exposes every enabled chat agent. An ask.discourse.org-style setup needs a way to choose which agents can chat, with which LLM and groups: planned below as agent management.
 
 ## Phases
 
@@ -180,8 +183,9 @@ With a synthetic key and a secret named `dsc-synthetic-openai`; no provider was 
 
 ### Phase 2 - setup primitives
 
-- [~] Capture AI Secret create, LLM create from a preset, default LLM, module and feature toggles, and agent group updates on a disposable forum. Secret create, LLM create, default LLM and model update were captured on koloki-demo on 2026-12-06; toggles and agent groups remain.
-- [~] Implement `ai llm presets`, `ai secret list|create`, `ai llm create|update|default` and `ai enable|disable`. Everything except `ai enable|disable` is implemented, each with zero-write dry-run tests, plan-fidelity tests and post-write verification. Tests prove a secret read from stdin never appears in any output.
+- [~] Capture AI Secret create, LLM create from a preset, default LLM, module and feature toggles, and agent group updates on a disposable forum. Everything except an agent group update was captured on koloki-demo on 2026-12-06.
+- [ ] Choose which chat agents the AI bot offers: enable or disable agents, and set each one's LLM and groups, so the bot can expose one deliberate agent, as ask.discourse.org does, rather than every built-in one.
+- [x] Implement `ai llm presets`, `ai secret list|create`, `ai llm create|update|default` and `ai enable|disable`, each with zero-write dry-run tests, plan-fidelity tests and post-write verification. Tests prove a secret read from stdin never appears in any output.
 
 ### Phase 3 - one-command setup
 

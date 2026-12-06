@@ -2123,6 +2123,42 @@ pub enum AiCommand {
         #[command(subcommand)]
         command: AiSecretCommand,
     },
+    /// Switch Discourse AI modules or features on, in dependency order, and check they work.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai enable myforum summarization ai_helper
+  dsc ai enable myforum search/ask_ai
+  dsc ai enable myforum spam --llm \"Claude Sonnet 5\"
+  dsc ai enable myforum ai_helper --groups trust_level_1")]
+    Enable {
+        /// Discourse name.
+        discourse: String,
+        /// Modules or module/feature pairs, as named by `dsc ai status`.
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Groups allowed to use the agents behind the targeted features.
+        #[arg(long, value_name = "group1,group2")]
+        groups: Option<String>,
+        /// LLM for spam detection, by ID or exact name. Defaults to its current LLM, then the default LLM.
+        #[arg(long)]
+        llm: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Switch Discourse AI modules or features off. LLMs, secrets and agents are kept.
+    #[command(after_help = "Examples:
+  dsc --dry-run ai disable myforum summarization/gists
+  dsc ai disable myforum spam")]
+    Disable {
+        /// Discourse name.
+        discourse: String,
+        /// Modules or module/feature pairs, as named by `dsc ai status`.
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// Show which Discourse AI features are working, what powers each one, and what is missing.
     #[command(after_help = "Examples:
   dsc ai status myforum

@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 pub(crate) const AI_LLMS_PATH: &str = "/admin/plugins/discourse-ai/ai-llms.json";
 const AI_FEATURES_PATH: &str = "/admin/plugins/discourse-ai/ai-features.json";
 pub(crate) const AI_SECRETS_PATH: &str = "/admin/plugins/discourse-ai/ai-secrets.json";
+pub(crate) const AI_SPAM_PATH: &str = "/admin/plugins/discourse-ai/ai-spam.json";
 
 /// One non-secret LLM definition suitable for CLI output.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -409,6 +410,38 @@ impl DiscourseClient {
         Ok(created.ai_secret.id)
     }
 
+    /// Read the spam detection configuration: whether it is on and which LLM
+    /// it uses.
+    pub fn ai_spam_config(&self) -> Result<AiSpamConfig> {
+        self.get_ai_json(AI_SPAM_PATH, "Discourse AI spam settings")
+    }
+
+    /// Update spam detection. Fields are top-level, not enveloped; setting
+    /// `is_enabled` also sets `ai_spam_detection_enabled`.
+    pub fn update_ai_spam(&self, fields: &Value) -> Result<()> {
+        self.send_ai_write(
+            AiWrite::Put,
+            AI_SPAM_PATH,
+            fields,
+            "update AI spam settings",
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Update the given fields of an agent. Discourse leaves fields that are
+    /// not sent unchanged.
+    pub fn update_ai_agent(&self, id: i64, fields: &Value) -> Result<()> {
+        self.send_ai_write(
+            AiWrite::Put,
+            &ai_agent_path(id),
+            &json!({ "ai_agent": fields }),
+            "update AI agent",
+            None,
+        )?;
+        Ok(())
+    }
+
     /// Send one Discourse AI admin write. Only a 429 is retried, because the
     /// server then rejected the request unapplied. A failure reports the
     /// server's validation messages, never the raw body.
@@ -472,6 +505,20 @@ struct ErrorsWire {
 
 pub(crate) fn ai_llm_path(id: i64) -> String {
     format!("/admin/plugins/discourse-ai/ai-llms/{id}.json")
+}
+
+pub(crate) fn ai_agent_path(id: i64) -> String {
+    format!("/admin/plugins/discourse-ai/ai-agents/{id}.json")
+}
+
+/// The spam detection settings `dsc` reads. Its scan statistics and the
+/// lists of available LLMs and agents are ignored.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AiSpamConfig {
+    #[serde(default)]
+    pub is_enabled: bool,
+    #[serde(default)]
+    pub llm_id: Option<i64>,
 }
 
 fn ai_http_error(request: &str, status: reqwest::StatusCode) -> anyhow::Error {

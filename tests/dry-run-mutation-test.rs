@@ -113,10 +113,13 @@ fn get_body(path: &str) -> String {
         return r#"{"upcoming_changes":[{"setting":"enable_generated_llms_txt","value":false,"depends_on_met":true,"upcoming_change":{"status":"beta","enabled_for":"no_one"}}]}"#.to_string();
     }
     if p == "/admin/site_settings.json" {
-        return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"}]}"#.to_string();
+        return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"},{"setting":"discourse_ai_enabled","value":true,"default":false,"type":"bool","category":"discourse_ai","description":"d"}]}"#.to_string();
     }
     if p == "/admin/plugins/discourse-ai/ai-llms.json" {
         return r#"{"ai_llms":[{"id":4,"display_name":"GPT-5.6 Sol","name":"gpt-5.6-sol","provider":"open_ai","max_prompt_tokens":1050000,"max_output_tokens":128000}],"meta":{"presets":[{"id":"open_ai","provider":"open_ai","endpoint":"https://api.openai.com/v1/chat/completions","models":[{"name":"gpt-5.6-sol","display_name":"GPT-5.6 Sol","tokens":1050000,"max_output_tokens":128000},{"name":"gpt-5.6-luna","display_name":"GPT-5.6 Luna"},{"name":"gpt-6.1-sol","display_name":"GPT-6.1 Sol","tokens":2000000,"max_output_tokens":256000}]}],"provider_params":{}}}"#.to_string();
+    }
+    if p == "/admin/plugins/discourse-ai/ai-features.json" {
+        return r#"{"ai_features":[{"id":1,"module_name":"summarization","module_enabled":false,"enabled_setting":{"name":"ai_summarization_enabled","value":false,"can_enable":true},"features":[{"name":"topic_summaries","enabled":true,"llm_models":[{"id":4,"name":"GPT-5.6 Sol"}],"agents":[{"id":-11,"name":"Summarizer","allowed_groups":[{"id":3,"name":"staff"}]}]}]},{"id":7,"module_name":"bot","module_enabled":true,"enabled_setting":{"name":"ai_bot_enabled","value":true,"can_enable":true},"features":[{"name":"bot","enabled":true,"chatbot_agents":[]}]}]}"#.to_string();
     }
     if p == "/admin/plugins/discourse-ai/ai-secrets.json" {
         return r#"{"ai_secrets":[{"id":1,"name":"openai","secret":"********","used_by":[]}]}"#
@@ -336,6 +339,12 @@ const CASES: &[Case] = &[
         &["ai", "llm", "default", "mock", "4"],
         true,
     ),
+    (
+        "ai enable",
+        &["ai", "enable", "mock", "summarization"],
+        true,
+    ),
+    ("ai disable", &["ai", "disable", "mock", "bot"], true),
     ("board show", &["board", "show", "mock", "3"], true),
     ("board pull", &["board", "pull", "mock", "3"], true),
     (

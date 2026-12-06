@@ -230,7 +230,7 @@ fn collect_status(discourse: &DiscourseConfig) -> Result<AiStatusReport> {
 
 /// `ai_default_llm_model` holds an LLM ID; older releases prefixed it with
 /// `custom:`. Empty means unset.
-fn parse_llm_id(value: &str) -> Option<i64> {
+pub(crate) fn parse_llm_id(value: &str) -> Option<i64> {
     let value = value.trim();
     value.strip_prefix("custom:").unwrap_or(value).parse().ok()
 }
@@ -336,7 +336,7 @@ fn module_report(module: &AiModule, has_default_llm: bool) -> ModuleReport {
 
 /// Why a module is not ready, from its setup note or from Discourse refusing
 /// to switch it on.
-fn module_reason(module: &AiModule, has_default_llm: bool) -> Option<String> {
+pub(crate) fn module_reason(module: &AiModule, has_default_llm: bool) -> Option<String> {
     if let Some(status) = &module.status {
         match status.note_key.as_deref() {
             Some("missing") if !status.missing.is_empty() => {
@@ -384,7 +384,7 @@ fn module_reason(module: &AiModule, has_default_llm: bool) -> Option<String> {
 /// The effective state of one feature. Discourse's own `enabled` flag only
 /// covers part of this: it stays true while the module is off and ignores
 /// whether any LLM exists.
-fn feature_state(module: &AiModule, feature: &AiFeature) -> (State, Option<String>) {
+pub(crate) fn feature_state(module: &AiModule, feature: &AiFeature) -> (State, Option<String>) {
     let feature_toggle_off = feature
         .enabled_setting
         .as_ref()
@@ -403,7 +403,7 @@ fn feature_state(module: &AiModule, feature: &AiFeature) -> (State, Option<Strin
     if let Some(note) = &feature.needs_setup {
         return (
             State::Blocked,
-            Some(format!("needs {}", note.replace('_', " "))),
+            Some(format!("needs setup: {}", note.replace('_', " "))),
         );
     }
     if feature.ready == Some(false) {
@@ -738,7 +738,10 @@ mod tests {
         assert!(reason.expect("reason").contains("no allowed groups"));
         let (state, reason) = feature_state(&helper, &helper.features[1]);
         assert_eq!(state, State::Blocked);
-        assert_eq!(reason.as_deref(), Some("needs no image generation tool"));
+        assert_eq!(
+            reason.as_deref(),
+            Some("needs setup: no image generation tool")
+        );
     }
 
     #[test]

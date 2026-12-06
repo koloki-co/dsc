@@ -112,6 +112,29 @@ dsc ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GP
 
 The model name, display name, limits and listed costs change. The secret, provider settings and vision settings stay as they are. The endpoint follows the new preset only if the LLM still uses its old preset's endpoint, so a customised endpoint, such as an OpenAI-compatible service, is kept. Discourse cannot change an LLM's provider: to move to another provider, create a new LLM and make it the default.
 
+## Switch features on and off
+
+```text
+dsc ai enable <discourse> <module>[/<feature>]... [--groups <group1,group2>] [--llm <llm>] [--format text|json|yaml]
+dsc ai disable <discourse> <module>[/<feature>]... [--format text|json|yaml]
+```
+
+```bash
+dsc --dry-run ai enable myforum summarization ai_helper search/ask_ai
+dsc ai enable myforum spam --llm "Claude Sonnet 5"
+dsc ai enable myforum ai_helper --groups trust_level_1
+dsc ai disable myforum summarization/gists
+```
+
+Targets use the names `dsc ai status` shows: a module such as `summarization`, or one feature such as `search/ask_ai`. `enable` plans in dependency order and refuses up front, with the reason, if Discourse would reject a step: for example, summarization and the AI helper need a default LLM first.
+
+- A module target switches on the module. Features with a setting of their own, such as `summarization/gists`, stay as they are until named.
+- `spam` is switched through the AI spam settings, which also choose its LLM: `--llm`, else its current LLM, else the default LLM.
+- `--groups` sets who may use the agents behind the targeted features. Each agent's change is listed, because one agent can serve several features.
+- `bot` switches on the AI bot. Every enabled chat agent becomes a chatbot at once, using the default LLM unless it has its own. On a new forum that is twelve built-in agents, almost all open to `trust_level_0`, so review them before switching the bot on for real members.
+
+After applying, `enable` reads the features back and reports each one. It fails if a named feature is not working, or if none of a module's features are; an optional feature that needs more setup, such as `ai_helper/post_illustrator` without an image generation tool, is reported without failing. `disable` keeps LLMs, secrets and agents.
+
 ## List LLM definitions
 
 ```text
@@ -138,4 +161,4 @@ dsc ai llm show myforum -200 --format json
 
 `show` selects the exact ID from the documented list response. It does not call the browser-oriented edit route.
 
-Switching modules and features on, and one-command setup, are planned under [R98](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-setup.md), and LLM definition pull, diff, push and provider tests under [R88](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-llm-management.md). Do not use a browser route or an ad-hoc HTTP request as a substitute.
+One-command setup, managing chat agents, and a declarative AI profile are planned under [R98](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-setup.md), and LLM definition pull, diff, push and provider tests under [R88](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-llm-management.md). Do not use a browser route or an ad-hoc HTTP request as a substitute.
