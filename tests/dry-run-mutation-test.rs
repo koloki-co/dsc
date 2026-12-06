@@ -115,6 +115,9 @@ fn get_body(path: &str) -> String {
     if p == "/admin/site_settings.json" {
         return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"}]}"#.to_string();
     }
+    if p == "/boards/api/boards.json" {
+        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","columns":[{"id":1,"title":"Backlog","tag_id":null,"tag_name":null}]}]}"#.to_string();
+    }
     if p == "/tags.json" {
         return r#"{"tags":[{"id":1,"text":"alpha","count":1,"pm_count":0,"description":"d"}]}"#
             .to_string();
@@ -286,6 +289,13 @@ const CASES: &[Case] = &[
     (
         "board scaffold",
         &["board", "scaffold", "mock", "to-do"],
+        true,
+    ),
+    (
+        "board column create",
+        &[
+            "board", "column", "create", "mock", "3", "Review", "--tag", "alpha",
+        ],
         true,
     ),
     (

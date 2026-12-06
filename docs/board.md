@@ -43,6 +43,27 @@ dsc board scaffold myforum to-do
 dsc board scaffold myforum to-do --name "Sysadmin tasks"
 ```
 
+## Add a column
+
+```text
+dsc board column create <discourse> <board-id> <title> [--tag <name>] [--sort priority|recency] [--format text|json|yaml] [--dry-run]
+```
+
+Appends one column to an existing board, optionally bound to an existing tag. Planning reads only the side-effect-free board index and the tag list; it never calls the board-detail GET, so `--dry-run` makes no change at all. The plan shows the resolved tag ID, the column order before and after, and the exact `POST` body.
+
+- `--tag` must match exactly one tag visible to the API user. An unknown, case-variant or ambiguous name is refused: `dsc` never creates a replacement tag or falls back to an unbound column. A tag already bound to another column on the board is refused.
+- A column with the same title (ignoring case) is refused unless its definition is identical, in which case the command is a no-op. A same-title column whose binding the index hides is refused.
+- `--sort` omitted leaves the server default.
+- If the request fails in transit, the column may still exist. Check the board's columns with `dsc board list <discourse> --format json` before retrying; `dsc` does not replay the `POST`.
+- Success is reported only after a fresh index read shows the new column by ID with the requested title, tag and sort.
+
+Binding a tag can add the board's matching topic cards to the column on the next board sync. The command does not move cards or edit topics.
+
+```bash
+dsc --dry-run board column create myforum 3 Review --tag needs-review
+dsc board column create myforum 3 Review --tag needs-review --sort recency
+```
+
 ## Show a board
 
 ```text
@@ -126,5 +147,5 @@ Schema v1 contains only stable, mutable board fields and identity fields needed 
 ## Notes
 
 - Auth is the standard configured `apikey`/`api_username`; the acting user needs the board ACL `view` to read.
-- `--dry-run` permits `board list`, but refuses `board show` and `board pull` because the detail endpoint can mutate board cards and view history.
+- `--dry-run` permits `board list` and plans `board scaffold` and `board column create`, but refuses `board show` and `board pull` because the detail endpoint can mutate board cards and view history.
 - `push` (guarded, declarative updates and card management) is a later phase - see `spec/commands/boards.md`.

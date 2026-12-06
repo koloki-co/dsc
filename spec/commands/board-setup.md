@@ -13,6 +13,8 @@ dsc board column create <discourse> <board-id> <title> [--tag <name>] [--sort pr
 dsc board column edit <discourse> <board-id> <column-id> [--title <title>] [--tag <name> | --clear-tag] [--sort priority|recency]
 ```
 
+Status (2026-12-06): `create` is implemented and mock-tested; `edit` remains.
+
 - `create` appends one column. Resolve tag names exactly to an existing tag visible to the acting user. Unknown, inaccessible, ambiguous and duplicate bindings must not degrade into an unbound column. Refuse a conflicting title on create; a retry with the same verified definition is a no-op. After a timeout re-list before retrying, never blindly replay a POST.
 - `edit` changes only the requested fields. Overlay them on the current column and send the complete mutable object, including title, icon, colour and any existing move actions. Omitted flags preserve their values; clearing a tag is explicit. If the current value cannot be read reliably, refuse rather than replace it with a default. Warn that binding changes can change card membership and floater tags; do not move topic cards or edit their underlying topics.
 - Plan from the side-effect-free board index where it exposes the necessary column fields. A hidden tag and no tag can look the same in the index, so require sufficient tag visibility for a lossless edit. Never fall back to the detail GET in a dry-run. If a safe, complete plan is impossible on the target build, refuse. Show resolved IDs, before/after values and the exact write request. Verify the resulting column by ID with a fresh index read; a 2xx alone is not success.
@@ -38,7 +40,7 @@ The earlier [R58 capture](boards.md#reference-captured-exchanges) exercised crea
 
 ## Acceptance
 
-- [ ] Mock tests prove dry-run uses no writes or mutating detail GET, edit preserves unmentioned fields, unavailable tags fail safely, repeated create does not duplicate a column, and a dropped or altered write is not reported as success.
+- [ ] Mock tests prove dry-run uses no writes or mutating detail GET, edit preserves unmentioned fields, unavailable tags fail safely, repeated create does not duplicate a column, and a dropped or altered write is not reported as success. *Create half done in `tests/board-test.rs` (`board_column_create_*`): zero-write dry-run without the detail GET, unknown and case-variant tags refused, repeat create is a no-op, dropped and tag-stripped writes fail verification, and a POST whose response is lost is not replayed. Remaining: the `edit` cases.*
 - [ ] On an authorised demo, create a restricted six-column board with existing tags and verify the exact column order and topic IDs after normal board sync. Confirm topic IDs, tags and category membership are unchanged by setup. Confirm a group member can move a disposable topic card but cannot configure the board, and outsiders see neither the board nor its cards. A test move on a tag-bound board can change the disposable topic's tags.
 
 Existing R58 inspection and scaffolding behaviour is unchanged. Card CRUD, topic copying/moving, tag creation, pruning and legacy navigation changes are out of scope for R96.

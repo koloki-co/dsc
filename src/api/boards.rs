@@ -217,6 +217,11 @@ struct BoardCreateEnvelope {
     board: Board,
 }
 
+#[derive(Debug, Deserialize)]
+struct BoardColumnEnvelope {
+    column: BoardColumn,
+}
+
 const BOARDS_PATH: &str = "/boards/api/boards.json";
 
 /// Exact payload accepted by Boards' transactional create endpoint. Shared by
@@ -231,6 +236,31 @@ pub(crate) fn board_create_payload(name: &str, slug: &str, columns: &[String]) -
             "acl": [],
         }
     })
+}
+
+/// Path for appending a column to one board.
+pub(crate) fn board_columns_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/columns.json")
+}
+
+/// Exact payload for appending one column. Optional fields are omitted rather
+/// than sent as `null`, so the plan shows only what the operator asked for.
+/// Shared by planning and application so dry-run cannot describe a different
+/// request from the live path.
+pub(crate) fn board_column_create_payload(
+    title: &str,
+    tag_name: Option<&str>,
+    default_sort: Option<&str>,
+) -> Value {
+    let mut column = serde_json::Map::new();
+    column.insert("title".to_string(), Value::from(title));
+    if let Some(tag_name) = tag_name {
+        column.insert("tag_name".to_string(), Value::from(tag_name));
+    }
+    if let Some(default_sort) = default_sort {
+        column.insert("default_sort".to_string(), Value::from(default_sort));
+    }
+    serde_json::json!({ "column": column })
 }
 
 impl DiscourseClient {
@@ -283,6 +313,27 @@ impl DiscourseClient {
         let envelope: BoardCreateEnvelope =
             serde_json::from_str(&text).context("parsing board create response")?;
         Ok(envelope.board)
+    }
+}
+
+impl DiscourseClient {
+    /// Append one column to a board. Only a `429` is retried, because the
+    /// server has then rejected the request unapplied; a transport failure is
+    /// returned unchanged so the caller re-lists instead of replaying a POST
+    /// that may already have been applied.
+    pub fn create_board_column(&self, board_id: i64, payload: &Value) -> Result<BoardColumn> {
+        let path = board_columns_path(board_id);
+        let response = self.send_retrying(|| Ok(self.post(&path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading board column create response")?;
+        if status != reqwest::StatusCode::CREATED {
+            return Err(boards_http_error("create board column", status, &text));
+        }
+        let envelope: BoardColumnEnvelope =
+            serde_json::from_str(&text).context("parsing board column create response")?;
+        Ok(envelope.column)
     }
 }
 
@@ -347,6 +398,18 @@ mod tests {
         assert_eq!(
             cards[1].topic.as_ref().unwrap().title.as_deref(),
             Some("A topic")
+        );
+    }
+
+    #[test]
+    fn column_create_payload_omits_unrequested_fields() {
+        assert_eq!(
+            board_column_create_payload("Review", None, None),
+            serde_json::json!({"column": {"title": "Review"}})
+        );
+        assert_eq!(
+            board_column_create_payload("Review", Some("needs-review"), Some("recency")),
+            serde_json::json!({"column": {"title": "Review", "tag_name": "needs-review", "default_sort": "recency"}})
         );
     }
 
