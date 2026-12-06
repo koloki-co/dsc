@@ -14,11 +14,12 @@ use crate::api::redact_webhook_url;
 use anyhow::{Context, Result, anyhow};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-const AI_LLMS_PATH: &str = "/admin/plugins/discourse-ai/ai-llms.json";
+pub(crate) const AI_LLMS_PATH: &str = "/admin/plugins/discourse-ai/ai-llms.json";
 const AI_FEATURES_PATH: &str = "/admin/plugins/discourse-ai/ai-features.json";
-const AI_SECRETS_PATH: &str = "/admin/plugins/discourse-ai/ai-secrets.json";
+pub(crate) const AI_SECRETS_PATH: &str = "/admin/plugins/discourse-ai/ai-secrets.json";
 
 /// One non-secret LLM definition suitable for CLI output.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -212,6 +213,80 @@ pub struct AiChatbotAgent {
     pub llm: Option<AiLlmRef>,
 }
 
+/// The server's LLM presets and per-provider parameter schema, from the LLM
+/// list's `meta`. Its `ai_secrets` block is deliberately not parsed.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AiLlmCatalogue {
+    #[serde(default)]
+    pub presets: Vec<AiLlmProviderPreset>,
+    /// Parameter name to schema: `"checkbox"`, `"text"`, or an object such
+    /// as `{"type": "enum", "default": "default"}`.
+    #[serde(default)]
+    pub provider_params: BTreeMap<String, BTreeMap<String, Value>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct AiLlmProviderPreset {
+    /// Preset family, such as `anthropic` or `open_router`.
+    pub id: String,
+    /// Discourse provider name sent when creating an LLM.
+    pub provider: String,
+    #[serde(default)]
+    pub tokenizer: Option<String>,
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub models: Vec<AiLlmModelPreset>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct AiLlmModelPreset {
+    pub name: String,
+    pub display_name: String,
+    /// Context window.
+    #[serde(default)]
+    pub tokens: Option<i64>,
+    #[serde(default)]
+    pub max_output_tokens: Option<i64>,
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub input_cost: Option<f64>,
+    #[serde(default)]
+    pub cached_input_cost: Option<f64>,
+    #[serde(default)]
+    pub cache_write_cost: Option<f64>,
+    #[serde(default)]
+    pub output_cost: Option<f64>,
+    #[serde(default)]
+    pub vision_enabled: Option<bool>,
+    #[serde(default)]
+    pub provider_params: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct AiLlmListWithMetaWire {
+    ai_llms: Vec<AiLlmWire>,
+    meta: AiLlmCatalogue,
+}
+
+/// Create responses carry the full serialized record, which can include a
+/// raw `api_key`; only the ID is kept.
+#[derive(Deserialize)]
+struct CreatedIdWire {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct CreatedLlmWire {
+    ai_llm: CreatedIdWire,
+}
+
+#[derive(Deserialize)]
+struct CreatedSecretWire {
+    ai_secret: CreatedIdWire,
+}
+
 /// Live servers wrap the list as `{"ai_features": [...]}`; core source at
 /// `b69b9c0` renders a bare array. Accept both.
 #[derive(Deserialize)]
@@ -281,6 +356,93 @@ impl DiscourseClient {
             .collect())
     }
 
+    /// LLM summaries plus the server's presets and provider parameter schema,
+    /// from one request.
+    pub fn ai_llm_catalogue(&self) -> Result<(Vec<AiLlmSummary>, AiLlmCatalogue)> {
+        let response: AiLlmListWithMetaWire =
+            self.get_ai_json(AI_LLMS_PATH, "Discourse AI LLM list")?;
+        Ok((
+            response.ai_llms.into_iter().map(Into::into).collect(),
+            response.meta,
+        ))
+    }
+
+    /// Create an LLM definition from an `ai_llm` object and return its ID.
+    pub fn create_ai_llm(&self, llm: &Value) -> Result<i64> {
+        let text = self.send_ai_write(
+            AiWrite::Post,
+            AI_LLMS_PATH,
+            &json!({ "ai_llm": llm }),
+            "create AI LLM",
+            None,
+        )?;
+        let created: CreatedLlmWire =
+            serde_json::from_str(&text).context("parsing AI LLM create response")?;
+        Ok(created.ai_llm.id)
+    }
+
+    /// Update the given fields of an LLM definition. Discourse leaves fields
+    /// that are not sent unchanged.
+    pub fn update_ai_llm(&self, id: i64, fields: &Value) -> Result<()> {
+        self.send_ai_write(
+            AiWrite::Put,
+            &ai_llm_path(id),
+            &json!({ "ai_llm": fields }),
+            "update AI LLM",
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Create an AI Secret and return its ID. The value is sent once, and
+    /// scrubbed from any error message.
+    pub fn create_ai_secret(&self, name: &str, secret: &str) -> Result<i64> {
+        let text = self.send_ai_write(
+            AiWrite::Post,
+            AI_SECRETS_PATH,
+            &json!({ "ai_secret": { "name": name, "secret": secret } }),
+            "create AI Secret",
+            Some(secret),
+        )?;
+        let created: CreatedSecretWire =
+            serde_json::from_str(&text).context("parsing AI Secret create response")?;
+        Ok(created.ai_secret.id)
+    }
+
+    /// Send one Discourse AI admin write. Only a 429 is retried, because the
+    /// server then rejected the request unapplied. A failure reports the
+    /// server's validation messages, never the raw body.
+    fn send_ai_write(
+        &self,
+        method: AiWrite,
+        path: &str,
+        body: &Value,
+        what: &str,
+        scrub: Option<&str>,
+    ) -> Result<String> {
+        let response = self.send_retrying(|| {
+            Ok(match method {
+                AiWrite::Post => self.post(path)?,
+                AiWrite::Put => self.put(path)?,
+            }
+            .json(body))
+        })?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .with_context(|| format!("reading {what} response"))?;
+        if status.is_success() {
+            return Ok(text);
+        }
+        let mut detail = serde_json::from_str::<ErrorsWire>(&text)
+            .map(|wire| wire.errors.join("; "))
+            .unwrap_or_default();
+        if let Some(secret) = scrub.filter(|secret| !secret.is_empty()) {
+            detail = detail.replace(secret, "[secret]");
+        }
+        Err(http_error(&format!("{what} request"), status, &detail))
+    }
+
     /// GET a Discourse AI admin route. Error bodies are never included,
     /// because several of these routes can return credentials.
     fn get_ai_json<T: DeserializeOwned>(&self, path: &str, what: &str) -> Result<T> {
@@ -294,6 +456,22 @@ impl DiscourseClient {
         }
         serde_json::from_str(&text).with_context(|| format!("parsing {what} response"))
     }
+}
+
+#[derive(Clone, Copy)]
+enum AiWrite {
+    Post,
+    Put,
+}
+
+/// Discourse's `render_json_error` shape.
+#[derive(Deserialize)]
+struct ErrorsWire {
+    errors: Vec<String>,
+}
+
+pub(crate) fn ai_llm_path(id: i64) -> String {
+    format!("/admin/plugins/discourse-ai/ai-llms/{id}.json")
 }
 
 fn ai_http_error(request: &str, status: reqwest::StatusCode) -> anyhow::Error {

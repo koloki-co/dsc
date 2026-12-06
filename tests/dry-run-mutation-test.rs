@@ -115,6 +115,13 @@ fn get_body(path: &str) -> String {
     if p == "/admin/site_settings.json" {
         return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"}]}"#.to_string();
     }
+    if p == "/admin/plugins/discourse-ai/ai-llms.json" {
+        return r#"{"ai_llms":[{"id":4,"display_name":"GPT-5.6 Sol","name":"gpt-5.6-sol","provider":"open_ai","max_prompt_tokens":1050000,"max_output_tokens":128000}],"meta":{"presets":[{"id":"open_ai","provider":"open_ai","endpoint":"https://api.openai.com/v1/chat/completions","models":[{"name":"gpt-5.6-sol","display_name":"GPT-5.6 Sol","tokens":1050000,"max_output_tokens":128000},{"name":"gpt-5.6-luna","display_name":"GPT-5.6 Luna"},{"name":"gpt-6.1-sol","display_name":"GPT-6.1 Sol","tokens":2000000,"max_output_tokens":256000}]}],"provider_params":{}}}"#.to_string();
+    }
+    if p == "/admin/plugins/discourse-ai/ai-secrets.json" {
+        return r#"{"ai_secrets":[{"id":1,"name":"openai","secret":"********","used_by":[]}]}"#
+            .to_string();
+    }
     if p == "/boards/api/boards.json" {
         return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","columns":[{"id":1,"title":"Backlog","tag_id":null,"tag_name":null}]}]}"#.to_string();
     }
@@ -284,6 +291,51 @@ type Case = (&'static str, &'static [&'static str], bool);
 
 const CASES: &[Case] = &[
     ("list rm", &["list", "rm", "mock"], true),
+    (
+        "ai secret create",
+        &[
+            "ai",
+            "secret",
+            "create",
+            "mock",
+            "anthropic",
+            "--secret-stdin",
+        ],
+        true,
+    ),
+    (
+        "ai llm create",
+        &[
+            "ai",
+            "llm",
+            "create",
+            "mock",
+            "--preset",
+            "open_ai/gpt-5.6-luna",
+            "--secret",
+            "openai",
+            "--default",
+        ],
+        true,
+    ),
+    (
+        "ai llm update",
+        &[
+            "ai",
+            "llm",
+            "update",
+            "mock",
+            "4",
+            "--preset",
+            "open_ai/gpt-6.1-sol",
+        ],
+        true,
+    ),
+    (
+        "ai llm default",
+        &["ai", "llm", "default", "mock", "4"],
+        true,
+    ),
     ("board show", &["board", "show", "mock", "3"], true),
     ("board pull", &["board", "pull", "mock", "3"], true),
     (
@@ -1063,7 +1115,9 @@ fn palette_push_rejects_an_empty_name_before_planning_or_writing() {
 const NO_SERVER_MUTATION_LEAVES: &[&str] = &[
     "add",
     "ai llm list",
+    "ai llm presets",
     "ai llm show",
+    "ai secret list",
     "ai status",
     "analytics",
     "api-key list",

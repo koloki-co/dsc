@@ -1180,6 +1180,59 @@ fn main() -> Result<()> {
                     llm_id,
                     format,
                 } => commands::ai::ai_llm_show(&config, &discourse, llm_id, format),
+                AiLlmCommand::Presets { discourse, format } => {
+                    commands::ai_setup::ai_llm_presets(&config, &discourse, format)
+                }
+                AiLlmCommand::Create {
+                    discourse,
+                    preset,
+                    secret,
+                    name,
+                    make_default,
+                    format,
+                } => commands::ai_setup::ai_llm_create(
+                    &config,
+                    &discourse,
+                    &preset,
+                    &secret,
+                    name.as_deref(),
+                    make_default,
+                    format,
+                    dry_run,
+                ),
+                AiLlmCommand::Update {
+                    discourse,
+                    llm,
+                    preset,
+                    name,
+                    format,
+                } => commands::ai_setup::ai_llm_update(
+                    &config,
+                    &discourse,
+                    &llm,
+                    &preset,
+                    name.as_deref(),
+                    format,
+                    dry_run,
+                ),
+                AiLlmCommand::Default {
+                    discourse,
+                    llm,
+                    format,
+                } => commands::ai_setup::ai_llm_default(&config, &discourse, &llm, format, dry_run),
+            },
+            AiCommand::Secret { command } => match command {
+                AiSecretCommand::List { discourse, format } => {
+                    commands::ai_setup::ai_secret_list(&config, &discourse, format)
+                }
+                AiSecretCommand::Create {
+                    discourse,
+                    name,
+                    secret_stdin: _,
+                    format,
+                } => commands::ai_setup::ai_secret_create(
+                    &config, &discourse, &name, format, dry_run,
+                ),
             },
             AiCommand::Status {
                 discourse,

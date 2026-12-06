@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # dsc ai
 
-See what Discourse AI is doing on a forum or across your fleet, and inspect its LLM definitions. These commands are read-only: they do not enable Discourse AI, change a definition, send a provider request, or test a model.
+See what Discourse AI is doing on a forum or across your fleet, connect a provider, and move to newer models without the admin UI. Read commands change nothing. Every change takes `--dry-run` to print its complete plan, names exactly one forum, and is verified with a fresh read. No command sends a request to an AI provider.
 
 Several Discourse AI admin APIs return credentials: the LLM list includes raw API keys for custom definitions, and the single AI Secret route returns the key itself. `dsc` never calls the single-secret route, and omits API keys, provider parameters, secret values, agent prompts and unknown fields from every output format.
 
@@ -73,6 +73,45 @@ dsc ai status --all --format json
 
 If Discourse AI is off, `status` says so and stops: its admin API returns 404 while the plugin is off. `dsc` never switches it on to make a report possible.
 
+## Connect a provider
+
+Connecting a provider takes three steps: store its key as an AI Secret, create an LLM from one of the server's presets, and make that LLM the default.
+
+```bash
+dsc ai llm presets myforum
+pass show anthropic | dsc ai secret create myforum anthropic --secret-stdin
+dsc --dry-run ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
+dsc ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
+```
+
+- `llm presets` lists the models this Discourse version ships presets for, as `<provider>/<model>`. A preset carries the provider, endpoint, tokenizer, context and output limits, listed costs and vision support, so nothing needs typing in. The family name can differ from the provider: `google/...` presets create `gemini_interactions` LLMs.
+- `secret create` reads the key from a pipe, never from an argument or a terminal, sends it once and never prints it. It refuses a name that already exists. `secret list` shows each secret's name and how many LLMs use it, never its value.
+- `llm create` builds the same LLM the admin UI builds from a preset, and refers to the secret by ID. `--name` sets the display name and `--default` also makes it the default LLM. Running it again changes nothing.
+- `llm default` makes an existing LLM, given by ID or exact display name, the default.
+
+```text
+dsc ai llm presets <discourse> [--format text|json|yaml]
+dsc ai secret list <discourse> [--format text|json|yaml]
+dsc ai secret create <discourse> <name> --secret-stdin [--format text|json|yaml]
+dsc ai llm create <discourse> --preset <provider>/<model> --secret <name|id> [--name <display-name>] [--default] [--format text|json|yaml]
+dsc ai llm default <discourse> <llm> [--format text|json|yaml]
+```
+
+## Move to a newer model
+
+```text
+dsc ai llm update <discourse> <llm> --preset <provider>/<model> [--name <display-name>] [--format text|json|yaml]
+```
+
+```bash
+dsc --dry-run ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
+dsc ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
+```
+
+`llm update` switches an LLM to another preset model of the same provider, in place. The LLM keeps its ID, so the default LLM and every agent and feature using it move to the new model together. When a Discourse update adds a newer model, `dsc ai llm presets` lists it and the same command moves to it.
+
+The model name, display name, limits and listed costs change. The secret, provider settings and vision settings stay as they are. The endpoint follows the new preset only if the LLM still uses its old preset's endpoint, so a customised endpoint, such as an OpenAI-compatible service, is kept. Discourse cannot change an LLM's provider: to move to another provider, create a new LLM and make it the default.
+
 ## List LLM definitions
 
 ```text
@@ -99,4 +138,4 @@ dsc ai llm show myforum -200 --format json
 
 `show` selects the exact ID from the documented list response. It does not call the browser-oriented edit route.
 
-Guided setup is planned under [R98](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-setup.md), and LLM definition pull, diff, push and provider tests under [R88](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-llm-management.md). Do not use a browser route or an ad-hoc HTTP request as a substitute.
+Switching modules and features on, and one-command setup, are planned under [R98](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-setup.md), and LLM definition pull, diff, push and provider tests under [R88](https://github.com/koloki-co/dsc/blob/main/spec/commands/ai-llm-management.md). Do not use a browser route or an ad-hoc HTTP request as a substitute.

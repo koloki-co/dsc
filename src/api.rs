@@ -33,9 +33,11 @@ mod user_fields;
 mod users;
 mod webhooks;
 
+pub(crate) use ai::{AI_LLMS_PATH, AI_SECRETS_PATH, ai_llm_path};
 pub use ai::{
-    AiAgentRef, AiChatbotAgent, AiFeature, AiGroupRef, AiLlmRef, AiLlmSummary, AiModule,
-    AiModuleStatus, AiSecretSummary, AiToggle,
+    AiAgentRef, AiChatbotAgent, AiFeature, AiGroupRef, AiLlmCatalogue, AiLlmModelPreset,
+    AiLlmProviderPreset, AiLlmRef, AiLlmSummary, AiModule, AiModuleStatus, AiSecretSummary,
+    AiToggle,
 };
 pub use api_keys::{ApiKeySummary, CreatedApiKey};
 pub use boards::{

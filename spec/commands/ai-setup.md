@@ -71,6 +71,7 @@ dsc ai llm presets <discourse> [--format text|json|yaml]
 dsc ai secret list <discourse> [--format text|json|yaml]
 dsc ai secret create <discourse> <name> --secret-stdin
 dsc ai llm create <discourse> --preset <provider>/<model> --secret <name> [--name <display-name>] [--default]
+dsc ai llm update <discourse> <llm> --preset <provider>/<model> [--name <display-name>]
 dsc ai llm default <discourse> <llm>
 dsc ai enable <discourse> <module>[/<feature>]... [--groups <group1,group2>]
 dsc ai disable <discourse> <module>[/<feature>]...
@@ -82,6 +83,7 @@ Every write names exactly one forum, honours global `--dry-run` with an ordered 
 - `secret list` reads the masked AI Secrets index: ID, name, and which LLMs or embeddings use each secret. It never calls `GET ai-secrets/:id`, which returns the secret unmasked.
 - `secret create` reads exactly one non-empty line from stdin. It refuses an interactive terminal, where the value would echo, and refuses to read a secret under `--dry-run`, as R88 requires. It refuses an existing name rather than overwrite it; rotation is a later, separate command. Output is the new ID and name only.
 - `llm create --preset` builds the create request from the chosen preset and references the named AI Secret by ID, so no secret value passes through `dsc`. The exact preset-to-request mapping is pinned from the admin UI's preset handling during the Phase 2 capture. An existing definition with the same provider, model and endpoint is a no-op when its allowlisted fields match, and refused otherwise. `--default` also sets `ai_default_llm_model`, showing the previous default in the plan.
+- `llm update --preset` switches an existing LLM to another preset model of the same provider, in place, for upgrades such as GPT-5.6 Sol to a later Sol. The LLM keeps its ID, so the default LLM and every agent and feature using it follow. It sends the model name, display name, limits and listed costs; the secret, provider parameters and vision settings are kept. The endpoint follows the new preset only when the LLM still uses its old preset's endpoint, so a customised endpoint is kept. Discourse cannot change an LLM's provider, so a different provider is refused with the create-and-default route instead. Seeded LLMs are refused.
 - `llm default` sets `ai_default_llm_model` to an existing LLM, given by ID or exact display name.
 - `enable` resolves module and feature names against the features response, then plans in dependency order: turn on `discourse_ai_enabled` if needed, check module prerequisites, set the module toggle, set any named feature toggles and, for features that need agent access, set the agent's allowed groups from `--groups`. A missing prerequisite is refused with the command that fixes it, such as `dsc ai llm default`; `enable` never creates LLMs or secrets. Access is never granted implicitly: an agent-access feature whose agent has no allowed groups is refused unless `--groups` is given. Success means the features response now reports each requested feature enabled; otherwise the command fails and prints the server's `needs_setup` note.
 - `disable` switches off the named module or feature toggles and leaves LLMs, secrets and agents in place.
@@ -160,6 +162,15 @@ Authorised read-only capture of `ai-features.json`, `ai-agents.json`, `ai-secret
 
 `dsc ai status koloki-demo` then reported every module off with the reasons above, and one problem: no LLMs are configured.
 
+### Live writes - `koloki-demo`, 2026-12-06
+
+With a synthetic key and a secret named `dsc-synthetic-openai`; no provider was contacted.
+
+- `ai secret create` sent `POST ai-secrets.json` and got 201 with `{"ai_secret": {...}}`, secret masked. The new secret listed with `used_by` 0.
+- `ai llm create --preset open_ai/gpt-5.6-luna --default` sent the preset-built `ai_llm` object. The Luna preset gave the model endpoint `https://api.openai.com/v1/responses`, not the provider's `/v1/chat/completions`. The response was 201 with `{"ai_llm": {...}}`, and `ai_default_llm_model` then read back as the new ID. A repeat run sent nothing.
+- `ai llm update ... --preset open_ai/gpt-5.6-sol` sent a partial `PUT ai-llms/:id.json` and the LLM read back with the new model under the same ID. An Anthropic preset was refused before any request.
+- `ai status` then showed the default LLM on every agent-backed feature, and summarization and the AI helper as able to be switched on.
+
 ## Phases
 
 ### Phase 1 - blocking
@@ -169,8 +180,8 @@ Authorised read-only capture of `ai-features.json`, `ai-agents.json`, `ai-secret
 
 ### Phase 2 - setup primitives
 
-- [ ] Capture AI Secret create, LLM create from a preset, default LLM, module and feature toggles, and agent group updates on a disposable forum.
-- [ ] Implement `ai llm presets`, `ai secret list|create`, `ai llm create|default` and `ai enable|disable`, each with zero-write dry-run tests, plan-fidelity tests and post-write verification. Tests prove a secret read from stdin never appears in any output.
+- [~] Capture AI Secret create, LLM create from a preset, default LLM, module and feature toggles, and agent group updates on a disposable forum. Secret create, LLM create, default LLM and model update were captured on koloki-demo on 2026-12-06; toggles and agent groups remain.
+- [~] Implement `ai llm presets`, `ai secret list|create`, `ai llm create|update|default` and `ai enable|disable`. Everything except `ai enable|disable` is implemented, each with zero-write dry-run tests, plan-fidelity tests and post-write verification. Tests prove a secret read from stdin never appears in any output.
 
 ### Phase 3 - one-command setup
 
