@@ -602,7 +602,8 @@ pub enum Commands {
   dsc board templates
   dsc --dry-run board scaffold myforum to-do
   dsc board show myforum 3
-  dsc board pull myforum 3 board.yaml")]
+  dsc board pull myforum 3 board.yaml
+  dsc --dry-run board column create myforum 3 Review --tag needs-review")]
     Board {
         #[command(subcommand)]
         command: BoardCommand,
@@ -1150,6 +1151,61 @@ pub enum BoardCommand {
         #[arg(long)]
         force: bool,
     },
+    /// Manage the columns of an existing board.
+    #[command(after_help = "Examples:
+  dsc --dry-run board column create myforum 3 Review --tag needs-review
+  dsc board column create myforum 3 \"In progress\" --sort recency")]
+    Column {
+        #[command(subcommand)]
+        command: BoardColumnCommand,
+    },
+}
+
+#[derive(Subcommand)]
+#[command(next_display_order = None)]
+pub enum BoardColumnCommand {
+    /// Append one column, optionally bound to an existing tag. Plans from the
+    /// side-effect-free board index and verifies the result before succeeding.
+    #[command(after_help = "Examples:
+  dsc --dry-run board column create myforum 3 Review --tag needs-review
+  dsc board column create myforum 3 Review --tag needs-review --sort recency
+  dsc board column create myforum 3 Reference --format json")]
+    Create {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Column title. Must not match an existing column with a different definition.
+        title: String,
+        /// Existing tag to bind; it must already be visible to the API user.
+        #[arg(long)]
+        tag: Option<String>,
+        /// Card sort order. Omit to use the server default.
+        #[arg(long, value_enum)]
+        sort: Option<BoardColumnSort>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+}
+
+/// Card sort order for a board column.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardColumnSort {
+    /// Manual card order.
+    Priority,
+    /// Most recently active first.
+    Recency,
+}
+
+impl BoardColumnSort {
+    pub fn as_api_value(self) -> &'static str {
+        match self {
+            Self::Priority => "priority",
+            Self::Recency => "recency",
+        }
+    }
 }
 
 #[derive(Subcommand)]

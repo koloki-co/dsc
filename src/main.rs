@@ -1795,6 +1795,25 @@ fn main() -> Result<()> {
                 local_path,
                 force,
             } => commands::board::board_pull(&config, &discourse, board_id, &local_path, force),
+            BoardCommand::Column { command } => match command {
+                BoardColumnCommand::Create {
+                    discourse,
+                    board_id,
+                    title,
+                    tag,
+                    sort,
+                    format,
+                } => commands::board::board_column_create(
+                    &config,
+                    &discourse,
+                    board_id,
+                    &title,
+                    tag.as_deref(),
+                    sort,
+                    format,
+                    dry_run,
+                ),
+            },
         },
 
         Commands::UpcomingChange { command } => match command {

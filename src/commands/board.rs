@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use crate::api::{
-    Board, BoardAssignee, BoardCard, BoardDetail, DiscourseClient, board_create_payload,
+    Board, BoardAssignee, BoardCard, BoardColumn, BoardDetail, DiscourseClient,
+    board_column_create_payload, board_columns_path, board_create_payload,
 };
-use crate::cli::ListFormat;
+use crate::cli::{BoardColumnSort, ListFormat};
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
 use crate::utils::{atomic_write, ensure_output_available, is_json_path, slugify};
@@ -238,6 +239,390 @@ fn emit_scaffold_result(
                 result.template,
                 result.board_id.unwrap_or_default()
             );
+        }
+        Ok(())
+    })
+}
+
+// ─── Column create ──────────────────────────────────────────────────────────
+
+/// Plan or outcome of `board column create`.
+#[derive(Debug, Serialize)]
+struct BoardColumnCreateResult {
+    discourse: String,
+    board_id: i64,
+    board_name: String,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_id: Option<u64>,
+    /// `None` leaves the sort order to the server default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_sort: Option<String>,
+    /// `planned`, `created`, or `unchanged`.
+    action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    column_id: Option<i64>,
+    /// Column titles in board order before the write.
+    columns_before: Vec<String>,
+    /// Column titles in board order after the write (or as planned).
+    columns_after: Vec<String>,
+    /// The exact path and JSON body of the sole mutating request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<serde_json::Value>,
+}
+
+/// A tag resolved exactly against the tags visible to the API user.
+struct ResolvedTag {
+    id: u64,
+    name: String,
+}
+
+/// Append one column to an existing board.
+///
+/// Planning uses only the side-effect-free board index and tag list; the
+/// board-detail GET, which can sync cards and record views, is never called.
+/// The single POST is not replayed on a transport failure, and success is
+/// reported only after a fresh index read shows the new column by ID with the
+/// requested definition.
+#[allow(clippy::too_many_arguments)]
+pub fn board_column_create(
+    config: &Config,
+    discourse_name: &str,
+    board_id: i64,
+    title: &str,
+    tag: Option<&str>,
+    sort: Option<BoardColumnSort>,
+    format: ListFormat,
+    dry_run: bool,
+) -> Result<()> {
+    let title = title.trim();
+    if title.is_empty() {
+        bail!("column title must not be empty");
+    }
+    let tag = match tag.map(str::trim) {
+        Some("") => bail!("--tag must not be empty; omit it to create an unbound column"),
+        other => other,
+    };
+    let default_sort = sort.map(BoardColumnSort::as_api_value);
+
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+
+    let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    let resolved = match tag {
+        Some(name) => Some(resolve_tag_exactly(&client, name)?),
+        None => None,
+    };
+    let columns_before = board_column_titles(&board);
+
+    let result = |action: &str, column_id: Option<i64>, columns_after: Vec<String>| {
+        BoardColumnCreateResult {
+            discourse: discourse.name.clone(),
+            board_id,
+            board_name: board.name.clone(),
+            title: title.to_string(),
+            tag_name: resolved.as_ref().map(|tag| tag.name.clone()),
+            tag_id: resolved.as_ref().map(|tag| tag.id),
+            default_sort: default_sort.map(str::to_string),
+            action: action.to_string(),
+            column_id,
+            columns_before: columns_before.clone(),
+            columns_after,
+            request_path: None,
+            request: None,
+        }
+    };
+
+    if let Some(existing) =
+        existing_column_for_title(&board, title, resolved.as_ref(), default_sort)?
+    {
+        return emit_column_create_result(
+            format,
+            result("unchanged", Some(existing.id), columns_before.clone()),
+        );
+    }
+    if let Some(tag) = &resolved {
+        refuse_duplicate_binding(&board, tag)?;
+    }
+
+    let path = board_columns_path(board_id);
+    let payload = board_column_create_payload(
+        title,
+        resolved.as_ref().map(|tag| tag.name.as_str()),
+        default_sort,
+    );
+    let mut planned_order = columns_before.clone();
+    planned_order.push(title.to_string());
+    let planned = BoardColumnCreateResult {
+        request_path: Some(path.clone()),
+        request: Some(payload.clone()),
+        ..result("planned", None, planned_order)
+    };
+    if dry_run {
+        return emit_column_create_result(format, planned);
+    }
+
+    let created = client
+        .create_board_column(board_id, &payload)
+        .with_context(|| {
+            format!(
+                "creating column '{title}' on board {board_id}; the column may still have been \
+                 created. Re-list with `dsc board list {}` before retrying; do not replay blindly",
+                discourse.name
+            )
+        })?;
+    verify_created_column(
+        &created,
+        title,
+        resolved.as_ref(),
+        default_sort,
+        "create response",
+    )?;
+
+    let refreshed = find_indexed_board(&client.list_boards()?, board_id)
+        .context("board column create verification failed")?;
+    let indexed = refreshed
+        .columns
+        .iter()
+        .find(|column| column.id == created.id)
+        .ok_or_else(|| {
+            anyhow!(
+                "board column create verification failed: column {} is not in the refreshed board index",
+                created.id
+            )
+        })?;
+    verify_created_column(
+        indexed,
+        title,
+        resolved.as_ref(),
+        default_sort,
+        "board index",
+    )?;
+    let same_title = refreshed
+        .columns
+        .iter()
+        .filter(|column| titles_conflict(&column.title, title))
+        .count();
+    if same_title != 1 {
+        bail!(
+            "board column create verification failed: expected exactly one column titled '{title}' in the board index, found {same_title}"
+        );
+    }
+
+    emit_column_create_result(
+        format,
+        BoardColumnCreateResult {
+            action: "created".to_string(),
+            column_id: Some(created.id),
+            columns_after: board_column_titles(&refreshed),
+            ..planned
+        },
+    )
+}
+
+fn find_indexed_board(boards: &[Board], board_id: i64) -> Result<Board> {
+    boards
+        .iter()
+        .find(|board| board.id == board_id)
+        .cloned()
+        .ok_or_else(|| {
+            anyhow!("board {board_id} is not in the board index visible to the API user; check `dsc board list`")
+        })
+}
+
+/// Resolve a tag name to exactly one tag visible to the API user. A missing,
+/// case-variant or ambiguous match is refused: it must never degrade into an
+/// unbound column or a newly created tag.
+fn resolve_tag_exactly(client: &DiscourseClient, name: &str) -> Result<ResolvedTag> {
+    let tags = client.list_tags()?;
+    let exact = tags
+        .iter()
+        .filter(|tag| tag.text == name)
+        .collect::<Vec<_>>();
+    match exact.as_slice() {
+        [tag] => Ok(ResolvedTag {
+            id: tag.id,
+            name: tag.text.clone(),
+        }),
+        [] => {
+            let near = tags
+                .iter()
+                .filter(|tag| tag.text.eq_ignore_ascii_case(name))
+                .map(|tag| tag.text.as_str())
+                .collect::<Vec<_>>();
+            let hint = if near.is_empty() {
+                String::new()
+            } else {
+                format!(" (case-different matches: {})", near.join(", "))
+            };
+            bail!(
+                "tag '{name}' is not in the tag list visible to the API user{hint}; refusing to \
+                 create an unbound column or a replacement tag. Check the tag exists and the API \
+                 user can see it"
+            )
+        }
+        _ => bail!(
+            "tag name '{name}' matches {} tags; refusing an ambiguous binding",
+            exact.len()
+        ),
+    }
+}
+
+fn titles_conflict(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Whether an indexed column's binding is exactly the requested one. `None`
+/// means the index cannot show the binding reliably (an ID without a name).
+fn column_binding_matches(column: &BoardColumn, tag: Option<&ResolvedTag>) -> Option<bool> {
+    match (tag, column.tag_id, column.tag_name.as_deref()) {
+        (_, Some(_), None) => None,
+        (None, None, None) => Some(true),
+        (None, _, Some(_)) => Some(false),
+        (Some(tag), id, Some(name)) => {
+            Some(name == tag.name && id.is_none_or(|id| u64::try_from(id).ok() == Some(tag.id)))
+        }
+        (Some(_), None, None) => Some(false),
+    }
+}
+
+/// Find a column whose title conflicts with the requested one. An exact,
+/// verifiable match is a no-op; anything else is refused.
+fn existing_column_for_title<'a>(
+    board: &'a Board,
+    title: &str,
+    tag: Option<&ResolvedTag>,
+    default_sort: Option<&str>,
+) -> Result<Option<&'a BoardColumn>> {
+    let matches = board
+        .columns
+        .iter()
+        .filter(|column| titles_conflict(&column.title, title))
+        .collect::<Vec<_>>();
+    let existing = match matches.as_slice() {
+        [] => return Ok(None),
+        [column] => *column,
+        _ => bail!(
+            "board '{}' already has {} columns titled like '{title}'; review it manually",
+            board.name,
+            matches.len()
+        ),
+    };
+    let sort_matches =
+        default_sort.is_none_or(|sort| existing.default_sort.as_deref() == Some(sort));
+    match column_binding_matches(existing, tag) {
+        Some(true) if existing.title == title && sort_matches => Ok(Some(existing)),
+        None => bail!(
+            "column '{}' (id {}) already exists but the board index does not show its tag binding; \
+             refusing because the request cannot be verified as a repeat",
+            existing.title,
+            existing.id
+        ),
+        _ => bail!(
+            "column '{}' (id {}) already exists on board '{}' with a different definition \
+             (tag: {}, sort: {}); refusing to create a conflicting title",
+            existing.title,
+            existing.id,
+            board.name,
+            existing.tag_name.as_deref().unwrap_or("none"),
+            existing.default_sort.as_deref().unwrap_or("default")
+        ),
+    }
+}
+
+fn refuse_duplicate_binding(board: &Board, tag: &ResolvedTag) -> Result<()> {
+    if let Some(column) = board.columns.iter().find(|column| {
+        column.tag_name.as_deref() == Some(tag.name.as_str())
+            || column.tag_id.and_then(|id| u64::try_from(id).ok()) == Some(tag.id)
+    }) {
+        bail!(
+            "tag '{}' is already bound to column '{}' (id {}) on board '{}'; refusing a duplicate binding",
+            tag.name,
+            column.title,
+            column.id,
+            board.name
+        );
+    }
+    Ok(())
+}
+
+fn verify_created_column(
+    column: &BoardColumn,
+    title: &str,
+    tag: Option<&ResolvedTag>,
+    default_sort: Option<&str>,
+    source: &str,
+) -> Result<()> {
+    let sort_matches = default_sort.is_none_or(|sort| column.default_sort.as_deref() == Some(sort));
+    if column.title != title || column_binding_matches(column, tag) != Some(true) || !sort_matches {
+        bail!(
+            "board column create verification failed in {source}: expected column '{title}' \
+             (tag: {}, sort: {}), found '{}' (id {}, tag: {}, sort: {})",
+            tag.map(|tag| tag.name.as_str()).unwrap_or("none"),
+            default_sort.unwrap_or("default"),
+            column.title,
+            column.id,
+            column.tag_name.as_deref().unwrap_or("none"),
+            column.default_sort.as_deref().unwrap_or("default")
+        );
+    }
+    Ok(())
+}
+
+fn emit_column_create_result(format: ListFormat, result: BoardColumnCreateResult) -> Result<()> {
+    emit_with(format, &result, || {
+        let tag = match (&result.tag_name, result.tag_id) {
+            (Some(name), Some(id)) => format!("{name} (id {id})"),
+            _ => "none".to_string(),
+        };
+        let sort = result.default_sort.as_deref().unwrap_or("server default");
+        match result.action.as_str() {
+            "planned" => {
+                println!(
+                    "[dry-run] create column '{}' on board '{}' (id {}) on {}",
+                    result.title, result.board_name, result.board_id, result.discourse
+                );
+                println!("tag: {tag}");
+                println!("sort: {sort}");
+                println!("columns before: {}", result.columns_before.join(" -> "));
+                println!("columns after:  {}", result.columns_after.join(" -> "));
+                let request = serde_json::to_string(
+                    result
+                        .request
+                        .as_ref()
+                        .expect("planned column create must include its request"),
+                )
+                .context("serializing board column create plan")?;
+                println!(
+                    "+ POST {} {request}",
+                    result.request_path.as_deref().unwrap_or_default()
+                );
+                if result.tag_name.is_some() {
+                    println!(
+                        "note: binding a tag can add matching topic cards to this column on the next board sync"
+                    );
+                }
+            }
+            "unchanged" => println!(
+                "Column '{}' (id {}) already exists on board '{}' with this definition; no changes made.",
+                result.title,
+                result.column_id.unwrap_or_default(),
+                result.board_name
+            ),
+            _ => {
+                println!(
+                    "Created column '{}' (id {}) on board '{}'; tag: {tag}; sort: {sort}.",
+                    result.title,
+                    result.column_id.unwrap_or_default(),
+                    result.board_name
+                );
+                println!("columns: {}", result.columns_after.join(" -> "));
+            }
         }
         Ok(())
     })
