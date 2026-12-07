@@ -13,7 +13,7 @@ dsc board column create <discourse> <board-id> <title> [--tag <name>] [--sort pr
 dsc board column edit <discourse> <board-id> <column-id> [--title <title>] [--tag <name> | --clear-tag] [--sort priority|recency]
 ```
 
-Status (2026-12-07): `create` and `edit` are implemented and mock-tested. Neither has been run against a live forum yet.
+Status (2026-12-07): `create` and `edit` are implemented and mock-tested. `edit` has also had a live check on koloki-demo, recorded under API evidence; tag binding and `create` have not been run against a live forum.
 
 - `create` appends one column. Resolve tag names exactly to an existing tag visible to the acting user. Unknown, inaccessible, ambiguous and duplicate bindings must not degrade into an unbound column. Refuse a conflicting title on create; a retry with the same verified definition is a no-op. After a timeout re-list before retrying, never blindly replay a POST.
 - `edit` changes only the requested fields. Overlay them on the current column and send the complete mutable object, including title, icon, colour and any existing move actions. Omitted flags preserve their values; clearing a tag is explicit. If the current value cannot be read reliably, refuse rather than replace it with a default. Warn that binding changes can change card membership and floater tags; do not move topic cards or edit their underlying topics.
@@ -37,6 +37,12 @@ The earlier [R58 capture](boards.md#reference-captured-exchanges) exercised crea
 | Reorder column | `POST /boards/api/boards/:id/move-column.json` with `{"column_id":12,"direction":-1}` sends the column left and returns `{"column_order":[...]}`. `1` sends it right. |
 | Create board and grants | `POST /boards/api/boards.json` accepts `board.category_ids`, `board.columns`, and `board.acl`, for example `[{"type":"group","id":42,"permission":"edit"}]` in `acl`. The upstream controller tests assert mandatory administrator access is retained and invalid ACLs roll back the board and its columns. The create response omits the full ACL. |
 | Edit grants | `PUT /boards/api/boards/:id.json` accepts a replacement `board.acl` and returns the board with ACL for managers. Merge only against complete current grants; do not send a one-entry replacement to add a single grant. |
+
+### Live check of `column edit` - koloki-demo, 2026-12-07
+
+Discourse `2026.12.0-latest` (commit `567de4f`), admin API key. `dsc board scaffold koloki-demo to-do` created a disposable restricted board. The index reported all nine mutable keys (`title`, `icon`, `default_sort`, `tag_id`, `tag_name`, `move_to_category_id`, `move_to_assigned`, `move_to_status`, `color`) for every column, plus `id`, `position` and `unicode_title`; on scaffolded columns the optional ones were `null`. `GET /session/current.json` with the API key returned `current_user` with `admin`, `moderator` and `staff` all `true`.
+
+`board column edit ... --title Doing --sort recency` planned and sent the whole-object `PUT /boards/api/boards/:id/columns/:id.json`, and the fresh index read matched every field. A repeat was a no-op, and a case-insensitive clash with another column's title was refused before any write. The board was then deleted (`DELETE /boards/api/boards/:id.json`, 204). Not exercised live: tag binding and clearing (the forum had no tags), and preserving non-null icons, colours or move actions, which the mock tests cover.
 
 ## Acceptance
 
