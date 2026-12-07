@@ -199,6 +199,7 @@ pub struct BoardDetail {
     pub columns: Vec<BoardColumn>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct BoardListEnvelope {
     #[serde(default)]
@@ -263,9 +264,23 @@ pub(crate) fn board_column_create_payload(
     serde_json::json!({ "column": column })
 }
 
+/// Path for updating one column of a board.
+pub(crate) fn board_column_path(board_id: i64, column_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/columns/{column_id}.json")
+}
+
 impl DiscourseClient {
     /// List every board accessible to the configured API user.
     pub fn list_boards(&self) -> Result<Vec<Board>> {
+        self.list_boards_raw()?
+            .into_iter()
+            .map(|board| serde_json::from_value(board).context("parsing boards list response"))
+            .collect()
+    }
+
+    /// List every accessible board as raw JSON, so a caller can tell a field
+    /// the index omits from one it reports as `null`.
+    pub fn list_boards_raw(&self) -> Result<Vec<Value>> {
         let response = self.get(BOARDS_PATH)?;
         let status = response.status();
         let text = response
@@ -274,9 +289,13 @@ impl DiscourseClient {
         if !status.is_success() {
             return Err(boards_http_error("board list", status, &text));
         }
-        let envelope: BoardListEnvelope =
+        let mut envelope: Value =
             serde_json::from_str(&text).context("parsing boards list response")?;
-        Ok(envelope.boards)
+        match envelope.get_mut("boards").map(Value::take) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(boards)) => Ok(boards),
+            Some(_) => anyhow::bail!("parsing boards list response: `boards` is not a list"),
+        }
     }
 
     /// Fetch one board's full definition: metadata plus every column and its
@@ -333,6 +352,31 @@ impl DiscourseClient {
         }
         let envelope: BoardColumnEnvelope =
             serde_json::from_str(&text).context("parsing board column create response")?;
+        Ok(envelope.column)
+    }
+}
+
+impl DiscourseClient {
+    /// Replace one column's mutable definition. The Boards plugin treats the
+    /// body as the whole object: omitted fields are reset, so callers must
+    /// send every mutable field.
+    pub fn update_board_column(
+        &self,
+        board_id: i64,
+        column_id: i64,
+        payload: &Value,
+    ) -> Result<BoardColumn> {
+        let path = board_column_path(board_id, column_id);
+        let response = self.send_retrying(|| Ok(self.put(&path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading board column update response")?;
+        if !status.is_success() {
+            return Err(boards_http_error("update board column", status, &text));
+        }
+        let envelope: BoardColumnEnvelope =
+            serde_json::from_str(&text).context("parsing board column update response")?;
         Ok(envelope.column)
     }
 }

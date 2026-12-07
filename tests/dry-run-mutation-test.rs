@@ -126,7 +126,10 @@ fn get_body(path: &str) -> String {
             .to_string();
     }
     if p == "/boards/api/boards.json" {
-        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","columns":[{"id":1,"title":"Backlog","tag_id":null,"tag_name":null}]}]}"#.to_string();
+        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","columns":[{"id":1,"title":"Backlog","icon":null,"default_sort":"priority","tag_id":null,"tag_name":null,"move_to_category_id":null,"move_to_assigned":null,"move_to_status":null,"color":null}]}]}"#.to_string();
+    }
+    if p == "/session/current.json" {
+        return r#"{"current_user":{"id":1,"username":"system","admin":true}}"#.to_string();
     }
     if p == "/tags.json" {
         return r#"{"tags":[{"id":1,"text":"alpha","count":1,"pm_count":0,"description":"d"}]}"#
@@ -356,6 +359,13 @@ const CASES: &[Case] = &[
         "board column create",
         &[
             "board", "column", "create", "mock", "3", "Review", "--tag", "alpha",
+        ],
+        true,
+    ),
+    (
+        "board column edit",
+        &[
+            "board", "column", "edit", "mock", "3", "1", "--tag", "alpha",
         ],
         true,
     ),

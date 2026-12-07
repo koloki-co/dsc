@@ -69,6 +69,27 @@ pub struct UserDetail {
 }
 
 impl DiscourseClient {
+    /// Whether the acting API user is staff (admin or moderator), read from
+    /// the side-effect-free `GET /session/current.json`. Staff see every tag,
+    /// so a staff user's view of a tag binding is complete.
+    pub fn current_user_is_staff(&self) -> Result<bool> {
+        let response = self.get("/session/current.json")?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading current session response")?;
+        if !status.is_success() {
+            return Err(http_error("current session request", status, &text));
+        }
+        let value: Value =
+            serde_json::from_str(&text).context("parsing current session response")?;
+        let user = value
+            .get("current_user")
+            .ok_or_else(|| anyhow!("current session response missing `current_user` field"))?;
+        let flag = |name: &str| user.get(name).and_then(Value::as_bool) == Some(true);
+        Ok(flag("admin") || flag("moderator") || flag("staff"))
+    }
+
     /// List users via the admin users endpoint.
     ///
     /// `listing` is one of: `active` (default), `new`, `staff`, `suspended`,

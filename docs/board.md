@@ -64,6 +64,29 @@ dsc --dry-run board column create myforum 3 Review --tag needs-review
 dsc board column create myforum 3 Review --tag needs-review --sort recency
 ```
 
+## Edit a column
+
+```text
+dsc board column edit <discourse> <board-id> <column-id> [--title <title>] [--tag <name> | --clear-tag] [--sort priority|recency] [--format text|json|yaml] [--dry-run]
+```
+
+Changes only the fields you name and preserves the rest. Boards treats a column update as a whole object and resets any field the request omits, so `dsc` reads the column's current definition from the side-effect-free board index, overlays your changes, and sends every mutable field: title, icon, tag, sort, colour and the move-to category, assignee and status actions. Find column IDs with `dsc board list <discourse> --format json`.
+
+- Omitted flags keep their current values. Removing a tag binding needs an explicit `--clear-tag`.
+- `--tag` follows the same exact-match rules as `column create`, and a tag bound to another column on the board is refused. A title that matches another column (ignoring case) is refused.
+- The board index shows a tag the API user cannot see as no tag at all, so an edit could silently unbind the column. `dsc` checks `/session/current.json` and refuses unless the API user is staff, who see every tag.
+- If the index omits any mutable field, or shows only part of a tag binding, the edit is refused rather than resetting it. `dsc` never falls back to the board-detail GET.
+- The plan shows each changed field before and after, with resolved tag IDs, and the exact `PUT` body. An edit that changes nothing is a no-op.
+- Success is reported only after a fresh index read shows the column by ID with every planned field.
+
+Changing a tag binding can change which topic cards the column shows and the tags on its floater cards. The command does not move cards or edit topics.
+
+```bash
+dsc --dry-run board column edit myforum 3 12 --title Review
+dsc board column edit myforum 3 12 --tag needs-review --sort recency
+dsc board column edit myforum 3 12 --clear-tag
+```
+
 ## Show a board
 
 ```text
@@ -147,5 +170,5 @@ Schema v1 contains only stable, mutable board fields and identity fields needed 
 ## Notes
 
 - Auth is the standard configured `apikey`/`api_username`; the acting user needs the board ACL `view` to read.
-- `--dry-run` permits `board list` and plans `board scaffold` and `board column create`, but refuses `board show` and `board pull` because the detail endpoint can mutate board cards and view history.
+- `--dry-run` permits `board list` and plans `board scaffold`, `board column create` and `board column edit`, but refuses `board show` and `board pull` because the detail endpoint can mutate board cards and view history.
 - `push` (guarded, declarative updates and card management) is a later phase - see `spec/commands/boards.md`.

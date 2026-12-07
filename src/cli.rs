@@ -1156,7 +1156,8 @@ pub enum BoardCommand {
     /// Manage the columns of an existing board.
     #[command(after_help = "Examples:
   dsc --dry-run board column create myforum 3 Review --tag needs-review
-  dsc board column create myforum 3 \"In progress\" --sort recency")]
+  dsc board column create myforum 3 \"In progress\" --sort recency
+  dsc --dry-run board column edit myforum 3 12 --tag needs-review")]
     Column {
         #[command(subcommand)]
         command: BoardColumnCommand,
@@ -1184,6 +1185,39 @@ pub enum BoardColumnCommand {
         #[arg(long)]
         tag: Option<String>,
         /// Card sort order. Omit to use the server default.
+        #[arg(long, value_enum)]
+        sort: Option<BoardColumnSort>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Change chosen fields of one column, preserving every other field
+    /// (icon, colour, move actions). Plans from the side-effect-free board
+    /// index and verifies the result before succeeding.
+    #[command(after_help = "Examples:
+  dsc --dry-run board column edit myforum 3 12 --title Review
+  dsc board column edit myforum 3 12 --tag needs-review --sort recency
+  dsc board column edit myforum 3 12 --clear-tag --format json")]
+    Edit {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Column ID, from `dsc board list <discourse> --format json`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        column_id: i64,
+        /// New column title. Must not match another column on the board.
+        #[arg(long)]
+        title: Option<String>,
+        /// Existing tag to bind instead of the current one; it must already
+        /// be visible to the API user.
+        #[arg(long, conflicts_with = "clear_tag")]
+        tag: Option<String>,
+        /// Remove the column's tag binding.
+        #[arg(long)]
+        clear_tag: bool,
+        /// Card sort order.
         #[arg(long, value_enum)]
         sort: Option<BoardColumnSort>,
         /// Output format.

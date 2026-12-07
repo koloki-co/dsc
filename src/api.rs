@@ -44,7 +44,9 @@ pub use boards::{
     Board, BoardAssignee, BoardCard, BoardCardTag, BoardCardTopic, BoardColumn, BoardDetail,
     BoardUserRef,
 };
-pub(crate) use boards::{board_column_create_payload, board_columns_path, board_create_payload};
+pub(crate) use boards::{
+    board_column_create_payload, board_column_path, board_columns_path, board_create_payload,
+};
 pub use client::{DiscourseClient, VersionInfo};
 pub use explorer::{
     ExplorerParamInfo, ExplorerQueryCatalogue, ExplorerQueryDetails, ExplorerQuerySummary,
