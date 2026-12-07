@@ -4,7 +4,7 @@
 
 use crate::api::{
     Board, BoardAssignee, BoardCard, BoardColumn, BoardDetail, DiscourseClient,
-    board_column_create_payload, board_columns_path, board_create_payload,
+    board_column_create_payload, board_column_path, board_columns_path, board_create_payload,
 };
 use crate::cli::{BoardColumnSort, ListFormat};
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
@@ -347,7 +347,7 @@ pub fn board_column_create(
         );
     }
     if let Some(tag) = &resolved {
-        refuse_duplicate_binding(&board, tag)?;
+        refuse_duplicate_binding(&board, tag, None)?;
     }
 
     let path = board_columns_path(board_id);
@@ -536,10 +536,17 @@ fn existing_column_for_title<'a>(
     }
 }
 
-fn refuse_duplicate_binding(board: &Board, tag: &ResolvedTag) -> Result<()> {
+/// Refuse a tag already bound to a column of `board`, ignoring the column
+/// being edited, if any.
+fn refuse_duplicate_binding(
+    board: &Board,
+    tag: &ResolvedTag,
+    except_column: Option<i64>,
+) -> Result<()> {
     if let Some(column) = board.columns.iter().find(|column| {
-        column.tag_name.as_deref() == Some(tag.name.as_str())
-            || column.tag_id.and_then(|id| u64::try_from(id).ok()) == Some(tag.id)
+        Some(column.id) != except_column
+            && (column.tag_name.as_deref() == Some(tag.name.as_str())
+                || column.tag_id.and_then(|id| u64::try_from(id).ok()) == Some(tag.id))
     }) {
         bail!(
             "tag '{}' is already bound to column '{}' (id {}) on board '{}'; refusing a duplicate binding",
@@ -624,6 +631,512 @@ fn emit_column_create_result(format: ListFormat, result: BoardColumnCreateResult
                 );
                 println!("columns: {}", result.columns_after.join(" -> "));
             }
+        }
+        Ok(())
+    })
+}
+
+// ─── Column edit ────────────────────────────────────────────────────────────
+
+/// Mutable fields the Boards plugin resets when a column update omits them.
+/// The board index must report every one of these keys, even as `null`, for
+/// an edit to be planned losslessly.
+const COLUMN_MUTABLE_KEYS: &[&str] = &[
+    "title",
+    "icon",
+    "default_sort",
+    "tag_id",
+    "tag_name",
+    "move_to_category_id",
+    "move_to_assigned",
+    "move_to_status",
+    "color",
+];
+
+/// The complete mutable definition of one column. Fields `dsc` does not edit
+/// are kept as the index reported them, so they round-trip unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ColumnDefinition {
+    title: String,
+    icon: serde_json::Value,
+    default_sort: String,
+    tag_name: Option<String>,
+    tag_id: Option<i64>,
+    move_to_category_id: serde_json::Value,
+    move_to_assigned: serde_json::Value,
+    move_to_status: serde_json::Value,
+    color: serde_json::Value,
+}
+
+impl ColumnDefinition {
+    /// Read a definition from one raw index column, refusing anything the
+    /// index does not report reliably.
+    fn from_index(column: &serde_json::Value) -> Result<Self> {
+        let id = column.get("id").and_then(serde_json::Value::as_i64);
+        let label = id.map_or_else(|| "?".to_string(), |id| id.to_string());
+        let missing = COLUMN_MUTABLE_KEYS
+            .iter()
+            .filter(|key| column.get(**key).is_none())
+            .copied()
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            bail!(
+                "the board index does not report column {label}'s {}; refusing because an edit \
+                 sends the whole column and would reset unreported fields",
+                missing.join(", ")
+            );
+        }
+        let field = |key: &str| column[key].clone();
+        let title = column["title"]
+            .as_str()
+            .filter(|title| !title.trim().is_empty())
+            .ok_or_else(|| anyhow!("the board index reports no title for column {label}"))?
+            .to_string();
+        let default_sort = column["default_sort"]
+            .as_str()
+            .ok_or_else(|| anyhow!("the board index reports no sort order for column {label}"))?
+            .to_string();
+        let tag_id = match &column["tag_id"] {
+            serde_json::Value::Null => None,
+            value => Some(value.as_i64().ok_or_else(|| {
+                anyhow!("the board index reports a non-numeric tag_id for column {label}")
+            })?),
+        };
+        let tag_name = match &column["tag_name"] {
+            serde_json::Value::Null => None,
+            value => Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| {
+                        anyhow!("the board index reports a non-text tag_name for column {label}")
+                    })?
+                    .to_string(),
+            ),
+        };
+        if tag_id.is_some() != tag_name.is_some() {
+            bail!(
+                "the board index shows only part of column {label}'s tag binding (tag_id: {}, \
+                 tag_name: {}); refusing because the binding cannot be preserved reliably",
+                tag_id.map_or_else(|| "none".to_string(), |id| id.to_string()),
+                tag_name.as_deref().unwrap_or("none")
+            );
+        }
+        Ok(Self {
+            title,
+            icon: field("icon"),
+            default_sort,
+            tag_name,
+            tag_id,
+            move_to_category_id: field("move_to_category_id"),
+            move_to_assigned: field("move_to_assigned"),
+            move_to_status: field("move_to_status"),
+            color: field("color"),
+        })
+    }
+
+    /// The fields that differ from `other`, in payload order.
+    fn changed_fields(&self, other: &Self) -> Vec<ColumnField> {
+        ColumnField::ALL
+            .into_iter()
+            .filter(|field| field.differs(self, other))
+            .collect()
+    }
+}
+
+/// One mutable column field, so comparing and displaying a field are both
+/// exhaustive. Serialized as its payload key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnField {
+    Title,
+    Icon,
+    Tag,
+    DefaultSort,
+    MoveToCategoryId,
+    MoveToAssigned,
+    MoveToStatus,
+    Color,
+}
+
+impl ColumnField {
+    /// Every field, in payload order.
+    const ALL: [Self; 8] = [
+        Self::Title,
+        Self::Icon,
+        Self::Tag,
+        Self::DefaultSort,
+        Self::MoveToCategoryId,
+        Self::MoveToAssigned,
+        Self::MoveToStatus,
+        Self::Color,
+    ];
+
+    /// The payload key. A tag binding is sent by name.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Icon => "icon",
+            Self::Tag => "tag_name",
+            Self::DefaultSort => "default_sort",
+            Self::MoveToCategoryId => "move_to_category_id",
+            Self::MoveToAssigned => "move_to_assigned",
+            Self::MoveToStatus => "move_to_status",
+            Self::Color => "color",
+        }
+    }
+
+    fn differs(self, a: &ColumnDefinition, b: &ColumnDefinition) -> bool {
+        match self {
+            Self::Title => a.title != b.title,
+            Self::Icon => a.icon != b.icon,
+            Self::Tag => a.tag_name != b.tag_name || a.tag_id != b.tag_id,
+            Self::DefaultSort => a.default_sort != b.default_sort,
+            Self::MoveToCategoryId => a.move_to_category_id != b.move_to_category_id,
+            Self::MoveToAssigned => a.move_to_assigned != b.move_to_assigned,
+            Self::MoveToStatus => a.move_to_status != b.move_to_status,
+            Self::Color => a.color != b.color,
+        }
+    }
+
+    fn display(self, column: &ColumnDefinition) -> String {
+        match self {
+            Self::Title => format!("'{}'", column.title),
+            Self::Icon => display_value(&column.icon),
+            Self::Tag => display_tag(column),
+            Self::DefaultSort => column.default_sort.clone(),
+            Self::MoveToCategoryId => display_value(&column.move_to_category_id),
+            Self::MoveToAssigned => display_value(&column.move_to_assigned),
+            Self::MoveToStatus => display_value(&column.move_to_status),
+            Self::Color => display_value(&column.color),
+        }
+    }
+}
+
+impl Serialize for ColumnField {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.key())
+    }
+}
+
+/// Exact whole-object payload for a column update. Shared by planning and
+/// application so dry-run cannot describe a different request from the live
+/// path.
+fn board_column_update_payload(column: &ColumnDefinition) -> serde_json::Value {
+    serde_json::json!({
+        "column": {
+            "title": column.title,
+            "icon": column.icon,
+            "tag_name": column.tag_name,
+            "default_sort": column.default_sort,
+            "move_to_category_id": column.move_to_category_id,
+            "move_to_assigned": column.move_to_assigned,
+            "move_to_status": column.move_to_status,
+            "color": column.color,
+        }
+    })
+}
+
+/// The tag binding an edit asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnTagEdit<'a> {
+    Keep,
+    Set(&'a str),
+    Clear,
+}
+
+impl<'a> ColumnTagEdit<'a> {
+    /// From `--tag` and `--clear-tag`, which the CLI makes mutually exclusive.
+    pub fn from_flags(tag: Option<&'a str>, clear: bool) -> Self {
+        match (tag, clear) {
+            (Some(name), _) => Self::Set(name),
+            (None, true) => Self::Clear,
+            (None, false) => Self::Keep,
+        }
+    }
+}
+
+/// Plan or outcome of `board column edit`.
+#[derive(Debug, Serialize)]
+struct BoardColumnEditResult {
+    discourse: String,
+    board_id: i64,
+    board_name: String,
+    column_id: i64,
+    /// `planned`, `updated`, or `unchanged`.
+    action: String,
+    /// Mutable fields whose value changes.
+    changed: Vec<ColumnField>,
+    before: ColumnDefinition,
+    after: ColumnDefinition,
+    /// The exact path and JSON body of the sole mutating request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<serde_json::Value>,
+}
+
+/// Change chosen fields of one existing column.
+///
+/// The Boards plugin resets any field an update omits, so the requested
+/// changes are overlaid on the column's current definition from the
+/// side-effect-free board index and the whole object is sent. The index hides
+/// tags the acting user cannot see, so a non-staff API user is refused. The
+/// board-detail GET is never called, and success is reported only after a
+/// fresh index read shows the column by ID with the planned definition.
+#[allow(clippy::too_many_arguments)]
+pub fn board_column_edit(
+    config: &Config,
+    discourse_name: &str,
+    board_id: i64,
+    column_id: i64,
+    title: Option<&str>,
+    tag: ColumnTagEdit<'_>,
+    sort: Option<BoardColumnSort>,
+    format: ListFormat,
+    dry_run: bool,
+) -> Result<()> {
+    let title = title.map(str::trim);
+    if title == Some("") {
+        bail!("--title must not be empty");
+    }
+    let tag = match tag {
+        ColumnTagEdit::Set(name) if name.trim().is_empty() => {
+            bail!("--tag must not be empty; use --clear-tag to unbind the column")
+        }
+        ColumnTagEdit::Set(name) => ColumnTagEdit::Set(name.trim()),
+        other => other,
+    };
+    if title.is_none() && tag == ColumnTagEdit::Keep && sort.is_none() {
+        bail!("nothing to change; pass --title, --tag, --clear-tag or --sort");
+    }
+
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+
+    let raw_boards = client.list_boards_raw()?;
+    let raw_board = raw_boards
+        .iter()
+        .find(|board| board.get("id").and_then(serde_json::Value::as_i64) == Some(board_id))
+        .ok_or_else(|| {
+            anyhow!("board {board_id} is not in the board index visible to the API user; check `dsc board list`")
+        })?;
+    let board: Board = serde_json::from_value(raw_board.clone()).context("parsing board index")?;
+    let raw_column = raw_board
+        .get("columns")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|columns| {
+            columns
+                .iter()
+                .find(|column| column.get("id").and_then(serde_json::Value::as_i64) == Some(column_id))
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "column {column_id} is not on board '{}' (id {board_id}); check `dsc board list {} --format json`",
+                board.name,
+                discourse.name
+            )
+        })?;
+    let before = ColumnDefinition::from_index(raw_column)?;
+
+    if !client
+        .current_user_is_staff()
+        .context("checking that the API user can see every tag")?
+    {
+        bail!(
+            "the API user is not staff, so the board index can hide a tag binding as no tag; \
+             refusing because the edit could silently unbind column {column_id}"
+        );
+    }
+
+    let mut after = before.clone();
+    if let Some(title) = title {
+        if let Some(other) = board
+            .columns
+            .iter()
+            .find(|column| column.id != column_id && titles_conflict(&column.title, title))
+        {
+            bail!(
+                "column '{}' (id {}) on board '{}' already has a title like '{title}'; refusing a conflicting title",
+                other.title,
+                other.id,
+                board.name
+            );
+        }
+        after.title = title.to_string();
+    }
+    match tag {
+        ColumnTagEdit::Keep => {}
+        ColumnTagEdit::Clear => {
+            after.tag_name = None;
+            after.tag_id = None;
+        }
+        ColumnTagEdit::Set(name) => {
+            let resolved = resolve_tag_exactly(&client, name)?;
+            refuse_duplicate_binding(&board, &resolved, Some(column_id))?;
+            after.tag_id = Some(i64::try_from(resolved.id).context("tag id out of range")?);
+            after.tag_name = Some(resolved.name);
+        }
+    }
+    if let Some(sort) = sort {
+        after.default_sort = sort.as_api_value().to_string();
+    }
+
+    let changed = after.changed_fields(&before);
+    let result = BoardColumnEditResult {
+        discourse: discourse.name.clone(),
+        board_id,
+        board_name: board.name.clone(),
+        column_id,
+        action: "unchanged".to_string(),
+        changed: changed.clone(),
+        before: before.clone(),
+        after: after.clone(),
+        request_path: None,
+        request: None,
+    };
+    if changed.is_empty() {
+        return emit_column_edit_result(format, result);
+    }
+
+    let path = board_column_path(board_id, column_id);
+    let payload = board_column_update_payload(&after);
+    let planned = BoardColumnEditResult {
+        action: "planned".to_string(),
+        request_path: Some(path),
+        request: Some(payload.clone()),
+        ..result
+    };
+    if dry_run {
+        return emit_column_edit_result(format, planned);
+    }
+
+    let updated = client
+        .update_board_column(board_id, column_id, &payload)
+        .with_context(|| {
+            format!(
+                "updating column {column_id} on board {board_id}; the change may still have been \
+                 applied. Check the board's columns with `dsc board list {} --format json` before \
+                 retrying",
+                discourse.name
+            )
+        })?;
+    if updated.id != column_id {
+        bail!(
+            "board column edit verification failed in update response: expected column {column_id}, got {}",
+            updated.id
+        );
+    }
+
+    let refreshed = client
+        .list_boards_raw()
+        .context("board column edit verification failed")?;
+    let indexed = refreshed
+        .iter()
+        .find(|board| board.get("id").and_then(serde_json::Value::as_i64) == Some(board_id))
+        .and_then(|board| board.get("columns").and_then(serde_json::Value::as_array))
+        .and_then(|columns| {
+            columns
+                .iter()
+                .find(|column| column.get("id").and_then(serde_json::Value::as_i64) == Some(column_id))
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "board column edit verification failed: column {column_id} is not in the refreshed board index"
+            )
+        })?;
+    let actual =
+        ColumnDefinition::from_index(indexed).context("board column edit verification failed")?;
+    let differs = actual.changed_fields(&after);
+    if !differs.is_empty() {
+        bail!(
+            "board column edit verification failed in board index: column {column_id} differs \
+             from the requested definition in {}; it now reads {}",
+            differs
+                .iter()
+                .map(|field| field.key())
+                .collect::<Vec<_>>()
+                .join(", "),
+            serde_json::to_string(&actual).unwrap_or_default()
+        );
+    }
+
+    emit_column_edit_result(
+        format,
+        BoardColumnEditResult {
+            action: "updated".to_string(),
+            after: actual,
+            ..planned
+        },
+    )
+}
+
+fn display_value(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "none".to_string(),
+        serde_json::Value::String(text) => format!("'{text}'"),
+        other => other.to_string(),
+    }
+}
+
+fn display_tag(column: &ColumnDefinition) -> String {
+    match (&column.tag_name, column.tag_id) {
+        (Some(name), Some(id)) => format!("{name} (id {id})"),
+        _ => "none".to_string(),
+    }
+}
+
+fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) -> Result<()> {
+    emit_with(format, &result, || {
+        let tag_changed = result.changed.contains(&ColumnField::Tag);
+        match result.action.as_str() {
+            "unchanged" => println!(
+                "Column '{}' (id {}) on board '{}' already has this definition; no changes made.",
+                result.before.title, result.column_id, result.board_name
+            ),
+            action => {
+                if action == "planned" {
+                    println!(
+                        "[dry-run] edit column '{}' (id {}) on board '{}' (id {}) on {}",
+                        result.before.title,
+                        result.column_id,
+                        result.board_name,
+                        result.board_id,
+                        result.discourse
+                    );
+                } else {
+                    println!(
+                        "Updated column {} on board '{}':",
+                        result.column_id, result.board_name
+                    );
+                }
+                for field in &result.changed {
+                    println!(
+                        "~ {}: {} -> {}",
+                        field.key(),
+                        field.display(&result.before),
+                        field.display(&result.after)
+                    );
+                }
+                if action == "planned" {
+                    let request = serde_json::to_string(
+                        result
+                            .request
+                            .as_ref()
+                            .expect("planned column edit must include its request"),
+                    )
+                    .context("serializing board column edit plan")?;
+                    println!(
+                        "~ PUT {} {request}",
+                        result.request_path.as_deref().unwrap_or_default()
+                    );
+                }
+            }
+        }
+        if tag_changed {
+            println!(
+                "note: changing a tag binding can change which topic cards the column shows and \
+                 the tags on its floater cards; topics themselves are not edited"
+            );
         }
         Ok(())
     })
@@ -982,6 +1495,48 @@ fn card_summary(card: &BoardCard) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn column_definition_round_trips_every_mutable_field() {
+        let raw = serde_json::json!({
+            "id": 4, "title": "Doing", "icon": "play", "default_sort": "recency",
+            "tag_id": 9, "tag_name": "doing", "move_to_category_id": 7,
+            "move_to_assigned": "nobody", "move_to_status": "open", "color": "2f7ed8",
+            "position": 1, "unicode_title": "Doing"
+        });
+        let column = ColumnDefinition::from_index(&raw).unwrap();
+        assert_eq!(
+            board_column_update_payload(&column),
+            serde_json::json!({"column": {
+                "title": "Doing", "icon": "play", "tag_name": "doing",
+                "default_sort": "recency", "move_to_category_id": 7,
+                "move_to_assigned": "nobody", "move_to_status": "open", "color": "2f7ed8"
+            }})
+        );
+        assert!(column.changed_fields(&column).is_empty());
+    }
+
+    #[test]
+    fn column_definition_refuses_omitted_fields_and_partial_bindings() {
+        let omitted = serde_json::json!({"id": 4, "title": "Doing", "default_sort": "priority"});
+        let err = ColumnDefinition::from_index(&omitted)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("icon") && err.contains("move_to_status"),
+            "{err}"
+        );
+
+        let partial = serde_json::json!({
+            "id": 4, "title": "Doing", "icon": null, "default_sort": "priority",
+            "tag_id": 9, "tag_name": null, "move_to_category_id": null,
+            "move_to_assigned": null, "move_to_status": null, "color": null
+        });
+        let err = ColumnDefinition::from_index(&partial)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("only part"), "{err}");
+    }
 
     #[test]
     fn json_path_detected_by_extension_case_insensitively() {

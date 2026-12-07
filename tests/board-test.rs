@@ -603,8 +603,10 @@ struct ColumnMock {
     columns: Vec<serde_json::Value>,
     tags: Vec<serde_json::Value>,
     posts: Vec<serde_json::Value>,
+    puts: Vec<serde_json::Value>,
     detail_requests: usize,
     write: ColumnWrite,
+    staff: bool,
 }
 
 fn column_mock(columns: Vec<serde_json::Value>) -> ColumnMock {
@@ -700,6 +702,62 @@ fn handle_column(mut stream: TcpStream, state: &Arc<Mutex<ColumnMock>>) {
                 "201 Created",
                 serde_json::json!({ "column": column }).to_string(),
             )
+        }
+        ("GET", "/session/current.json") => (
+            "200 OK",
+            serde_json::json!({"current_user": {"id": 1, "username": "system", "admin": state.staff, "moderator": false}})
+                .to_string(),
+        ),
+        ("PUT", p) if p.starts_with("/boards/api/boards/3/columns/") => {
+            let id: i64 = p
+                .trim_start_matches("/boards/api/boards/3/columns/")
+                .trim_end_matches(".json")
+                .parse()
+                .expect("column id");
+            let request: serde_json::Value = serde_json::from_slice(&body).expect("column JSON");
+            state.puts.push(request.clone());
+            // Mirror Boards' ColumnMutator: every mutable field is assigned
+            // from the payload, so an omitted field is reset.
+            let payload = &request["column"];
+            let field = |key: &str| payload.get(key).cloned().unwrap_or(serde_json::Value::Null);
+            let tag_name = field("tag_name");
+            let tag_id = tag_name
+                .as_str()
+                .map(|name| {
+                    state
+                        .tags
+                        .iter()
+                        .find(|tag| tag["text"] == name)
+                        .map(|tag| tag["id"].clone())
+                        .expect("mock tag")
+                })
+                .unwrap_or(serde_json::Value::Null);
+            let sort = field("default_sort")
+                .as_str()
+                .unwrap_or("priority")
+                .to_string();
+            let mut column = serde_json::json!({
+                "id": id,
+                "title": field("title"),
+                "icon": field("icon"),
+                "default_sort": sort,
+                "tag_id": tag_id,
+                "tag_name": tag_name,
+                "move_to_category_id": field("move_to_category_id"),
+                "move_to_assigned": field("move_to_assigned"),
+                "move_to_status": field("move_to_status"),
+                "color": field("color"),
+            });
+            if state.write == ColumnWrite::StripTag {
+                column["tag_id"] = serde_json::Value::Null;
+                column["tag_name"] = serde_json::Value::Null;
+            }
+            if state.write != ColumnWrite::Drop
+                && let Some(stored) = state.columns.iter_mut().find(|c| c["id"] == id)
+            {
+                *stored = column.clone();
+            }
+            ("200 OK", serde_json::json!({ "column": column }).to_string())
         }
         ("GET", p) if p.starts_with("/boards/api/boards/") => {
             state.detail_requests += 1;
@@ -921,4 +979,283 @@ fn board_column_create_never_replays_a_post_whose_response_was_lost() {
         1,
         "the POST must not be replayed"
     );
+}
+
+/// Columns as the current Boards index reports them: every mutable key
+/// present, including move actions, icon and colour.
+fn full_columns() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "id": 1, "title": "Backlog", "icon": "inbox", "position": 0,
+            "default_sort": "priority", "tag_id": null, "tag_name": null,
+            "move_to_category_id": 7, "move_to_assigned": null,
+            "move_to_status": "open", "color": "2f7ed8"
+        }),
+        serde_json::json!({
+            "id": 2, "title": "Done", "icon": null, "position": 1,
+            "default_sort": "recency", "tag_id": 13, "tag_name": "Done",
+            "move_to_category_id": null, "move_to_assigned": "nobody",
+            "move_to_status": "closed", "color": null
+        }),
+    ]
+}
+
+fn staff_mock(columns: Vec<serde_json::Value>) -> ColumnMock {
+    ColumnMock {
+        staff: true,
+        ..column_mock(columns)
+    }
+}
+
+fn column_edit(config: &std::path::Path, extra: &[&str]) -> std::process::Output {
+    let mut args = vec!["board", "column", "edit", "alpha", "3"];
+    args.extend_from_slice(extra);
+    run_dsc(&args, config)
+}
+
+#[test]
+fn board_column_edit_dry_run_plans_the_whole_object_without_writes_or_detail_get() {
+    let (url, state) = start_column_mock(staff_mock(full_columns()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let output = run_dsc(
+        &[
+            "--dry-run",
+            "board",
+            "column",
+            "edit",
+            "alpha",
+            "3",
+            "1",
+            "--tag",
+            "needs-review",
+            "--format",
+            "json",
+        ],
+        &config,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).expect("plan JSON");
+    assert_eq!(plan["action"], "planned");
+    assert_eq!(plan["changed"], serde_json::json!(["tag_name"]));
+    assert_eq!(plan["before"]["tag_id"], serde_json::Value::Null);
+    assert_eq!(plan["after"]["tag_id"], 12);
+    assert_eq!(plan["request_path"], "/boards/api/boards/3/columns/1.json");
+    assert_eq!(
+        plan["request"],
+        serde_json::json!({"column": {
+            "title": "Backlog", "icon": "inbox", "tag_name": "needs-review",
+            "default_sort": "priority", "move_to_category_id": 7,
+            "move_to_assigned": null, "move_to_status": "open", "color": "2f7ed8"
+        }})
+    );
+
+    let text = run_dsc(
+        &[
+            "--dry-run",
+            "board",
+            "column",
+            "edit",
+            "alpha",
+            "3",
+            "1",
+            "--tag",
+            "needs-review",
+        ],
+        &config,
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        stdout.contains("~ tag_name: none -> needs-review (id 12)")
+            && stdout.contains("~ PUT /boards/api/boards/3/columns/1.json")
+            && stdout.contains("note: changing a tag binding"),
+        "{stdout}"
+    );
+    let state = state.lock().expect("lock state");
+    assert!(state.puts.is_empty(), "dry-run must not PUT");
+    assert_eq!(
+        state.detail_requests, 0,
+        "dry-run must not use the mutating detail GET"
+    );
+}
+
+#[test]
+fn board_column_edit_preserves_unmentioned_fields_and_a_repeat_is_a_no_op() {
+    let (url, state) = start_column_mock(staff_mock(full_columns()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let args = [
+        "2", "--title", "Shipped", "--sort", "priority", "--format", "json",
+    ];
+    let first = column_edit(&config, &args);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let updated: serde_json::Value = serde_json::from_slice(&first.stdout).expect("edit JSON");
+    assert_eq!(updated["action"], "updated");
+    assert_eq!(
+        updated["changed"],
+        serde_json::json!(["title", "default_sort"])
+    );
+    {
+        let state = state.lock().expect("lock state");
+        assert_eq!(
+            state.columns[1],
+            serde_json::json!({
+                "id": 2, "title": "Shipped", "icon": null, "default_sort": "priority",
+                "tag_id": 13, "tag_name": "Done", "move_to_category_id": null,
+                "move_to_assigned": "nobody", "move_to_status": "closed", "color": null
+            }),
+            "the tag binding and move actions must survive the edit"
+        );
+        assert_eq!(
+            state.columns[0],
+            full_columns()[0],
+            "other columns are untouched"
+        );
+    }
+
+    let second = column_edit(&config, &args);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let repeat: serde_json::Value = serde_json::from_slice(&second.stdout).expect("repeat JSON");
+    assert_eq!(repeat["action"], "unchanged");
+    let state = state.lock().expect("lock state");
+    assert_eq!(state.puts.len(), 1, "a repeat must not write again");
+    assert_eq!(state.detail_requests, 0);
+}
+
+#[test]
+fn board_column_edit_clears_a_binding_only_when_asked() {
+    let (url, state) = start_column_mock(staff_mock(full_columns()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let output = column_edit(&config, &["2", "--clear-tag"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("~ tag_name: Done (id 13) -> none"));
+    let state = state.lock().expect("lock state");
+    assert_eq!(state.puts.len(), 1);
+    assert_eq!(state.puts[0]["column"]["tag_name"], serde_json::Value::Null);
+    assert_eq!(state.columns[1]["tag_id"], serde_json::Value::Null);
+    assert_eq!(state.columns[1]["move_to_status"], "closed");
+}
+
+#[test]
+fn board_column_edit_refuses_unsafe_requests_without_writing() {
+    let (url, state) = start_column_mock(staff_mock(full_columns()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let cases: [(&[&str], &str); 7] = [
+        (&["1", "--tag", "missing"], "not in the tag list"),
+        (
+            &["1", "--tag", "Needs-Review"],
+            "case-different matches: needs-review",
+        ),
+        (&["1", "--tag", "Done"], "duplicate binding"),
+        (&["1", "--title", "done"], "conflicting title"),
+        (&["9", "--title", "Later"], "column 9 is not on board"),
+        (&["1"], "nothing to change"),
+        (
+            &["1", "--tag", "needs-review", "--clear-tag"],
+            "cannot be used with",
+        ),
+    ];
+    for (args, expected) in cases {
+        let output = column_edit(&config, args);
+        assert!(!output.status.success(), "{args:?} must be refused");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+    assert!(state.lock().expect("lock state").puts.is_empty());
+}
+
+#[test]
+fn board_column_edit_refuses_when_the_index_cannot_show_the_whole_column() {
+    let mut no_colour = full_columns();
+    no_colour[0]
+        .as_object_mut()
+        .expect("column")
+        .remove("color");
+    let mut half_binding = full_columns();
+    half_binding[1]["tag_name"] = serde_json::Value::Null;
+    for (columns, column, expected) in [
+        (no_colour, "1", "does not report column 1's color"),
+        (half_binding, "2", "only part of column 2's tag binding"),
+    ] {
+        let (url, state) = start_column_mock(staff_mock(columns));
+        let dir = TempDir::new().expect("tempdir");
+        let config = config_for(&url, &dir);
+        let output = column_edit(&config, &[column, "--title", "Later"]);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+        let state = state.lock().expect("lock state");
+        assert!(state.puts.is_empty());
+        assert_eq!(
+            state.detail_requests, 0,
+            "must not fall back to the detail GET"
+        );
+    }
+}
+
+#[test]
+fn board_column_edit_refuses_a_non_staff_user_who_may_not_see_the_binding() {
+    let (url, state) = start_column_mock(column_mock(full_columns()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    let output = run_dsc(
+        &[
+            "--dry-run",
+            "board",
+            "column",
+            "edit",
+            "alpha",
+            "3",
+            "1",
+            "--title",
+            "Later",
+        ],
+        &config,
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("not staff") && stderr.contains("silently unbind"),
+        "{stderr}"
+    );
+    assert!(state.lock().expect("lock state").puts.is_empty());
+}
+
+#[test]
+fn board_column_edit_does_not_report_a_dropped_or_altered_write_as_success() {
+    for write in [ColumnWrite::Drop, ColumnWrite::StripTag] {
+        let (url, state) = start_column_mock(ColumnMock {
+            write,
+            ..staff_mock(full_columns())
+        });
+        let dir = TempDir::new().expect("tempdir");
+        let config = config_for(&url, &dir);
+        let output = column_edit(&config, &["1", "--tag", "needs-review"]);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("verification failed") && stderr.contains("tag_name"),
+            "{stderr}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("Updated column"));
+        assert_eq!(state.lock().expect("lock state").puts.len(), 1);
+    }
 }
