@@ -1912,11 +1912,7 @@ fn main() -> Result<()> {
                     board_id,
                     column_id,
                     title.as_deref(),
-                    match (tag.as_deref(), clear_tag) {
-                        (Some(name), _) => commands::board::ColumnTagEdit::Set(name),
-                        (None, true) => commands::board::ColumnTagEdit::Clear,
-                        (None, false) => commands::board::ColumnTagEdit::Keep,
-                    },
+                    commands::board::ColumnTagEdit::from_flags(tag.as_deref(), clear_tag),
                     sort,
                     format,
                     dry_run,

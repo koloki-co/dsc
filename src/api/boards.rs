@@ -199,13 +199,6 @@ pub struct BoardDetail {
     pub columns: Vec<BoardColumn>,
 }
 
-#[cfg(test)]
-#[derive(Debug, Deserialize)]
-struct BoardListEnvelope {
-    #[serde(default)]
-    boards: Vec<Board>,
-}
-
 #[derive(Debug, Deserialize)]
 struct BoardShowEnvelope {
     board: Board,
@@ -289,13 +282,9 @@ impl DiscourseClient {
         if !status.is_success() {
             return Err(boards_http_error("board list", status, &text));
         }
-        let mut envelope: Value =
+        let envelope: Value =
             serde_json::from_str(&text).context("parsing boards list response")?;
-        match envelope.get_mut("boards").map(Value::take) {
-            None | Some(Value::Null) => Ok(Vec::new()),
-            Some(Value::Array(boards)) => Ok(boards),
-            Some(_) => anyhow::bail!("parsing boards list response: `boards` is not a list"),
-        }
+        boards_from_index(envelope)
     }
 
     /// Fetch one board's full definition: metadata plus every column and its
@@ -381,6 +370,17 @@ impl DiscourseClient {
     }
 }
 
+/// The raw `boards` array of an index response, so callers can tell a field
+/// the index omits from one it reports as `null`. A missing or null `boards`
+/// is an empty index.
+fn boards_from_index(mut envelope: Value) -> Result<Vec<Value>> {
+    match envelope.get_mut("boards").map(Value::take) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(boards)) => Ok(boards),
+        Some(_) => anyhow::bail!("parsing boards list response: `boards` is not a list"),
+    }
+}
+
 fn boards_http_error(action: &str, status: reqwest::StatusCode, text: &str) -> anyhow::Error {
     if status == reqwest::StatusCode::NOT_FOUND {
         return anyhow::anyhow!(
@@ -398,15 +398,27 @@ mod tests {
 
     #[test]
     fn board_list_tolerates_unknown_fields_and_missing_optionals() {
-        let envelope: BoardListEnvelope =
-            serde_json::from_str(r#"{"boards":[{"id":1,"name":"Roadmap","acl":{"foo":"bar"}}]}"#)
-                .unwrap();
-        assert_eq!(envelope.boards.len(), 1);
-        let board = &envelope.boards[0];
+        let boards = boards_from_index(
+            serde_json::json!({"boards":[{"id":1,"name":"Roadmap","acl":{"foo":"bar"}}]}),
+        )
+        .unwrap();
+        assert_eq!(boards.len(), 1);
+        let board: Board = serde_json::from_value(boards[0].clone()).unwrap();
         assert_eq!(board.id, 1);
         assert_eq!(board.name, "Roadmap");
         assert!(board.slug.is_none());
         assert!(board.extra.contains_key("acl"));
+    }
+
+    #[test]
+    fn an_index_without_boards_is_empty_and_a_malformed_one_is_refused() {
+        assert!(boards_from_index(serde_json::json!({})).unwrap().is_empty());
+        assert!(
+            boards_from_index(serde_json::json!({"boards": null}))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(boards_from_index(serde_json::json!({"boards": {"id": 1}})).is_err());
     }
 
     #[test]

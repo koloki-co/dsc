@@ -347,7 +347,7 @@ pub fn board_column_create(
         );
     }
     if let Some(tag) = &resolved {
-        refuse_duplicate_binding(&board, tag)?;
+        refuse_duplicate_binding(&board, tag, None)?;
     }
 
     let path = board_columns_path(board_id);
@@ -536,10 +536,17 @@ fn existing_column_for_title<'a>(
     }
 }
 
-fn refuse_duplicate_binding(board: &Board, tag: &ResolvedTag) -> Result<()> {
+/// Refuse a tag already bound to a column of `board`, ignoring the column
+/// being edited, if any.
+fn refuse_duplicate_binding(
+    board: &Board,
+    tag: &ResolvedTag,
+    except_column: Option<i64>,
+) -> Result<()> {
     if let Some(column) = board.columns.iter().find(|column| {
-        column.tag_name.as_deref() == Some(tag.name.as_str())
-            || column.tag_id.and_then(|id| u64::try_from(id).ok()) == Some(tag.id)
+        Some(column.id) != except_column
+            && (column.tag_name.as_deref() == Some(tag.name.as_str())
+                || column.tag_id.and_then(|id| u64::try_from(id).ok()) == Some(tag.id))
     }) {
         bail!(
             "tag '{}' is already bound to column '{}' (id {}) on board '{}'; refusing a duplicate binding",
@@ -727,34 +734,86 @@ impl ColumnDefinition {
         })
     }
 
-    /// Names of the fields that differ from `other`, in payload order.
-    fn changed_fields(&self, other: &Self) -> Vec<&'static str> {
-        let mut changed = Vec::new();
-        if self.title != other.title {
-            changed.push("title");
+    /// The fields that differ from `other`, in payload order.
+    fn changed_fields(&self, other: &Self) -> Vec<ColumnField> {
+        ColumnField::ALL
+            .into_iter()
+            .filter(|field| field.differs(self, other))
+            .collect()
+    }
+}
+
+/// One mutable column field, so comparing and displaying a field are both
+/// exhaustive. Serialized as its payload key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnField {
+    Title,
+    Icon,
+    Tag,
+    DefaultSort,
+    MoveToCategoryId,
+    MoveToAssigned,
+    MoveToStatus,
+    Color,
+}
+
+impl ColumnField {
+    /// Every field, in payload order.
+    const ALL: [Self; 8] = [
+        Self::Title,
+        Self::Icon,
+        Self::Tag,
+        Self::DefaultSort,
+        Self::MoveToCategoryId,
+        Self::MoveToAssigned,
+        Self::MoveToStatus,
+        Self::Color,
+    ];
+
+    /// The payload key. A tag binding is sent by name.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Icon => "icon",
+            Self::Tag => "tag_name",
+            Self::DefaultSort => "default_sort",
+            Self::MoveToCategoryId => "move_to_category_id",
+            Self::MoveToAssigned => "move_to_assigned",
+            Self::MoveToStatus => "move_to_status",
+            Self::Color => "color",
         }
-        if self.icon != other.icon {
-            changed.push("icon");
+    }
+
+    fn differs(self, a: &ColumnDefinition, b: &ColumnDefinition) -> bool {
+        match self {
+            Self::Title => a.title != b.title,
+            Self::Icon => a.icon != b.icon,
+            Self::Tag => a.tag_name != b.tag_name || a.tag_id != b.tag_id,
+            Self::DefaultSort => a.default_sort != b.default_sort,
+            Self::MoveToCategoryId => a.move_to_category_id != b.move_to_category_id,
+            Self::MoveToAssigned => a.move_to_assigned != b.move_to_assigned,
+            Self::MoveToStatus => a.move_to_status != b.move_to_status,
+            Self::Color => a.color != b.color,
         }
-        if self.tag_name != other.tag_name || self.tag_id != other.tag_id {
-            changed.push("tag_name");
+    }
+
+    fn display(self, column: &ColumnDefinition) -> String {
+        match self {
+            Self::Title => format!("'{}'", column.title),
+            Self::Icon => display_value(&column.icon),
+            Self::Tag => display_tag(column),
+            Self::DefaultSort => column.default_sort.clone(),
+            Self::MoveToCategoryId => display_value(&column.move_to_category_id),
+            Self::MoveToAssigned => display_value(&column.move_to_assigned),
+            Self::MoveToStatus => display_value(&column.move_to_status),
+            Self::Color => display_value(&column.color),
         }
-        if self.default_sort != other.default_sort {
-            changed.push("default_sort");
-        }
-        if self.move_to_category_id != other.move_to_category_id {
-            changed.push("move_to_category_id");
-        }
-        if self.move_to_assigned != other.move_to_assigned {
-            changed.push("move_to_assigned");
-        }
-        if self.move_to_status != other.move_to_status {
-            changed.push("move_to_status");
-        }
-        if self.color != other.color {
-            changed.push("color");
-        }
-        changed
+    }
+}
+
+impl Serialize for ColumnField {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.key())
     }
 }
 
@@ -784,6 +843,17 @@ pub enum ColumnTagEdit<'a> {
     Clear,
 }
 
+impl<'a> ColumnTagEdit<'a> {
+    /// From `--tag` and `--clear-tag`, which the CLI makes mutually exclusive.
+    pub fn from_flags(tag: Option<&'a str>, clear: bool) -> Self {
+        match (tag, clear) {
+            (Some(name), _) => Self::Set(name),
+            (None, true) => Self::Clear,
+            (None, false) => Self::Keep,
+        }
+    }
+}
+
 /// Plan or outcome of `board column edit`.
 #[derive(Debug, Serialize)]
 struct BoardColumnEditResult {
@@ -794,7 +864,7 @@ struct BoardColumnEditResult {
     /// `planned`, `updated`, or `unchanged`.
     action: String,
     /// Mutable fields whose value changes.
-    changed: Vec<&'static str>,
+    changed: Vec<ColumnField>,
     before: ColumnDefinition,
     after: ColumnDefinition,
     /// The exact path and JSON body of the sole mutating request.
@@ -902,16 +972,7 @@ pub fn board_column_edit(
         }
         ColumnTagEdit::Set(name) => {
             let resolved = resolve_tag_exactly(&client, name)?;
-            let others = Board {
-                columns: board
-                    .columns
-                    .iter()
-                    .filter(|column| column.id != column_id)
-                    .cloned()
-                    .collect(),
-                ..board.clone()
-            };
-            refuse_duplicate_binding(&others, &resolved)?;
+            refuse_duplicate_binding(&board, &resolved, Some(column_id))?;
             after.tag_id = Some(i64::try_from(resolved.id).context("tag id out of range")?);
             after.tag_name = Some(resolved.name);
         }
@@ -990,7 +1051,11 @@ pub fn board_column_edit(
         bail!(
             "board column edit verification failed in board index: column {column_id} differs \
              from the requested definition in {}; it now reads {}",
-            differs.join(", "),
+            differs
+                .iter()
+                .map(|field| field.key())
+                .collect::<Vec<_>>()
+                .join(", "),
             serde_json::to_string(&actual).unwrap_or_default()
         );
     }
@@ -1020,22 +1085,9 @@ fn display_tag(column: &ColumnDefinition) -> String {
     }
 }
 
-fn column_field_display(column: &ColumnDefinition, field: &str) -> String {
-    match field {
-        "title" => format!("'{}'", column.title),
-        "icon" => display_value(&column.icon),
-        "tag_name" => display_tag(column),
-        "default_sort" => column.default_sort.clone(),
-        "move_to_category_id" => display_value(&column.move_to_category_id),
-        "move_to_assigned" => display_value(&column.move_to_assigned),
-        "move_to_status" => display_value(&column.move_to_status),
-        _ => display_value(&column.color),
-    }
-}
-
 fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) -> Result<()> {
     emit_with(format, &result, || {
-        let tag_changed = result.changed.contains(&"tag_name");
+        let tag_changed = result.changed.contains(&ColumnField::Tag);
         match result.action.as_str() {
             "unchanged" => println!(
                 "Column '{}' (id {}) on board '{}' already has this definition; no changes made.",
@@ -1059,9 +1111,10 @@ fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) ->
                 }
                 for field in &result.changed {
                     println!(
-                        "~ {field}: {} -> {}",
-                        column_field_display(&result.before, field),
-                        column_field_display(&result.after, field)
+                        "~ {}: {} -> {}",
+                        field.key(),
+                        field.display(&result.before),
+                        field.display(&result.after)
                     );
                 }
                 if action == "planned" {
