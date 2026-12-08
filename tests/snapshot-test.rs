@@ -267,16 +267,32 @@ fn snapshot_directory_precedence_is_shared_and_dry_run_does_not_create_it() {
         ),
         f.path("xdg/dsc/snapshots")
     );
-    assert_eq!(
-        parent(
-            f.command(&args)
-                .env_remove("DSC_SNAPSHOT_DIR")
-                .env_remove("XDG_DATA_HOME")
-                .env("HOME", f.path("home"))
-                .output()
-                .unwrap()
-        ),
-        f.path("home/.local/share/dsc/snapshots")
+    // An unset, empty or relative XDG_DATA_HOME falls back to HOME, and a
+    // relative HOME is refused rather than resolved from the working
+    // directory.
+    for xdg_data_home in [None, Some(""), Some("relative-data")] {
+        let mut command = f.command(&args);
+        command
+            .env_remove("DSC_SNAPSHOT_DIR")
+            .env("HOME", f.path("home"));
+        match xdg_data_home {
+            Some(value) => command.env("XDG_DATA_HOME", value),
+            None => command.env_remove("XDG_DATA_HOME"),
+        };
+        assert_eq!(
+            parent(command.output().unwrap()),
+            f.path("home/.local/share/dsc/snapshots"),
+            "XDG_DATA_HOME={xdg_data_home:?}"
+        );
+    }
+    fails(
+        f.command(&args)
+            .env_remove("DSC_SNAPSHOT_DIR")
+            .env_remove("XDG_DATA_HOME")
+            .env("HOME", "relative-home")
+            .output()
+            .unwrap(),
+        "set HOME to an absolute path",
     );
     let empty = json(f.run(&[
         "snapshot",

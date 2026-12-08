@@ -404,16 +404,12 @@ fn snapshot_directory(
     config_path: &Path,
     explicit: Option<&Path>,
 ) -> Result<PathBuf> {
-    let nonempty_env = |key| {
-        std::env::var_os(key)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
     let expand = |path| crate::utils::expand_tilde_path(path).map_err(anyhow::Error::msg);
+    let env_dir = std::env::var_os("DSC_SNAPSHOT_DIR").filter(|dir| !dir.is_empty());
     let path = if let Some(path) = explicit {
         path.to_owned()
-    } else if let Some(path) = nonempty_env("DSC_SNAPSHOT_DIR") {
-        expand(path)?
+    } else if let Some(dir) = env_dir {
+        expand(PathBuf::from(dir))?
     } else if let Some(settings) = &config.snapshot {
         ensure!(
             !settings.directory.as_os_str().is_empty(),
@@ -423,12 +419,10 @@ fn snapshot_directory(
             .parent()
             .unwrap_or(Path::new("."))
             .join(expand(settings.directory.clone())?)
-    } else if let Some(data) = nonempty_env("XDG_DATA_HOME").filter(|path| path.is_absolute()) {
-        data.join("dsc/snapshots")
     } else {
-        nonempty_env("HOME")
-            .context("set HOME or select a snapshot directory with --dir")?
-            .join(".local/share/dsc/snapshots")
+        crate::utils::xdg_base_dir(|key| std::env::var_os(key), "XDG_DATA_HOME", ".local/share")
+            .context("set HOME to an absolute path or select a snapshot directory with --dir")?
+            .join("dsc/snapshots")
     };
     std::path::absolute(path).context("resolving snapshot directory")
 }

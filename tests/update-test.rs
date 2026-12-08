@@ -5,6 +5,7 @@
 mod common;
 use common::*;
 use dsc::api::DiscourseClient;
+use std::fs;
 use std::process::Command;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -169,4 +170,55 @@ fn update_all_parallel_zero_is_rejected() {
         stderr.contains("width must be at least 1"),
         "unexpected stderr: {stderr}"
     );
+}
+
+#[test]
+fn update_log_ignores_an_empty_or_relative_xdg_state_home() {
+    // The broken resolution would read `dsc/update.log` or
+    // `relative-state/dsc/update.log` in the working directory; the real log
+    // is at the default under HOME.
+    for (xdg_state_home, decoy) in [
+        ("", "dsc/update.log"),
+        ("relative-state", "relative-state/dsc/update.log"),
+    ] {
+        let sandbox = TempDir::new().expect("tempdir");
+        let home = sandbox.path().join("home");
+        let cwd = sandbox.path().join("cwd");
+        let real_log = home.join(".local/state/dsc/update.log");
+        let decoy_log = cwd.join(decoy);
+        for (log, forum) in [(&real_log, "real"), (&decoy_log, "decoy")] {
+            fs::create_dir_all(log.parent().expect("log dir")).expect("mkdir log dir");
+            fs::write(
+                log,
+                format!("2026-12-08T00:00:00Z\t{forum}\tupdated\t-\t-\t-\n"),
+            )
+            .expect("write log");
+        }
+        let config = write_temp_config(&sandbox, "");
+
+        let output = Command::new(env!("CARGO_BIN_EXE_dsc"))
+            .args(["update", "log", "--format", "json"])
+            .current_dir(&cwd)
+            .env("DSC_CONFIG", &config)
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", xdg_state_home)
+            .env_remove("DSC_UPDATE_LOG")
+            .output()
+            .expect("run dsc");
+
+        assert!(
+            output.status.success(),
+            "XDG_STATE_HOME={xdg_state_home:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let records: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("JSON update log");
+        let forums: Vec<&str> = records
+            .as_array()
+            .expect("record array")
+            .iter()
+            .filter_map(|record| record["forum"].as_str())
+            .collect();
+        assert_eq!(forums, ["real"], "XDG_STATE_HOME={xdg_state_home:?}");
+    }
 }

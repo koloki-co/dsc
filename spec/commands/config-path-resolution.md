@@ -94,6 +94,7 @@ The `dsc config` (no subcommand) printout, which lists the search order and mark
 - `$DSC_CONFIG_HOME` set redirects step 4; unset reproduces `~/.config/dsc/dsc.toml`.
 - Unset-everything resolution order is byte-for-byte identical to today (regression guard).
 - `$XDG_CONFIG_HOME` interaction with `$DSC_CONFIG_HOME` default is correct.
+- A set-but-empty `$DSC_CONFIG_HOME`, `$HOME`, `$XDG_CONFIG_HOME` or `$XDG_CONFIG_DIRS` counts as unset, and a relative `$HOME`, `$XDG_CONFIG_HOME` or `$XDG_CONFIG_DIRS` entry is ignored, following the XDG Base Directory specification's rules (R72). A relative `$DSC_CONFIG_HOME` still resolves against the working directory, like a relative `$DSC_CONFIG`.
 
 ## Non-goals
 

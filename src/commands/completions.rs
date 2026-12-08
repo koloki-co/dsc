@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use crate::cli::{Cli, CompletionCommand, CompletionShell};
-use crate::utils::ensure_dir;
+use crate::utils::{ensure_dir, env_base_dir};
 use anyhow::{Context, Result, anyhow};
 use clap::CommandFactory;
 use clap_complete::{Shell, generate};
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -99,25 +100,30 @@ fn detect_shell() -> Option<CompletionShell> {
 }
 
 fn default_completion_dir(shell: CompletionShell) -> Result<PathBuf> {
-    let home = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-    Ok(match shell {
-        CompletionShell::Bash => env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("bash-completion/completions"),
-        CompletionShell::Zsh => home.join(".zfunc"),
-        CompletionShell::Fish => env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"))
-            .join("fish/completions"),
-        CompletionShell::PowerShell => home.join(".config/powershell/completions"),
-    })
+    default_completion_dir_from(shell, |key| env::var_os(key))
 }
 
-fn home_dir() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .or_else(|| env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+/// The per-user completion directory for `shell`. Empty and relative home
+/// and XDG values are ignored, so completions never land in the working
+/// directory.
+fn default_completion_dir_from(
+    shell: CompletionShell,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf> {
+    let home = env_base_dir(&env, "HOME")
+        .or_else(|| env_base_dir(&env, "USERPROFILE"))
+        .ok_or_else(|| anyhow!("could not determine home directory; pass --dir"))?;
+    let xdg_or_home = |var: &str, home_default: &str| {
+        env_base_dir(&env, var).unwrap_or_else(|| home.join(home_default))
+    };
+    Ok(match shell {
+        CompletionShell::Bash => {
+            xdg_or_home("XDG_DATA_HOME", ".local/share").join("bash-completion/completions")
+        }
+        CompletionShell::Zsh => home.join(".zfunc"),
+        CompletionShell::Fish => xdg_or_home("XDG_CONFIG_HOME", ".config").join("fish/completions"),
+        CompletionShell::PowerShell => home.join(".config/powershell/completions"),
+    })
 }
 
 fn print_install_note(shell: CompletionShell, dir: &Path) {
@@ -228,5 +234,48 @@ mod tests {
             .expect("test environment has a home directory");
 
         assert!(dir.ends_with(".zfunc"));
+    }
+
+    #[test]
+    fn install_dir_ignores_empty_and_relative_home_and_xdg_values() {
+        let home = std::env::temp_dir().join("home");
+        let home_value = home.to_str().expect("UTF-8 temp dir");
+        let dir_for = |shell, pairs: &[(&str, &str)]| {
+            default_completion_dir_from(shell, crate::utils::env_of(pairs))
+        };
+        for value in ["", "relative"] {
+            assert_eq!(
+                dir_for(
+                    CompletionShell::Bash,
+                    &[("XDG_DATA_HOME", value), ("HOME", home_value)]
+                )
+                .unwrap(),
+                home.join(".local/share/bash-completion/completions"),
+                "XDG_DATA_HOME={value:?}"
+            );
+            assert_eq!(
+                dir_for(
+                    CompletionShell::Fish,
+                    &[("XDG_CONFIG_HOME", value), ("HOME", home_value)]
+                )
+                .unwrap(),
+                home.join(".config/fish/completions"),
+                "XDG_CONFIG_HOME={value:?}"
+            );
+            // An unusable HOME falls through to USERPROFILE, then refuses.
+            assert_eq!(
+                dir_for(
+                    CompletionShell::Zsh,
+                    &[("HOME", value), ("USERPROFILE", home_value)]
+                )
+                .unwrap(),
+                home.join(".zfunc"),
+                "HOME={value:?}"
+            );
+            assert!(
+                dir_for(CompletionShell::Zsh, &[("HOME", value)]).is_err(),
+                "HOME={value:?}"
+            );
+        }
     }
 }

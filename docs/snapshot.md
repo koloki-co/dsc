@@ -37,7 +37,7 @@ dsc snapshot list myforum --format json
 dsc snapshot list --dir ~/other-snapshots
 ```
 
-Pull and list use the same directory, in this order: `--dir`, `$DSC_SNAPSHOT_DIR`, `[snapshot].directory` in the selected `dsc.toml`, `$XDG_DATA_HOME/dsc/snapshots` if `XDG_DATA_HOME` is absolute, then `$HOME/.local/share/dsc/snapshots`. Relative config paths are resolved next to `dsc.toml`; relative command-line and environment paths are resolved from the current directory. Pull creates a missing directory on apply. List and dry-run never create it.
+Pull and list use the same directory, in this order: `--dir`, `$DSC_SNAPSHOT_DIR`, `[snapshot].directory` in the selected `dsc.toml`, `$XDG_DATA_HOME/dsc/snapshots` if `XDG_DATA_HOME` is absolute, then `$HOME/.local/share/dsc/snapshots` if `HOME` is absolute. Relative config paths are resolved next to `dsc.toml`; relative command-line and environment paths are resolved from the current directory. Pull creates a missing directory on apply. List and dry-run never create it.
 
 ```toml
 [snapshot]
