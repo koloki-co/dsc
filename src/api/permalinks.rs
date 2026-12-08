@@ -139,7 +139,7 @@ impl Permalink {
 /// Discourse matches permalinks against the request path only.
 pub fn normalize_permalink_url(url: &str) -> Result<String> {
     let trimmed = url.trim();
-    if trimmed.contains("://") {
+    if starts_with_url_scheme(trimmed) {
         return Err(anyhow!(
             "permalink URL must be a path on the forum, such as t/old-slug/123, not an absolute URL: {trimmed}"
         ));
@@ -149,6 +149,19 @@ pub fn normalize_permalink_url(url: &str) -> Result<String> {
         return Err(anyhow!("permalink URL cannot be empty"));
     }
     Ok(normalized.to_string())
+}
+
+/// Whether `value` begins with a URL scheme and `://`, as `https://` does. A
+/// `://` later in the path, such as in an old `go?to=https://...` query, is
+/// part of a valid permalink path.
+fn starts_with_url_scheme(value: &str) -> bool {
+    value.split_once("://").is_some_and(|(scheme, _)| {
+        let mut chars = scheme.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
 }
 
 /// Form fields for `POST /admin/permalinks.json` and
@@ -285,6 +298,13 @@ mod tests {
         assert!(normalize_permalink_url("/").is_err());
         assert!(normalize_permalink_url("   ").is_err());
         assert!(normalize_permalink_url("https://forum.example/t/12").is_err());
+        assert!(normalize_permalink_url(" HTTP://forum.example/t/12").is_err());
+        // A URL inside the query string is part of an old path, not an
+        // absolute permalink URL.
+        assert_eq!(
+            normalize_permalink_url("/go?to=https://example.test/x").unwrap(),
+            "go?to=https://example.test/x"
+        );
     }
 
     #[test]
