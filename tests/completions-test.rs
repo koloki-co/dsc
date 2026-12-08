@@ -5,6 +5,7 @@
 mod common;
 use common::*;
 use std::fs;
+use std::process::Command;
 use tempfile::TempDir;
 
 #[test]
@@ -110,4 +111,39 @@ fn completions_generate() {
         update_args.contains(":_dsc_discourse_names'"),
         "update discourse argument does not use the dynamic discourse completer"
     );
+}
+
+#[test]
+fn install_never_writes_into_the_working_directory_for_an_empty_or_relative_xdg_data_home() {
+    for xdg_data_home in ["", "relative-data"] {
+        let sandbox = TempDir::new().expect("tempdir");
+        let home = sandbox.path().join("home");
+        let cwd = sandbox.path().join("cwd");
+        fs::create_dir_all(&home).expect("mkdir home");
+        fs::create_dir_all(&cwd).expect("mkdir cwd");
+
+        let output = Command::new(env!("CARGO_BIN_EXE_dsc"))
+            .args(["completions", "install", "--shell", "bash"])
+            .current_dir(&cwd)
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", xdg_data_home)
+            .output()
+            .expect("run dsc");
+
+        assert!(
+            output.status.success(),
+            "XDG_DATA_HOME={xdg_data_home:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            home.join(".local/share/bash-completion/completions/dsc")
+                .is_file(),
+            "XDG_DATA_HOME={xdg_data_home:?}: the completions belong under HOME"
+        );
+        assert_eq!(
+            fs::read_dir(&cwd).expect("read cwd").count(),
+            0,
+            "XDG_DATA_HOME={xdg_data_home:?}: nothing may be written in the working directory"
+        );
+    }
 }
