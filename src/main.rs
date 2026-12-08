@@ -47,6 +47,26 @@ fn map_webhook_content_type(content_type: WebhookContentTypeArg) -> u8 {
     }
 }
 
+/// Map the mutually exclusive `--to-*` flags to a permalink target.
+fn map_permalink_target(target: PermalinkTargetArgs) -> Option<dsc::api::PermalinkTarget> {
+    use dsc::api::PermalinkTarget;
+    let PermalinkTargetArgs {
+        to_external_url,
+        to_topic,
+        to_post,
+        to_category,
+        to_tag,
+        to_user,
+    } = target;
+    to_external_url
+        .map(PermalinkTarget::ExternalUrl)
+        .or(to_topic.map(PermalinkTarget::Topic))
+        .or(to_post.map(PermalinkTarget::Post))
+        .or(to_category.map(PermalinkTarget::Category))
+        .or(to_tag.map(PermalinkTarget::Tag))
+        .or(to_user.map(PermalinkTarget::User))
+}
+
 /// Dispatch a palette subcommand. Shared by the top-level `dsc palette`
 /// (deprecated) and the canonical `dsc theme palette`.
 fn run_palette(config: &dsc::config::Config, command: PaletteCommand, dry_run: bool) -> Result<()> {
@@ -832,6 +852,61 @@ fn main() -> Result<()> {
                 webhook_id,
                 format,
             } => commands::webhook::webhook_ping(&config, &discourse, webhook_id, format, dry_run),
+        },
+
+        Commands::Permalink { command } => match command {
+            PermalinkCommand::List {
+                discourse,
+                filter,
+                format,
+            } => {
+                commands::permalink::permalink_list(&config, &discourse, filter.as_deref(), format)
+            }
+            PermalinkCommand::Show {
+                discourse,
+                permalink_id,
+                format,
+            } => commands::permalink::permalink_show(&config, &discourse, permalink_id, format),
+            PermalinkCommand::Create {
+                discourse,
+                url,
+                target,
+                format,
+            } => {
+                let target = map_permalink_target(target)
+                    .ok_or_else(|| anyhow!("choose a permalink target with one --to-* flag"))?;
+                commands::permalink::permalink_create(
+                    &config, &discourse, &url, target, format, dry_run,
+                )
+            }
+            PermalinkCommand::Update {
+                discourse,
+                permalink_id,
+                url,
+                target,
+                format,
+            } => commands::permalink::permalink_update(
+                &config,
+                &discourse,
+                permalink_id,
+                commands::permalink::PermalinkUpdateOptions {
+                    url,
+                    target: map_permalink_target(target),
+                    format,
+                    dry_run,
+                },
+            ),
+            PermalinkCommand::Delete {
+                discourse,
+                permalink_id,
+                format,
+            } => commands::permalink::permalink_delete(
+                &config,
+                &discourse,
+                permalink_id,
+                format,
+                dry_run,
+            ),
         },
 
         Commands::Invite { command } => match command {

@@ -74,6 +74,12 @@ fn get_body(path: &str) -> String {
     if p == "/admin/api/web_hooks.json" {
         return webhook_list_body(path);
     }
+    if p == "/admin/permalinks.json" {
+        return r#"[{"id":5,"url":"t/old-topic/7","topic_id":7,"topic_title":"Test topic","external_url":null,"tag_id":null,"user_id":null}]"#.to_string();
+    }
+    if p.starts_with("/admin/permalinks/") {
+        return r#"{"permalink":{"id":5,"url":"t/old-topic/7","topic_id":7,"topic_title":"Test topic","external_url":null,"tag_id":null,"user_id":null}}"#.to_string();
+    }
     if p == "/t/888.json" {
         return r#"{"id":888,"title":"Deleted topic","slug":"deleted-topic","category_id":4,"posts_count":1,"deleted_at":"2026-06-25T00:00:00.000Z","post_stream":{"posts":[],"stream":[]}}"#.to_string();
     }
@@ -584,6 +590,28 @@ const CASES: &[Case] = &[
             "mock",
             "https://user:url-canary@example.test/hook",
         ],
+        true,
+    ),
+    (
+        "permalink create",
+        &[
+            "permalink",
+            "create",
+            "mock",
+            "t/retired/9",
+            "--to-external-url",
+            "https://example.test/new/",
+        ],
+        true,
+    ),
+    (
+        "permalink update",
+        &["permalink", "update", "mock", "5", "--to-category", "4"],
+        true,
+    ),
+    (
+        "permalink delete",
+        &["permalink", "delete", "mock", "5"],
         true,
     ),
     ("webhook delete", &["webhook", "delete", "mock", "1"], true),
@@ -1180,6 +1208,8 @@ const NO_SERVER_MUTATION_LEAVES: &[&str] = &[
     "open",
     "palette list",
     "palette pull",
+    "permalink list",
+    "permalink show",
     "plugin list",
     "pm list",
     "post info",
