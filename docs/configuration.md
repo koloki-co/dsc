@@ -17,6 +17,8 @@ If none are found, it defaults to `./dsc.toml` (created on first write command).
 
 If both `-c` and `$DSC_CONFIG` are set, the flag wins.
 
+As the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires, a set-but-empty `$DSC_CONFIG_HOME`, `$XDG_CONFIG_HOME` or `$XDG_CONFIG_DIRS` counts as unset, and a relative `$XDG_CONFIG_HOME` or relative `$XDG_CONFIG_DIRS` entry is ignored. None of them can turn the home or system config into a path relative to the working directory. A relative `$DSC_CONFIG_HOME` is `dsc`'s own selector, so it still resolves against the working directory, like a relative `$DSC_CONFIG`.
+
 All CLI path arguments expand a bare `~` or leading `~/` themselves, including quoted paths and `--flag=~/path` forms that the shell leaves untouched. Path-valued configuration environment variables use the same expansion.
 
 ## Env-var reference
@@ -24,9 +26,9 @@ All CLI path arguments expand a bare `~` or leading `~/` themselves, including q
 | Variable | Purpose |
 |---|---|
 | `DSC_CONFIG` | Absolute or relative path to a `dsc.toml`. Overrides discovery and errors if missing for commands that use configuration. |
-| `DSC_CONFIG_HOME` | Directory containing `dsc.toml`. Defaults to `$XDG_CONFIG_HOME/dsc` -> `~/.config/dsc`. |
-| `XDG_CONFIG_HOME` | Standard XDG base; used when `DSC_CONFIG_HOME` is unset. |
-| `XDG_CONFIG_DIRS` | Standard XDG system list; each entry contributes a `<dir>/dsc/dsc.toml` candidate. |
+| `DSC_CONFIG_HOME` | Directory containing `dsc.toml`. Defaults to `$XDG_CONFIG_HOME/dsc` -> `~/.config/dsc`. An empty value counts as unset. |
+| `XDG_CONFIG_HOME` | Standard XDG base; used when `DSC_CONFIG_HOME` is unset. An empty or relative value is ignored. |
+| `XDG_CONFIG_DIRS` | Standard XDG system list; each absolute entry contributes a `<dir>/dsc/dsc.toml` candidate. Empty and relative entries are ignored, and an empty value counts as unset. |
 | `DSC_SNAPSHOT_DIR` | Local installation snapshot directory for `snapshot pull` and `snapshot list`. Overrides `[snapshot].directory`; without either, snapshots go in `$XDG_DATA_HOME/dsc/snapshots` (default `~/.local/share/dsc/snapshots`). See [snapshot directory precedence](snapshot.md#find-local-snapshots). |
 
 Run `dsc config` to see env-var state, the active config, and (when discovery applies) the full search order with markers.
