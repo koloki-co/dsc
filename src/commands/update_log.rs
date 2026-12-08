@@ -8,8 +8,10 @@
 //! See spec/update-log.md.
 
 use crate::cli::UpdateLogFormat;
+use crate::utils::{env_path, xdg_base_dir};
 use anyhow::{Result, anyhow};
 use serde::Serialize;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -87,21 +89,23 @@ pub struct LogRecord {
     pub detail: String,
 }
 
+/// Why there is no log when [`log_path`] finds no location.
+const NO_LOG_LOCATION: &str =
+    "no log location: HOME is unset or relative; set DSC_UPDATE_LOG to choose one";
+
 /// Resolve the log path: `$DSC_UPDATE_LOG`, else `$XDG_STATE_HOME/dsc/update.log`
-/// (default `~/.local/state/dsc/update.log`).
-pub fn log_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("DSC_UPDATE_LOG") {
-        return PathBuf::from(p);
-    }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            home.join(".local/state")
-        });
-    base.join("dsc").join("update.log")
+/// (default `~/.local/state/dsc/update.log`). An empty variable counts as
+/// unset and a relative `$XDG_STATE_HOME` or `$HOME` is ignored, so the log
+/// never lands in the working directory; `None` when no location remains.
+fn log_path() -> Option<PathBuf> {
+    log_path_from(|key| std::env::var_os(key))
+}
+
+fn log_path_from(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    env_path(&env, "DSC_UPDATE_LOG").or_else(|| {
+        xdg_base_dir(&env, "XDG_STATE_HOME", ".local/state")
+            .map(|state| state.join("dsc").join("update.log"))
+    })
 }
 
 /// TSV-safe field: blanks become `-`, embedded tabs/newlines become spaces.
@@ -133,7 +137,7 @@ pub fn append(forum: &str, kind: LogKind, from: &str, to: &str, detail: &str) {
 }
 
 fn try_append(line: &str) -> Result<()> {
-    let path = log_path();
+    let path = log_path().ok_or_else(|| anyhow!(NO_LOG_LOCATION))?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -158,11 +162,15 @@ fn parse_line(line: &str) -> Option<LogRecord> {
     })
 }
 
+/// The whole log, or `None` when it has no location or cannot be read.
+fn read_log() -> Option<String> {
+    fs::read_to_string(log_path()?).ok()
+}
+
 pub fn read_records() -> Vec<LogRecord> {
-    let Ok(content) = fs::read_to_string(log_path()) else {
-        return Vec::new();
-    };
-    content.lines().filter_map(parse_line).collect()
+    read_log()
+        .map(|content| content.lines().filter_map(parse_line).collect())
+        .unwrap_or_default()
 }
 
 /// The most recent terminal record for `forum` requires an explicit reporting
@@ -215,7 +223,7 @@ pub fn recent_forum_set(forums: &[&str], window: Duration) -> std::collections::
     let cutoff = now_epoch().saturating_sub(window.as_secs() as i64);
     let forum_set: std::collections::HashSet<&str> = forums.iter().copied().collect();
     let mut result = std::collections::HashSet::new();
-    let Ok(content) = fs::read_to_string(log_path()) else {
+    let Some(content) = read_log() else {
         return result;
     };
     for line in content.lines() {
@@ -286,7 +294,10 @@ pub fn render(latest: bool, since: Option<Duration>, format: UpdateLogFormat) ->
         }
         UpdateLogFormat::Text => {
             if records.is_empty() {
-                println!("No update log entries found ({}).", log_path().display());
+                match log_path() {
+                    Some(path) => println!("No update log entries found ({}).", path.display()),
+                    None => println!("No update log entries found ({NO_LOG_LOCATION})."),
+                }
                 return Ok(());
             }
             let fw = records
@@ -368,5 +379,36 @@ mod tests {
         assert!(!LogKind::ReportingFailed.is_success());
         assert!(!LogKind::Failed.is_success());
         assert!(!LogKind::SkippedRecent.is_success());
+    }
+
+    #[test]
+    fn log_path_never_resolves_into_the_working_directory() {
+        let home = std::env::temp_dir().join("home");
+        let home_value = home.to_str().expect("UTF-8 temp dir");
+        let resolve = |pairs: &[(&str, &str)]| log_path_from(crate::utils::env_of(pairs));
+        for value in ["", "relative-state"] {
+            // An empty DSC_UPDATE_LOG and an empty or relative XDG_STATE_HOME
+            // fall back to the default under an absolute HOME...
+            assert_eq!(
+                resolve(&[
+                    ("DSC_UPDATE_LOG", ""),
+                    ("XDG_STATE_HOME", value),
+                    ("HOME", home_value),
+                ]),
+                Some(home.join(".local/state/dsc/update.log")),
+                "XDG_STATE_HOME={value:?}"
+            );
+            // ...and without one there is no log at all.
+            assert_eq!(
+                resolve(&[("XDG_STATE_HOME", value), ("HOME", value)]),
+                None,
+                "HOME={value:?}"
+            );
+        }
+        // DSC_UPDATE_LOG is dsc's own choice, so a relative path is honoured.
+        assert_eq!(
+            resolve(&[("DSC_UPDATE_LOG", "update.log"), ("HOME", home_value)]),
+            Some(PathBuf::from("update.log"))
+        );
     }
 }

@@ -114,7 +114,7 @@ dsc update log --since 7d --format md
 
 - Outcomes recorded: `started` (an update pass began), `updated`, `current` (already on latest), `skipped-recent`, `skipped-rebuild`, `reporting-failed`, `reported`, `failed`. `updated` and `current` mean both maintenance and the required changelog post completed. `reporting-failed` means maintenance completed but the post did not; it never counts for `--skip-recent`. A lone `started` record means the local process was interrupted before it could record an outcome.
 - Format: tab-separated, timestamp-first (greppable/`tail`-able); the pretty view is rendered by `update log`.
-- Location: `$XDG_STATE_HOME/dsc/update.log` (default `~/.local/state/dsc/update.log`), overridable with `DSC_UPDATE_LOG`.
+- Location: `$XDG_STATE_HOME/dsc/update.log` (default `~/.local/state/dsc/update.log`), overridable with `DSC_UPDATE_LOG`. Empty values count as unset, and a relative `$XDG_STATE_HOME` or `$HOME` is ignored rather than putting the log in the working directory. With neither usable and no `DSC_UPDATE_LOG`, `dsc update` warns and keeps no log.
 
 ## Reporting-only recovery
 
