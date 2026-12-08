@@ -1,6 +1,6 @@
 # `dsc permalink list|show|create|update|delete` - permalink administration
 
-> **Status: implemented on branch `feat/permalink` (2026-12-08), mock-tested, live read-only verified.** Roadmap item R99.
+> **Status: implemented on `main` (2026-12-08), mock-tested, read-only checked on `bawmedical` and round-trip verified on koloki-demo.** Roadmap item R99.
 
 Spec for managing Discourse permalinks (`/admin/permalinks`). Goal: redirect old forum paths to their new home with a reviewable, idempotent, dry-run-able command instead of a raw API key. Driver: marcusbaw.com is retiring topics migrated from the `bawmedical` forum. For each one it must create permalinks from the topic's old paths (`t/<slug>/<id>` and `t/<id>`) to the post's new URL on marcusbaw.com, then delete the topic with `dsc topic delete`.
 
@@ -84,9 +84,18 @@ Confirmed from Discourse `main` source on 2026-12-08 ([admin controller](https:/
 
 Two existing rows (ids 11 and 13) store absolute URLs such as `https://bawmedical.co.uk/being-outspoken-works`, which can never match a request path; `create` refuses that form. `--filter koloki` returned the one matching row, `show 16` and `show 999999` (not found) behaved as specified, and `--dry-run` create/update/delete printed plans without writing.
 
+## Reference: live round trip
+
+On koloki-demo (Discourse 2026.12.0-latest) on 2026-12-08, with disposable `dsc-r99-<timestamp>` paths that were deleted afterwards:
+
+- `create /<marker>/old-page --to-external-url ...` stored the path without its leading `/`. A repeat reported `Unchanged`, and the same path with `--to-category 4` was refused with the `update` hint.
+- `GET /<marker>/old-page` answered `301` to the external URL, and after `update --to-category 4` to `/c/general/4`.
+- `update --url t/<marker>/999999999` kept the category target, and `GET /t/<marker>/999999999` for that missing topic answered `301` to the category. `GET /t/999999999` answered `404`: without a `t/999999999` permalink, a request that omits the slug of a topic that never existed is not redirected, which is why a retirement creates both forms.
+- A second permalink could not take that path, `--to-tag` with a missing tag was refused before any write, and `delete` removed both rows, after which the path answered `404`.
+
 ## Tests
 
-- `tests/permalink-test.rs` - mock Discourse: list filter encoding and formats, show 404, create dry-run plan compared field by field with the real POST body, idempotent `unchanged`, conflict refusal (including a substring-only match that must not count), offline validation with zero requests, the missing-tag refusal, update fill-in/no-op/URL-clash, and delete read-then-DELETE.
+- `tests/permalink-test.rs` - mock Discourse: list filter encoding and formats, show 404, create dry-run plan compared field by field with the real POST body, idempotent `unchanged`, conflict refusal (including a substring-only match that must not count), offline validation with zero requests, the missing-tag refusal, update fill-in, dry-run plans that name only what changes, no-op and URL clash, and delete read-then-DELETE.
 - `tests/dry-run-mutation-test.rs` - `permalink create|update|delete` in `CASES` (zero mutating requests under `-n`, plan printed); `list`/`show` in `NO_SERVER_MUTATION_LEAVES`.
 - `src/cli.rs` - target exclusivity, required target/change, positive IDs, negative `--to-user`, and the dry-run allow list.
 
