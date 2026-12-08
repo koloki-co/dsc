@@ -32,6 +32,7 @@ pub mod manpages;
 pub mod notification;
 pub mod open;
 pub mod palette;
+pub mod permalink;
 pub mod plugin;
 pub mod pm;
 pub mod post;

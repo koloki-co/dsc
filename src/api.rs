@@ -16,6 +16,7 @@ mod invites;
 mod models;
 mod notifications;
 mod palettes;
+mod permalinks;
 mod plugins;
 mod post_revisions;
 mod rate_limit;
@@ -57,6 +58,9 @@ pub use invites::InviteResult;
 pub use models::*;
 pub use notifications::{Notification, NotificationFilter, NotificationPage};
 pub(crate) use palettes::color_schemes;
+pub use permalinks::{
+    PERMALINK_LIST_LIMIT, Permalink, PermalinkTarget, normalize_permalink_url, permalink_payload,
+};
 pub use post_revisions::{PostRevision, REVISION_VISIBILITY_LIMIT, revert_path};
 pub use reports::{AdminReport, ReportPoint};
 pub use search::SearchHit;

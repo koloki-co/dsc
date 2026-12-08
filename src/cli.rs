@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use crate::utils::{tilde_path_string, tilde_pathbuf};
-use clap::{ArgAction, Parser, Subcommand, ValueEnum, ValueHint};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::Shell;
 use std::path::PathBuf;
 
@@ -199,6 +199,19 @@ pub enum Commands {
     Webhook {
         #[command(subcommand)]
         command: WebhookCommand,
+    },
+    /// Manage permalinks: redirects from old forum paths (admin scope).
+    #[command(visible_alias = "perm")]
+    #[command(after_help = "Examples:
+  dsc permalink list myforum --filter t/old-slug
+  dsc permalink show myforum 12
+  dsc --dry-run permalink create myforum t/old-slug/123 --to-external-url https://example.com/new/
+  dsc permalink create myforum t/123 --to-topic 456
+  dsc permalink update myforum 12 --to-category 4
+  dsc permalink delete myforum 12")]
+    Permalink {
+        #[command(subcommand)]
+        command: PermalinkCommand,
     },
     /// Send and list private messages.
     #[command(visible_alias = "msg")]
@@ -3052,6 +3065,111 @@ pub enum WebhookCommand {
     },
 }
 
+/// The redirect target of a permalink. At most one may be given.
+#[derive(Args, Clone, Default)]
+#[group(id = "permalink_target", multiple = false)]
+pub struct PermalinkTargetArgs {
+    /// Redirect to an absolute HTTP(S) URL, or a forum-relative path starting with `/`.
+    #[arg(long, value_name = "URL")]
+    pub to_external_url: Option<String>,
+    /// Redirect to a topic by ID.
+    #[arg(long, value_name = "TOPIC_ID", value_parser = clap::value_parser!(u64).range(1..))]
+    pub to_topic: Option<u64>,
+    /// Redirect to a post by ID (not post number).
+    #[arg(long, value_name = "POST_ID", value_parser = clap::value_parser!(u64).range(1..))]
+    pub to_post: Option<u64>,
+    /// Redirect to a category by ID.
+    #[arg(long, value_name = "CATEGORY_ID", value_parser = clap::value_parser!(u64).range(1..))]
+    pub to_category: Option<u64>,
+    /// Redirect to a tag by exact name. The tag must exist.
+    #[arg(long, value_name = "TAG")]
+    pub to_tag: Option<String>,
+    /// Redirect to a user's profile by user ID.
+    #[arg(long, value_name = "USER_ID", allow_negative_numbers = true)]
+    pub to_user: Option<i64>,
+}
+
+#[derive(Subcommand)]
+#[command(next_display_order = None)]
+pub enum PermalinkCommand {
+    /// List permalinks, newest first (Discourse returns at most 100).
+    #[command(visible_alias = "ls")]
+    List {
+        /// Discourse name.
+        discourse: String,
+        /// Case-insensitive substring to match against the permalink path or external URL.
+        #[arg(long, value_name = "TEXT")]
+        filter: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Show one permalink by ID.
+    Show {
+        /// Discourse name.
+        discourse: String,
+        /// Permalink ID (from `dsc permalink list`).
+        #[arg(value_parser = clap::value_parser!(u64).range(1..))]
+        permalink_id: u64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Create a permalink. Reports `unchanged` if the path already redirects to
+    /// the same target; refuses if it redirects somewhere else.
+    #[command(visible_alias = "cr")]
+    #[command(group(
+        ArgGroup::new("create_target")
+            .args(["to_external_url", "to_topic", "to_post", "to_category", "to_tag", "to_user"])
+            .required(true)
+    ))]
+    Create {
+        /// Discourse name.
+        discourse: String,
+        /// Old path on the forum, e.g. `t/old-slug/123`. A leading `/` is dropped, as Discourse does.
+        url: String,
+        #[command(flatten)]
+        target: PermalinkTargetArgs,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Change a permalink's path and/or target. Omitted parts keep their current value.
+    #[command(group(
+        ArgGroup::new("update_change")
+            .args(["url", "to_external_url", "to_topic", "to_post", "to_category", "to_tag", "to_user"])
+            .multiple(true)
+            .required(true)
+    ))]
+    Update {
+        /// Discourse name.
+        discourse: String,
+        /// Permalink ID (from `dsc permalink list`).
+        #[arg(value_parser = clap::value_parser!(u64).range(1..))]
+        permalink_id: u64,
+        /// New old-path on the forum, e.g. `t/old-slug/123`.
+        #[arg(long, value_name = "PATH")]
+        url: Option<String>,
+        #[command(flatten)]
+        target: PermalinkTargetArgs,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Delete a permalink by ID.
+    #[command(visible_alias = "rm")]
+    Delete {
+        /// Discourse name.
+        discourse: String,
+        /// Permalink ID (from `dsc permalink list`).
+        #[arg(value_parser = clap::value_parser!(u64).range(1..))]
+        permalink_id: u64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+}
+
 #[derive(Subcommand)]
 #[command(next_display_order = None)]
 pub enum InviteCommand {
@@ -4732,6 +4850,62 @@ mod tests {
     }
 
     #[test]
+    fn permalink_targets_are_exclusive_and_ids_positive() {
+        let create = ["dsc", "permalink", "create", "forum", "t/old/1"];
+        assert!(
+            Cli::try_parse_from(create).is_err(),
+            "create needs a target"
+        );
+        assert!(
+            Cli::try_parse_from(
+                create
+                    .into_iter()
+                    .chain(["--to-topic", "2", "--to-post", "3"])
+            )
+            .is_err()
+        );
+        assert!(Cli::try_parse_from(create.into_iter().chain(["--to-topic", "0"])).is_err());
+        assert!(Cli::try_parse_from(create.into_iter().chain(["--to-user", "-1"])).is_ok());
+        assert!(
+            Cli::try_parse_from(
+                create
+                    .into_iter()
+                    .chain(["--to-external-url", "https://example.test/new"])
+            )
+            .is_ok()
+        );
+
+        let update = ["dsc", "permalink", "update", "forum", "12"];
+        assert!(
+            Cli::try_parse_from(update).is_err(),
+            "update needs a change"
+        );
+        assert!(Cli::try_parse_from(update.into_iter().chain(["--url", "t/new/1"])).is_ok());
+        assert!(
+            Cli::try_parse_from(update.into_iter().chain([
+                "--url",
+                "t/new/1",
+                "--to-category",
+                "4"
+            ]))
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from(
+                update
+                    .into_iter()
+                    .chain(["--to-tag", "a", "--to-user", "2"])
+            )
+            .is_err()
+        );
+
+        for command in ["show", "delete"] {
+            assert!(Cli::try_parse_from(["dsc", "permalink", command, "forum", "0"]).is_err());
+            assert!(Cli::try_parse_from(["dsc", "permalink", command, "forum", "1"]).is_ok());
+        }
+    }
+
+    #[test]
     fn board_ids_must_be_positive() {
         for command in ["show", "pull"] {
             assert!(Cli::try_parse_from(["dsc", "board", command, "forum", "0"]).is_err());
@@ -4915,6 +5089,25 @@ mod tests {
             ],
             &["dsc", "webhook", "delete", "forum", "1"],
             &["dsc", "webhook", "ping", "forum", "1"],
+            &[
+                "dsc",
+                "permalink",
+                "create",
+                "forum",
+                "t/old/1",
+                "--to-external-url",
+                "https://example.test/new",
+            ],
+            &[
+                "dsc",
+                "permalink",
+                "update",
+                "forum",
+                "1",
+                "--to-topic",
+                "2",
+            ],
+            &["dsc", "permalink", "delete", "forum", "1"],
             // `run --csv` now prints a complete plan instead of refusing:
             // running a saved query records `last_run_at` server-side.
             &[

@@ -355,7 +355,7 @@ impl DiscourseClient {
 /// Percent-encode a query-string value per RFC 3986 (unreserved set passes
 /// through). Keeps an email's `@` / `+` from being mangled when used as a
 /// `filter=` value.
-fn encode_query_value(s: &str) -> String {
+pub(super) fn encode_query_value(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {

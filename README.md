@@ -27,7 +27,7 @@ Most functionality uses the Discourse REST API. `dsc update` runs remote rebuild
 - Import from text or CSV, or add installs ad-hoc.
 - Pull and push topics, categories, settings, and other state through reviewable local files.
 - Upload custom emojis in bulk.
-- List, install, and remove themes and plugins; configure outbound webhooks.
+- List, install, and remove themes and plugins; configure outbound webhooks and permalink redirects.
 - Create, list, and restore backups.
 - Produce deterministic compliance and archival exports that can be reviewed and retained outside an AI conversation.
 
@@ -186,6 +186,7 @@ dsc update myforum
   - [pm](docs/pm.md) — send and list private messages
   - [api-key](docs/api-key.md) — manage Discourse API keys
   - [webhook](docs/webhook.md) — list, create, delete, and ping outbound webhooks
+  - [permalink](docs/permalink.md) - list, create, update, and delete permalink redirects from old forum paths
   - [backup](docs/backup.md) — create, list, restore, and provision S3 off-site backups
   - [setting](docs/setting.md) — get, set, pull, push, and diff site settings
   - [tag](docs/tag.md) — list, pull, push, and rename the tag taxonomy (per-topic tagging lives under `dsc topic tag`/`untag`)
