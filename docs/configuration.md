@@ -17,7 +17,7 @@ If none are found, it defaults to `./dsc.toml` (created on first write command).
 
 If both `-c` and `$DSC_CONFIG` are set, the flag wins.
 
-As the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires, a set-but-empty `$DSC_CONFIG_HOME`, `$XDG_CONFIG_HOME` or `$XDG_CONFIG_DIRS` counts as unset, and a relative `$XDG_CONFIG_HOME` or relative `$XDG_CONFIG_DIRS` entry is ignored. None of them can turn the home or system config into a path relative to the working directory. A relative `$DSC_CONFIG_HOME` is `dsc`'s own selector, so it still resolves against the working directory, like a relative `$DSC_CONFIG`.
+`dsc` applies the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/)'s rules to `$HOME` and the XDG variables: an empty value counts as unset, and a relative `$HOME`, `$XDG_CONFIG_HOME` or `$XDG_CONFIG_DIRS` entry is ignored. None of them can put the home or system config in the working directory. The same rules apply wherever `dsc` derives a directory from these variables: the [snapshot directory](snapshot.md#find-local-snapshots), the [update log](update.md#update-log) and `dsc completions install`. `dsc`'s own variables differ: an empty `$DSC_CONFIG_HOME` also counts as unset, but a relative one resolves from the working directory, like a relative `$DSC_CONFIG`.
 
 All CLI path arguments expand a bare `~` or leading `~/` themselves, including quoted paths and `--flag=~/path` forms that the shell leaves untouched. Path-valued configuration environment variables use the same expansion.
 
