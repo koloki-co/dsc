@@ -200,15 +200,20 @@ pub fn permalink_update(
     }
 
     if options.dry_run {
-        let current_target = describe_target(&current);
+        // Name only what changes; the payload shows the whole row the PUT
+        // sends.
+        let mut changes = Vec::new();
+        if url != current.url {
+            changes.push(format!("url {} -> {url}", current.url));
+        }
+        if current.target().as_ref() != Some(&target) {
+            changes.push(format!("target {} -> {target}", describe_target(&current)));
+        }
         println!(
-            "[dry-run] {}: would update permalink id:{}: url {} -> {}; target {} -> {} (PUT /admin/permalinks/{}.json {})",
+            "[dry-run] {}: would update permalink id:{}: {} (PUT /admin/permalinks/{}.json {})",
             discourse.name,
             current.id,
-            current.url,
-            url,
-            current_target,
-            target,
+            changes.join("; "),
             current.id,
             render_payload(&url, &target)
         );

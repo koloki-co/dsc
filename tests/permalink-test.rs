@@ -344,14 +344,34 @@ fn update_keeps_omitted_parts_and_sends_the_full_record() {
     );
     assert!(ok, "{stderr}");
     assert!(mutating(&log).is_empty());
+    // The plan names only the change, and its payload is the whole row.
     assert!(
-        plan.contains("url t/old-topic/34 -> t/old-topic/34"),
+        plan.contains(
+            "would update permalink id:12: target external_url:https://example.test/blog/old-topic/ -> category:4 (PUT /admin/permalinks/12.json"
+        ),
         "{plan}"
     );
+    assert!(!plan.contains("url t/old-topic/34 ->"), "{plan}");
+    assert!(plan.contains("permalink[url]=t/old-topic/34"), "{plan}");
+
+    let (plan, stderr, ok) = run(
+        &[
+            "-n",
+            "permalink",
+            "update",
+            "mock",
+            "12",
+            "--url",
+            "t/moved/34",
+        ],
+        &config,
+    );
+    assert!(ok, "{stderr}");
     assert!(
-        plan.contains("-> category:4 (PUT /admin/permalinks/12.json"),
+        plan.contains("would update permalink id:12: url t/old-topic/34 -> t/moved/34 (PUT"),
         "{plan}"
     );
+    assert!(mutating(&log).is_empty());
 
     let (stdout, stderr, ok) = run(
         &["permalink", "update", "mock", "12", "--to-category", "4"],
