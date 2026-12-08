@@ -108,7 +108,7 @@ pub fn permalink_create(
             );
             return Ok(());
         }
-        return emit_action(format, "unchanged", &existing);
+        return emit_action(format, PermalinkAction::Unchanged, &existing);
     }
     if truncated {
         eprintln!(
@@ -126,7 +126,7 @@ pub fn permalink_create(
     }
 
     let created = client.create_permalink(&url, &target)?;
-    emit_action(format, "created", &created)
+    emit_action(format, PermalinkAction::Created, &created)
 }
 
 pub struct PermalinkUpdateOptions {
@@ -185,7 +185,7 @@ pub fn permalink_update(
             );
             return Ok(());
         }
-        return emit_action(options.format, "unchanged", &current);
+        return emit_action(options.format, PermalinkAction::Unchanged, &current);
     }
 
     if url != current.url {
@@ -216,7 +216,7 @@ pub fn permalink_update(
     }
 
     let updated = client.update_permalink(current.id, &url, &target)?;
-    emit_action(options.format, "updated", &updated)
+    emit_action(options.format, PermalinkAction::Updated, &updated)
 }
 
 pub fn permalink_delete(
@@ -246,7 +246,7 @@ pub fn permalink_delete(
     }
 
     client.delete_permalink(current.id)?;
-    emit_action(format, "deleted", &current)
+    emit_action(format, PermalinkAction::Deleted, &current)
 }
 
 /// Find the permalink whose stored URL is exactly `url`. Discourse's filter
@@ -329,21 +329,37 @@ fn render_payload(url: &str, target: &PermalinkTarget) -> String {
         .join(" ")
 }
 
+/// What a mutating subcommand did to the permalink.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum PermalinkAction {
+    Created,
+    Unchanged,
+    Updated,
+    Deleted,
+}
+
+impl PermalinkAction {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Created => "Created",
+            Self::Unchanged => "Unchanged",
+            Self::Updated => "Updated",
+            Self::Deleted => "Deleted",
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct PermalinkActionResult<'a> {
-    action: &'static str,
+    action: PermalinkAction,
     permalink: &'a Permalink,
 }
 
-fn emit_action(format: ListFormat, action: &'static str, permalink: &Permalink) -> Result<()> {
-    let verb = match action {
-        "created" => "Created",
-        "updated" => "Updated",
-        "deleted" => "Deleted",
-        _ => "Unchanged",
-    };
+fn emit_action(format: ListFormat, action: PermalinkAction, permalink: &Permalink) -> Result<()> {
     let text = format!(
-        "{verb} permalink id:{} {} -> {}",
+        "{} permalink id:{} {} -> {}",
+        action.verb(),
         permalink.id,
         permalink.url,
         describe_target(permalink)
@@ -373,6 +389,18 @@ mod tests {
         assert!(validate_target(&PermalinkTarget::Tag("rust".into())).is_ok());
         assert!(validate_target(&PermalinkTarget::User(0)).is_err());
         assert!(validate_target(&PermalinkTarget::User(-1)).is_ok());
+    }
+
+    #[test]
+    fn actions_serialize_as_the_documented_json_values() {
+        let actions = [
+            PermalinkAction::Created,
+            PermalinkAction::Unchanged,
+            PermalinkAction::Updated,
+            PermalinkAction::Deleted,
+        ]
+        .map(|action| serde_json::to_value(action).expect("action serializes"));
+        assert_eq!(actions, ["created", "unchanged", "updated", "deleted"]);
     }
 
     #[test]
