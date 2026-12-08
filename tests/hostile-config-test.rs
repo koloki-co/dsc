@@ -457,6 +457,29 @@ fn relative_xdg_config_home_is_ignored_and_keeps_the_home_config() {
 
 #[cfg(unix)]
 #[test]
+fn empty_and_relative_home_are_ignored() {
+    // With no usable HOME there is no home candidate, so discovery reaches
+    // $XDG_CONFIG_DIRS. The broken resolution would instead build
+    // `.config/dsc/dsc.toml` under a HOME relative to the working directory.
+    for (home_value, decoy) in [
+        ("", ".config/dsc/dsc.toml"),
+        ("relative-home", "relative-home/.config/dsc/dsc.toml"),
+    ] {
+        assert_discovery_skips_working_directory_decoy(
+            |sandbox, _| sandbox.join("sys").join("dsc").join("dsc.toml"),
+            decoy,
+            |sandbox| {
+                vec![
+                    ("HOME", home_value.to_string()),
+                    ("XDG_CONFIG_DIRS", sandbox.join("sys").display().to_string()),
+                ]
+            },
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn empty_and_relative_xdg_config_dirs_entries_are_ignored() {
     // No home config, so discovery reaches $XDG_CONFIG_DIRS. The empty
     // entry would become `dsc/dsc.toml` and the relative one

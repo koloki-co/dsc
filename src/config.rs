@@ -2,7 +2,10 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::utils::{atomic_write_private, expand_tilde_path, parse_hex_color};
+use crate::utils::{
+    atomic_write_private, env_path, expand_tilde_or_original, expand_tilde_path, parse_hex_color,
+    xdg_base_dir,
+};
 use anyhow::{Context, Result, anyhow};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
@@ -414,6 +417,9 @@ where
 /// 4. `/etc/dsc/dsc.toml` (Unix only)
 /// 5. `/etc/dsc.toml` (Unix only)
 /// 6. `/usr/local/etc/dsc.toml` (Unix only)
+///
+/// Empty and relative `$HOME` and XDG values are skipped, so only step 1, or
+/// a relative `$DSC_CONFIG_HOME`, resolves from the working directory.
 pub fn config_search_paths() -> Vec<PathBuf> {
     config_search_paths_with_env(|k| std::env::var_os(k))
 }
@@ -424,21 +430,13 @@ where
 {
     let mut candidates = vec![PathBuf::from("dsc.toml")];
 
-    // $DSC_CONFIG_HOME -> $XDG_CONFIG_HOME/dsc -> $HOME/.config/dsc
-    //
-    // A set-but-empty variable counts as unset, and a relative
-    // $XDG_CONFIG_HOME is ignored, as the XDG Base Directory specification
-    // requires; otherwise either would put a working-directory-relative
-    // candidate in place of the home config. A relative $DSC_CONFIG_HOME is
-    // dsc's own selector, so it keeps resolving against the working
-    // directory, like a relative $DSC_CONFIG.
-    let config_home: Option<PathBuf> = env_path(&env, ENV_CONFIG_HOME)
-        .or_else(|| {
-            env_path(&env, "XDG_CONFIG_HOME")
-                .filter(|x| x.is_absolute())
-                .map(|x| x.join("dsc"))
-        })
-        .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config").join("dsc")));
+    // $DSC_CONFIG_HOME -> $XDG_CONFIG_HOME/dsc -> $HOME/.config/dsc. An empty
+    // value counts as unset, and a relative $XDG_CONFIG_HOME or $HOME is
+    // ignored, so neither can swap the home config for a working-directory
+    // path. $DSC_CONFIG_HOME is dsc's own selector: like $DSC_CONFIG, a
+    // relative value resolves from the working directory.
+    let config_home = env_path(&env, ENV_CONFIG_HOME)
+        .or_else(|| xdg_base_dir(&env, "XDG_CONFIG_HOME", ".config").map(|dir| dir.join("dsc")));
     if let Some(dir) = config_home {
         candidates.push(dir.join("dsc.toml"));
     }
@@ -446,20 +444,14 @@ where
     #[cfg(unix)]
     {
         // An empty $XDG_CONFIG_DIRS counts as unset; empty and relative
-        // entries are ignored rather than resolved against the working
-        // directory.
-        match env("XDG_CONFIG_DIRS").filter(|v| !v.is_empty()) {
-            Some(xdg_config_dirs) => {
-                for dir in std::env::split_paths(&xdg_config_dirs) {
-                    if dir.as_os_str().is_empty() {
-                        continue;
-                    }
-                    let dir = expand_tilde_or_original(dir);
-                    if dir.is_absolute() {
-                        candidates.push(dir.join("dsc").join("dsc.toml"));
-                    }
-                }
-            }
+        // entries in it are skipped.
+        match env("XDG_CONFIG_DIRS").filter(|dirs| !dirs.is_empty()) {
+            Some(dirs) => candidates.extend(
+                std::env::split_paths(&dirs)
+                    .map(expand_tilde_or_original)
+                    .filter(|dir| dir.is_absolute())
+                    .map(|dir| dir.join("dsc").join("dsc.toml")),
+            ),
             None => candidates.push(PathBuf::from("/etc/xdg/dsc/dsc.toml")),
         }
         candidates.push(PathBuf::from("/etc/dsc/dsc.toml"));
@@ -468,22 +460,6 @@ where
     }
 
     candidates
-}
-
-/// Read a path-valued env var, treating a set-but-empty value as unset and
-/// expanding a leading `~`.
-fn env_path<F>(env: &F, key: &str) -> Option<PathBuf>
-where
-    F: Fn(&str) -> Option<OsString>,
-{
-    env(key)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .map(expand_tilde_or_original)
-}
-
-fn expand_tilde_or_original(path: PathBuf) -> PathBuf {
-    expand_tilde_path(path.clone()).unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -958,37 +934,74 @@ mod tests {
         assert_eq!(candidates[1], PathBuf::from("conf").join("dsc.toml"));
     }
 
+    /// The Unix candidates after the `$XDG_CONFIG_DIRS` ones, which never
+    /// change.
+    #[cfg(unix)]
+    fn fixed_system_candidates() -> [PathBuf; 3] {
+        [
+            "/etc/dsc/dsc.toml",
+            "/etc/dsc.toml",
+            "/usr/local/etc/dsc.toml",
+        ]
+        .map(PathBuf::from)
+    }
+
     #[cfg(unix)]
     #[test]
     fn empty_xdg_config_dirs_counts_as_unset() {
         let mut env = HashMap::new();
         env.insert("XDG_CONFIG_DIRS", osstr(""));
         let candidates = config_search_paths_with_env(env_from(&env));
-        assert!(candidates.contains(&PathBuf::from("/etc/xdg/dsc/dsc.toml")));
-        assert!(
-            !candidates.contains(&PathBuf::from("dsc/dsc.toml")),
-            "an empty $XDG_CONFIG_DIRS must not add a working-directory candidate: {candidates:?}"
-        );
+        let mut expected = vec![
+            PathBuf::from("dsc.toml"),
+            PathBuf::from("/etc/xdg/dsc/dsc.toml"),
+        ];
+        expected.extend(fixed_system_candidates());
+        assert_eq!(candidates, expected);
     }
 
     #[cfg(unix)]
     #[test]
     fn empty_and_relative_xdg_config_dirs_entries_are_ignored() {
+        // Only the absolute entry contributes, and because the value is not
+        // empty, the /etc/xdg default does not come back.
         let dir = tempfile::tempdir().expect("tempdir");
         let absolute = dir.path().join("sys");
-        let value = format!(":relative::{}:", absolute.display());
         let mut env = HashMap::new();
-        env.insert("XDG_CONFIG_DIRS", osstr(&value));
-        let candidates = config_search_paths_with_env(env_from(&env));
-        let from_dirs: Vec<_> = candidates
-            .iter()
-            .filter(|c| c.ends_with("dsc/dsc.toml") && !c.starts_with("/etc"))
-            .cloned()
-            .collect();
-        assert_eq!(from_dirs, vec![absolute.join("dsc").join("dsc.toml")]);
-        assert!(
-            !candidates.contains(&PathBuf::from("/etc/xdg/dsc/dsc.toml")),
-            "a non-empty $XDG_CONFIG_DIRS replaces the /etc/xdg default"
+        env.insert(
+            "XDG_CONFIG_DIRS",
+            osstr(format!(":relative::{}:", absolute.display())),
         );
+        let candidates = config_search_paths_with_env(env_from(&env));
+        let mut expected = vec![
+            PathBuf::from("dsc.toml"),
+            absolute.join("dsc").join("dsc.toml"),
+        ];
+        expected.extend(fixed_system_candidates());
+        assert_eq!(candidates, expected);
+    }
+
+    #[test]
+    fn hostile_home_and_xdg_values_add_no_working_directory_candidate() {
+        // Whatever empty or relative values $HOME and the XDG variables
+        // hold, only step 1 (`./dsc.toml`) may resolve from the working
+        // directory.
+        for home in ["", "relative-home"] {
+            for xdg_config_home in ["", "relative-xdg"] {
+                for xdg_config_dirs in ["", ":relative-sys:"] {
+                    let env = HashMap::from([
+                        ("HOME", osstr(home)),
+                        ("XDG_CONFIG_HOME", osstr(xdg_config_home)),
+                        ("XDG_CONFIG_DIRS", osstr(xdg_config_dirs)),
+                    ]);
+                    let candidates = config_search_paths_with_env(env_from(&env));
+                    assert!(
+                        candidates[1..].iter().all(|path| path.is_absolute()),
+                        "HOME={home:?} XDG_CONFIG_HOME={xdg_config_home:?} \
+                         XDG_CONFIG_DIRS={xdg_config_dirs:?}: {candidates:?}"
+                    );
+                }
+            }
+        }
     }
 }

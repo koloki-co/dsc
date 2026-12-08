@@ -5,6 +5,7 @@
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,53 @@ pub fn expand_tilde_path(path: PathBuf) -> std::result::Result<PathBuf, String> 
     tilde_pathbuf(value)
 }
 
+/// Like [`expand_tilde_path`], but keep the path unchanged when its `~`
+/// cannot be expanded.
+pub fn expand_tilde_or_original(path: PathBuf) -> PathBuf {
+    expand_tilde_path(path.clone()).unwrap_or(path)
+}
+
+/// Read a path from the environment variable `key` through `env`. A
+/// set-but-empty value counts as unset, and a leading `~` is expanded.
+pub fn env_path(env: impl Fn(&str) -> Option<OsString>, key: &str) -> Option<PathBuf> {
+    env(key)
+        .filter(|value| !value.is_empty())
+        .map(|value| expand_tilde_or_original(PathBuf::from(value)))
+}
+
+/// Read a base directory such as `$HOME` or `$XDG_STATE_HOME`. Like
+/// [`env_path`], but a relative value is ignored too, as the XDG Base
+/// Directory specification requires, so a broken environment never makes
+/// `dsc` read or write relative to the working directory.
+pub fn env_base_dir(env: impl Fn(&str) -> Option<OsString>, key: &str) -> Option<PathBuf> {
+    env_path(env, key).filter(|path| path.is_absolute())
+}
+
+/// Resolve an XDG base directory: `$<xdg_var>` when it is absolute, else
+/// `$HOME/<home_default>` when `$HOME` is.
+pub fn xdg_base_dir(
+    env: impl Fn(&str) -> Option<OsString>,
+    xdg_var: &str,
+    home_default: &str,
+) -> Option<PathBuf> {
+    env_base_dir(&env, xdg_var)
+        .or_else(|| env_base_dir(&env, "HOME").map(|home| home.join(home_default)))
+}
+
+/// A test environment for the `env` lookups above: the given `(key, value)`
+/// pairs, with every other key unset.
+#[cfg(test)]
+pub(crate) fn env_of<'a>(
+    pairs: &'a [(&'a str, &'a str)],
+) -> impl Fn(&str) -> Option<OsString> + 'a {
+    move |key| {
+        pairs
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| OsString::from(*value))
+    }
+}
+
 fn expand_tilde_with_home(
     value: &str,
     home: Option<&Path>,
@@ -67,8 +115,15 @@ fn expand_tilde_with_home(
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    home_dir_from(|key| std::env::var_os(key))
+}
+
+/// `$HOME`, else `%USERPROFILE%`, for expanding `~`. An empty value counts as
+/// unset.
+fn home_dir_from(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(|key| env(key).filter(|value| !value.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -744,6 +799,68 @@ mod tests {
             "https://example.com/theme.git"
         );
         assert_eq!(tilde_path_string("forum-name").unwrap(), "forum-name");
+    }
+
+    #[test]
+    fn env_path_treats_an_empty_value_as_unset_and_expands_tilde() {
+        let home = home_dir().expect("test requires a home directory");
+        let read = |value| env_path(env_of(&[("DSC_UPDATE_LOG", value)]), "DSC_UPDATE_LOG");
+        assert_eq!(env_path(env_of(&[]), "DSC_UPDATE_LOG"), None);
+        assert_eq!(read(""), None);
+        assert_eq!(
+            read("logs/update.log"),
+            Some(PathBuf::from("logs/update.log"))
+        );
+        assert_eq!(read("~/update.log"), Some(home.join("update.log")));
+    }
+
+    #[test]
+    fn env_base_dir_ignores_empty_and_relative_values() {
+        let absolute = std::env::temp_dir();
+        let absolute = absolute.to_str().expect("UTF-8 temp dir");
+        for (value, expected) in [
+            ("", None),
+            ("relative", None),
+            (absolute, Some(PathBuf::from(absolute))),
+        ] {
+            assert_eq!(
+                env_base_dir(env_of(&[("XDG_STATE_HOME", value)]), "XDG_STATE_HOME"),
+                expected,
+                "XDG_STATE_HOME={value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn xdg_base_dir_falls_back_to_an_absolute_home_or_nothing() {
+        let root = std::env::temp_dir();
+        let (home, state) = (root.join("home"), root.join("state"));
+        let home_value = home.to_str().expect("UTF-8 temp dir");
+        let state_value = state.to_str().expect("UTF-8 temp dir");
+        let resolve =
+            |pairs: &[(&str, &str)]| xdg_base_dir(env_of(pairs), "XDG_STATE_HOME", ".local/state");
+
+        assert_eq!(
+            resolve(&[("XDG_STATE_HOME", state_value), ("HOME", home_value)]),
+            Some(state.clone())
+        );
+        for value in ["", "relative"] {
+            assert_eq!(
+                resolve(&[("XDG_STATE_HOME", value), ("HOME", home_value)]),
+                Some(home.join(".local/state")),
+                "XDG_STATE_HOME={value:?}"
+            );
+            assert_eq!(resolve(&[("HOME", value)]), None, "HOME={value:?}");
+        }
+    }
+
+    #[test]
+    fn tilde_home_treats_an_empty_value_as_unset() {
+        assert_eq!(
+            home_dir_from(env_of(&[("HOME", ""), ("USERPROFILE", "/profile")])),
+            Some(PathBuf::from("/profile"))
+        );
+        assert_eq!(home_dir_from(env_of(&[("HOME", "")])), None);
     }
 
     #[test]
