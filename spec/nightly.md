@@ -29,8 +29,7 @@ Merge with `gh pr merge <number> --merge --admin`, one PR at a time. After each 
 
 Take the first item below whose done condition is not met on `main`. Skip an item that an open PR already covers, or whose roadmap entry says it needs an author decision. Only these items are nightly work; an unchecked roadmap entry is not an assignment.
 
-1. **Issue #212 spec draft.** Write a spec under `spec/commands/` for [issue #212](https://github.com/koloki-co/dsc/issues/212), and a roadmap entry with the next unused `RXX` code that links the issue. List the design questions the issue leaves open for the author. Implement nothing, and refer to the issue with `Refs #212` rather than a closing keyword. Done when a roadmap entry links the issue.
-2. **R73 plan-fidelity coverage.** Add a test to `tests/dry-run-plan-fidelity-test.rs` for one more API-backed mutating command, comparing its dry-run plan with the requests a real run makes against the same mock state, and add the command to the list in [guarantees.md](guarantees.md). One command per run; this item repeats until every such command is covered.
+1. **R73 plan-fidelity coverage.** Add a test to `tests/dry-run-plan-fidelity-test.rs` for one more API-backed mutating command, comparing its dry-run plan with the requests a real run makes against the same mock state, and add the command to the list in [guarantees.md](guarantees.md). One command per run; this item repeats until every such command is covered.
 
 Update the item's roadmap entry and status marker in the same PR, saying what the PR delivers and what remains. If an item needs a decision its spec does not settle, do not guess. Record the question in the spec and the roadmap entry, mark the entry as needing an author decision, and make that the night's PR. If no item is eligible, report that and stop; do not choose other work to fill the night.
 
