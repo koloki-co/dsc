@@ -408,7 +408,9 @@ struct Recorder {
     /// Overrides the `GET /tags.json` body when set; the default is
     /// `SERVER_TAGS_JSON`. Frozen for the whole test.
     tags_json: Option<String>,
-    /// (setting name, value sent) for every PUT received, in arrival order.
+    /// Every mutating request the plan-fidelity tests compare, as (request
+    /// key, normalised body), in arrival order. Despite the name, POST and
+    /// DELETE requests are recorded here too.
     puts: Vec<(String, String)>,
     /// Encoded forms sent to the post-update endpoint. Kept separately from
     /// `puts`, whose normalised entries drive plan-fidelity comparisons.
@@ -2621,6 +2623,15 @@ fn parse_permalink_planned_changes(stdout: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The dry-run and real invocations of `dsc permalink <args>`, in that order.
+fn permalink_invocations<'a>(args: &[&'a str]) -> [Vec<&'a str>; 2] {
+    let mut dry_run = vec!["--dry-run", "permalink"];
+    dry_run.extend_from_slice(args);
+    let mut real = vec!["permalink"];
+    real.extend_from_slice(args);
+    [dry_run, real]
+}
+
 #[test]
 fn permalink_update_and_create_dry_run_plans_match_the_real_runs_against_the_same_frozen_state() {
     // Update sends the whole row, so the omitted half (target or path) must
@@ -2661,11 +2672,7 @@ fn permalink_update_and_create_dry_run_plans_match_the_real_runs_against_the_sam
         let dir = TempDir::new().expect("tempdir");
         let config_path = mock_config(&dir, &url);
 
-        let mut dry_args = vec!["--dry-run", "permalink"];
-        dry_args.extend_from_slice(args);
-        let mut real_args = vec!["permalink"];
-        real_args.extend_from_slice(args);
-
+        let [dry_args, real_args] = permalink_invocations(args);
         assert_dry_run_plan_matches_real_run(
             &config_path,
             &recorder,
@@ -2700,13 +2707,10 @@ fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
             "https://example.test/blog/old-topic/",
         ][..],
     ] {
-        for dry_run in [true, false] {
-            let mut full = if dry_run {
-                vec!["--dry-run", "permalink"]
-            } else {
-                vec!["permalink"]
-            };
-            full.extend_from_slice(args);
+        for (full, expected) in permalink_invocations(args)
+            .into_iter()
+            .zip(["nothing to do", "Unchanged"])
+        {
             let output = run_dsc(&full, &config_path);
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
@@ -2718,11 +2722,6 @@ fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
                 parse_permalink_planned_changes(&stdout).is_empty(),
                 "{full:?} must plan no request: {stdout}"
             );
-            let expected = if dry_run {
-                "nothing to do"
-            } else {
-                "Unchanged"
-            };
             assert!(stdout.contains(expected), "{full:?}: {stdout}");
         }
     }
@@ -2733,13 +2732,7 @@ fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
         &["update", "mock", "12", "--url", "t/kept/35"][..],
         &["create", "mock", "t/old-topic/34", "--to-topic", "80"][..],
     ] {
-        for dry_run in [true, false] {
-            let mut full = if dry_run {
-                vec!["--dry-run", "permalink"]
-            } else {
-                vec!["permalink"]
-            };
-            full.extend_from_slice(args);
+        for full in permalink_invocations(args) {
             let output = run_dsc(&full, &config_path);
             assert!(!output.status.success(), "{full:?} must refuse");
             let stderr = String::from_utf8_lossy(&output.stderr);
