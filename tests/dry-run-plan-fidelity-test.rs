@@ -384,6 +384,22 @@ fn status_topic_json(topic_id: u64, closed: bool) -> String {
     )
 }
 
+/// Frozen permalinks, as `GET /admin/permalinks.json` always returns them
+/// (newest first, bare array). Permalink 12 redirects to an external URL;
+/// permalink 11 owns `t/kept/35`, the path an update must not move onto.
+const SERVER_PERMALINKS_JSON: &str = r#"[
+    {"id":12,"url":"t/old-topic/34","external_url":"https://example.test/blog/old-topic/"},
+    {"id":11,"url":"t/kept/35","topic_id":80,"topic_title":"Kept topic"}
+]"#;
+
+/// The frozen row of permalink `id`, from `SERVER_PERMALINKS_JSON`.
+fn server_permalink(id: u64) -> Option<serde_json::Value> {
+    serde_json::from_str::<Vec<serde_json::Value>>(SERVER_PERMALINKS_JSON)
+        .expect("permalink fixture")
+        .into_iter()
+        .find(|row| row["id"] == id)
+}
+
 #[derive(Default)]
 struct Recorder {
     /// Overrides the `GET /tag_groups.json` body when set; the default is
@@ -449,6 +465,71 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
 
     let (status, out) = if method == "GET" && path == "/admin/site_settings.json" {
         ("HTTP/1.1 200 OK", SERVER_SETTINGS_JSON.to_string())
+    } else if method == "GET"
+        && let Some(query) = path.strip_prefix("/admin/permalinks.json")
+    {
+        // Discourse's `filter` is a substring match on path and external URL.
+        let filter = query
+            .strip_prefix("?filter=")
+            .map(percent_decode)
+            .unwrap_or_default();
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str::<Vec<serde_json::Value>>(SERVER_PERMALINKS_JSON)
+                .expect("permalink fixture")
+                .into_iter()
+                .filter(|row| {
+                    [&row["url"], &row["external_url"]]
+                        .iter()
+                        .any(|v| v.as_str().is_some_and(|v| v.contains(&filter)))
+                })
+                .collect();
+        (
+            "HTTP/1.1 200 OK",
+            serde_json::Value::Array(rows).to_string(),
+        )
+    } else if method == "GET"
+        && let Some(row) = path
+            .strip_prefix("/admin/permalinks/")
+            .and_then(|rest| rest.strip_suffix(".json"))
+            .and_then(|id| id.parse().ok())
+            .and_then(server_permalink)
+    {
+        (
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "permalink": row }).to_string(),
+        )
+    } else if (method == "POST" && path == "/admin/permalinks.json")
+        || (method == "PUT" && path.starts_with("/admin/permalinks/"))
+    {
+        // `permalink create` / `update`: recorded as `<METHOD> <path>` ->
+        // every decoded form field in wire order, so an extra, missing,
+        // reordered or differently valued field is a mismatch. The response
+        // echoes the sent path; the list stays frozen for both phases.
+        let fields = decoded_form_fields(&body);
+        let sent_url = fields
+            .iter()
+            .find(|(key, _)| key == "permalink[url]")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        let joined = fields
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("{method} {path}"), joined));
+        let id = path
+            .strip_prefix("/admin/permalinks/")
+            .and_then(|rest| rest.strip_suffix(".json"))
+            .and_then(|id| id.parse::<u64>().ok())
+            .unwrap_or(13);
+        (
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "permalink": { "id": id, "url": sent_url } }).to_string(),
+        )
     } else if method == "GET" && path == "/admin/customize/emojis.json" {
         let recorder = recorder.lock().expect("recorder lock");
         let remaining: Vec<serde_json::Value> = SERVER_EMOJI_NAMES
@@ -968,6 +1049,21 @@ fn form_field(body: &str, key: &str) -> String {
         })
         .map(|(_, v)| v)
         .unwrap_or_default();
+    percent_decode(encoded)
+}
+
+/// Every `key=value` pair of a form body, both sides fully decoded, in wire
+/// order.
+fn decoded_form_fields(body: &str) -> Vec<(String, String)> {
+    body.split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(key, value)| (percent_decode(key), percent_decode(value)))
+        .collect()
+}
+
+/// Decode one `application/x-www-form-urlencoded` component (`+` and
+/// `%XX`, including multi-byte UTF-8).
+fn percent_decode(encoded: &str) -> String {
     let bytes = encoded.replace('+', " ").into_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -2497,5 +2593,166 @@ fn tag_rename_onto_an_existing_tag_is_refused_identically_by_plan_and_real_run()
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "a rename onto an existing tag must send no request"
+    );
+}
+
+/// Parse `dsc permalink create|update`'s `[dry-run] <forum>: would
+/// create|update permalink ... (<METHOD> <path> <k=v> <k=v> ...)` line into
+/// `<METHOD> <path> -> <k=v&k=v, in printed order>`, matching how the mock
+/// records the real run's decoded form body.
+fn parse_permalink_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter(|line| {
+            line.contains(": would create permalink ")
+                || line.contains(": would update permalink id:")
+        })
+        .filter_map(|line| {
+            let line = line.trim_end().strip_suffix(')')?;
+            let (method, request) = [" (POST ", " (PUT "]
+                .iter()
+                .find_map(|marker| line.rsplit_once(marker).map(|(_, r)| (marker, r)))?;
+            let method = method.trim_start_matches(" (").trim_end();
+            let mut parts = request.split(' ');
+            let path = parts.next()?;
+            let fields: Vec<&str> = parts.collect();
+            Some((format!("{method} {path}"), fields.join("&")))
+        })
+        .collect()
+}
+
+#[test]
+fn permalink_update_and_create_dry_run_plans_match_the_real_runs_against_the_same_frozen_state() {
+    // Update sends the whole row, so the omitted half (target or path) must
+    // be filled from the frozen permalink 12 identically in both phases.
+    // `tag_a` exists in the frozen tag listing both phases check.
+    for (args, request, expected_form) in [
+        (
+            &["update", "mock", "12", "--to-category", "4"][..],
+            "PUT /admin/permalinks/12.json",
+            "permalink[url]=t/old-topic/34&permalink[permalink_type]=category&permalink[permalink_type_value]=4",
+        ),
+        (
+            &["update", "mock", "12", "--url", "/t/moved/34"][..],
+            "PUT /admin/permalinks/12.json",
+            "permalink[url]=t/moved/34&permalink[permalink_type]=external_url&permalink[permalink_type_value]=https://example.test/blog/old-topic/",
+        ),
+        (
+            &[
+                "update",
+                "mock",
+                "12",
+                "--url",
+                "t/moved/34",
+                "--to-tag",
+                "tag_a",
+            ][..],
+            "PUT /admin/permalinks/12.json",
+            "permalink[url]=t/moved/34&permalink[permalink_type]=tag&permalink[permalink_type_value]=tag_a",
+        ),
+        (
+            &["create", "mock", "/t/retired/9", "--to-topic", "80"][..],
+            "POST /admin/permalinks.json",
+            "permalink[url]=t/retired/9&permalink[permalink_type]=topic&permalink[permalink_type_value]=80",
+        ),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+
+        let mut dry_args = vec!["--dry-run", "permalink"];
+        dry_args.extend_from_slice(args);
+        let mut real_args = vec!["permalink"];
+        real_args.extend_from_slice(args);
+
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &dry_args,
+            &real_args,
+            parse_permalink_planned_changes,
+            &BTreeMap::from([(request.to_string(), expected_form.to_string())]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `permalink {args:?}` run must send exactly one request"
+        );
+    }
+}
+
+#[test]
+fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // Already in the requested state: both phases report it and send nothing.
+    for args in [
+        &["update", "mock", "12", "--url", "/t/old-topic/34"][..],
+        &[
+            "create",
+            "mock",
+            "t/old-topic/34",
+            "--to-external-url",
+            "https://example.test/blog/old-topic/",
+        ][..],
+    ] {
+        for dry_run in [true, false] {
+            let mut full = if dry_run {
+                vec!["--dry-run", "permalink"]
+            } else {
+                vec!["permalink"]
+            };
+            full.extend_from_slice(args);
+            let output = run_dsc(&full, &config_path);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success(),
+                "{full:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                parse_permalink_planned_changes(&stdout).is_empty(),
+                "{full:?} must plan no request: {stdout}"
+            );
+            let expected = if dry_run {
+                "nothing to do"
+            } else {
+                "Unchanged"
+            };
+            assert!(stdout.contains(expected), "{full:?}: {stdout}");
+        }
+    }
+
+    // Moving onto permalink 11's path, or re-pointing permalink 12's path
+    // through `create`, is refused before planning or sending by both phases.
+    for args in [
+        &["update", "mock", "12", "--url", "t/kept/35"][..],
+        &["create", "mock", "t/old-topic/34", "--to-topic", "80"][..],
+    ] {
+        for dry_run in [true, false] {
+            let mut full = if dry_run {
+                vec!["--dry-run", "permalink"]
+            } else {
+                vec!["permalink"]
+            };
+            full.extend_from_slice(args);
+            let output = run_dsc(&full, &config_path);
+            assert!(!output.status.success(), "{full:?} must refuse");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("already exists"), "{full:?}: {stderr}");
+            assert!(
+                parse_permalink_planned_changes(&String::from_utf8_lossy(&output.stdout))
+                    .is_empty(),
+                "{full:?} must not plan a request"
+            );
+        }
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "no-ops and conflicts must send no mutating request"
     );
 }
