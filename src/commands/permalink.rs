@@ -12,7 +12,7 @@ use crate::api::{
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
-    emit_result, emit_with, ensure_api_credentials, not_found, select_discourse,
+    emit_result, emit_with, ensure_api_credentials, not_found, render_form_fields, select_discourse,
 };
 use crate::config::Config;
 use anyhow::{Result, anyhow};
@@ -120,7 +120,7 @@ pub fn permalink_create(
         println!(
             "[dry-run] {}: would create permalink {url} -> {target} (POST /admin/permalinks.json {})",
             discourse.name,
-            render_payload(&url, &target)
+            render_form_fields(&permalink_payload(&url, &target))
         );
         return Ok(());
     }
@@ -215,7 +215,7 @@ pub fn permalink_update(
             current.id,
             changes.join("; "),
             current.id,
-            render_payload(&url, &target)
+            render_form_fields(&permalink_payload(&url, &target))
         );
         return Ok(());
     }
@@ -324,14 +324,6 @@ fn describe_target(row: &Permalink) -> String {
         Some(label) => format!("{target} ({label})"),
         None => target.to_string(),
     }
-}
-
-fn render_payload(url: &str, target: &PermalinkTarget) -> String {
-    permalink_payload(url, target)
-        .into_iter()
-        .map(|(key, value)| format!("{key}={value}"))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// What a mutating subcommand did to the permalink.

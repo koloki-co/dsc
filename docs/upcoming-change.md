@@ -64,7 +64,8 @@ Sends the explicit target state to `PUT /admin/config/upcoming-changes/toggle.js
 - makes no request and prints `no change` if the forum is already in the
   target state;
 - under global `--dry-run`, reads current state and prints the plan without
-  sending the PUT;
+  sending the PUT; the plan states the exact request a real run sends
+  (`via PUT /admin/config/upcoming-changes/toggle.json setting_name=<name> enabled=<true|false>`);
 - re-fetches afterwards and exits non-zero if the forum does not report the
   requested value.
 

@@ -2,9 +2,13 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::{DiscourseClient, UpcomingChange};
+use crate::api::{
+    DiscourseClient, UPCOMING_CHANGES_TOGGLE_PATH, UpcomingChange, upcoming_change_toggle_payload,
+};
 use crate::cli::ListFormat;
-use crate::commands::common::{emit_result, emit_with, ensure_api_credentials, select_discourse};
+use crate::commands::common::{
+    emit_result, emit_with, ensure_api_credentials, render_form_fields, select_discourse,
+};
 use crate::config::Config;
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -75,18 +79,18 @@ pub fn upcoming_change_set(
         );
     }
 
-    let outcome: &'static str = if was_enabled == enable {
-        "unchanged"
+    let outcome = if was_enabled == enable {
+        ToggleOutcome::Unchanged
     } else if dry_run {
-        "planned"
+        ToggleOutcome::Planned
     } else {
-        "changed"
+        ToggleOutcome::Changed
     };
 
-    if outcome == "changed" {
+    if outcome == ToggleOutcome::Changed {
         client.set_upcoming_change(setting_name, enable)?;
     }
-    let after = if outcome == "changed" {
+    let after = if outcome == ToggleOutcome::Changed {
         let after = client.show_upcoming_change(setting_name)?;
         if after.is_enabled() != enable {
             bail!(
@@ -107,18 +111,21 @@ pub fn upcoming_change_set(
         .and_then(|d| d.enabled_for.as_deref())
         .unwrap_or("-");
     let text = match outcome {
-        "unchanged" => format!(
+        ToggleOutcome::Unchanged => format!(
             "{prefix}{}: {} already {} (value:{}, enabled_for:{scope}); no change",
             discourse.name,
             setting_name,
             action_state(enable),
             before.value
         ),
-        "planned" => format!(
-            "{prefix}{}: would {action} {} (value:{} -> {enable}, enabled_for:{scope}) via PUT /admin/config/upcoming-changes/toggle.json",
-            discourse.name, setting_name, before.value
+        ToggleOutcome::Planned => format!(
+            "{prefix}{}: would {action} {} (value:{} -> {enable}, enabled_for:{scope}) via PUT {UPCOMING_CHANGES_TOGGLE_PATH} {}",
+            discourse.name,
+            setting_name,
+            before.value,
+            render_form_fields(&upcoming_change_toggle_payload(setting_name, enable))
         ),
-        _ => format!(
+        ToggleOutcome::Changed => format!(
             "{}: {action}d {} (value:{} -> {}, enabled_for:{scope})",
             discourse.name, setting_name, before.value, after.value
         ),
@@ -144,11 +151,20 @@ fn action_state(enable: bool) -> &'static str {
     if enable { "enabled" } else { "disabled" }
 }
 
+/// What `upcoming-change enable|disable` did, or would do under `--dry-run`.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum ToggleOutcome {
+    Unchanged,
+    Planned,
+    Changed,
+}
+
 #[derive(Serialize)]
 struct SetResult {
     setting: String,
     action: &'static str,
-    outcome: &'static str,
+    outcome: ToggleOutcome,
     dry_run: bool,
     previous_value: serde_json::Value,
     value: serde_json::Value,

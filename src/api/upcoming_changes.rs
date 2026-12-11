@@ -71,7 +71,23 @@ struct UpcomingChangesEnvelope {
 }
 
 const UPCOMING_CHANGES_PATH: &str = "/admin/config/upcoming-changes.json";
-const UPCOMING_CHANGES_TOGGLE_PATH: &str = "/admin/config/upcoming-changes/toggle.json";
+/// The toggle endpoint. Shared with the `upcoming-change enable|disable
+/// --dry-run` plan, which prints this path.
+pub const UPCOMING_CHANGES_TOGGLE_PATH: &str = "/admin/config/upcoming-changes/toggle.json";
+
+/// Form body for `PUT /admin/config/upcoming-changes/toggle.json`: the setting
+/// name and the explicit target state. Shared with the
+/// `upcoming-change enable|disable --dry-run` plan, which prints exactly these
+/// fields in this order.
+pub fn upcoming_change_toggle_payload(
+    setting_name: &str,
+    enabled: bool,
+) -> [(&'static str, String); 2] {
+    [
+        ("setting_name", setting_name.to_string()),
+        ("enabled", enabled.to_string()),
+    ]
+}
 
 impl UpcomingChange {
     /// Whether the change is effectively on. Discourse serialises the value
@@ -129,10 +145,7 @@ impl DiscourseClient {
     /// route is named `toggle` but takes an explicit boolean, so this is
     /// idempotent server-side.
     pub fn set_upcoming_change(&self, setting_name: &str, enabled: bool) -> Result<()> {
-        let params = [
-            ("setting_name", setting_name.to_string()),
-            ("enabled", enabled.to_string()),
-        ];
+        let params = upcoming_change_toggle_payload(setting_name, enabled);
         let response = self.send_retrying(|| {
             Ok(self
                 .put(UPCOMING_CHANGES_TOGGLE_PATH)?

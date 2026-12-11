@@ -431,6 +431,18 @@ pub(crate) fn oneline_for_dry_run(s: &str) -> String {
     }
 }
 
+/// Render a request's form fields as space-separated `key=value` pairs, the
+/// way `--dry-run` plans state the body a real run sends. Plans build
+/// `fields` with the same payload helper as the apply path, so the two
+/// cannot drift.
+pub(crate) fn render_form_fields<V: Display>(fields: &[(&str, V)]) -> String {
+    fields
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn parse_tags(raw: &str) -> Vec<String> {
     raw.split([';', ','])
         .map(|tag| tag.trim().to_string())
@@ -560,8 +572,25 @@ pub fn parse_emails(input: &str) -> Vec<String> {
 mod tests {
     use super::{
         Config, DiscourseConfig, matches_tag_filter, name_matches_pattern, parse_emails,
-        render_shell_template, selected_discourses, shell_quote, validate_ssh_target,
+        render_form_fields, render_shell_template, selected_discourses, shell_quote,
+        validate_ssh_target,
     };
+
+    #[test]
+    fn render_form_fields_prints_pairs_in_wire_order() {
+        let fields = [
+            ("setting_name", "enable_x".to_string()),
+            ("enabled", "true".to_string()),
+        ];
+        assert_eq!(
+            render_form_fields(&fields),
+            "setting_name=enable_x enabled=true"
+        );
+        assert_eq!(
+            render_form_fields(&[("tags[]", "a"), ("tags[]", "b")]),
+            "tags[]=a tags[]=b"
+        );
+    }
 
     #[test]
     fn tag_filter_matches_case_insensitively() {
