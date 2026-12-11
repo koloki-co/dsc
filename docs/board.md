@@ -87,6 +87,45 @@ dsc board column edit myforum 3 12 --tag needs-review --sort recency
 dsc board column edit myforum 3 12 --clear-tag
 ```
 
+## Move a column
+
+```text
+dsc board column move <discourse> <board-id> <column-id> <left|right> [--format text|json|yaml] [--dry-run]
+```
+
+Moves one column one place left or right; Boards has no other way to reorder columns. The plan reads only the side-effect-free board index and shows the column order before and after, and the exact request. Moving the first column left or the last column right is a no-op. Success is reported only after a fresh index read shows the planned order, by column ID.
+
+```bash
+dsc --dry-run board column move myforum 3 12 left
+dsc board column move myforum 3 12 right
+```
+
+## Delete a column
+
+```text
+dsc board column delete <discourse> <board-id> <column-id> [--yes] [--format text|json|yaml] [--dry-run]
+```
+
+Deletes one column and its cards. Topics behind topic cards are not changed. Review the plan with `--dry-run`, which shows the column order before and after and the exact request, then run again with `--yes`. Success is reported only after a fresh index read shows the column gone and the others in their planned order. `board column rm` is an alias.
+
+```bash
+dsc --dry-run board column delete myforum 3 12
+dsc board column delete myforum 3 12 --yes
+```
+
+## Delete a board
+
+```text
+dsc board delete <discourse> <board-id> [--yes] [--format text|json|yaml] [--dry-run]
+```
+
+Deletes a board with every column and card on it. Topics behind topic cards are not changed. The plan reads only the side-effect-free board index, so `--dry-run` changes nothing, and it names the board, its slug and its columns. A real run needs `--yes`, and success is reported only once a fresh index read no longer lists the board. `board rm` is an alias.
+
+```bash
+dsc --dry-run board delete myforum 3
+dsc board delete myforum 3 --yes
+```
+
 ## Show a board
 
 ```text
