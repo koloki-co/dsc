@@ -383,22 +383,22 @@ const COLUMN_MUTABLE_KEYS: &[&str] = &[
 /// The complete mutable definition of one column. Fields `dsc` does not edit
 /// are kept as the index reported them, so they round-trip unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-struct ColumnDefinition {
-    title: String,
-    icon: serde_json::Value,
-    default_sort: String,
-    tag_name: Option<String>,
-    tag_id: Option<i64>,
-    move_to_category_id: serde_json::Value,
-    move_to_assigned: serde_json::Value,
-    move_to_status: serde_json::Value,
-    color: serde_json::Value,
+pub(super) struct ColumnDefinition {
+    pub(super) title: String,
+    pub(super) icon: serde_json::Value,
+    pub(super) default_sort: String,
+    pub(super) tag_name: Option<String>,
+    pub(super) tag_id: Option<i64>,
+    pub(super) move_to_category_id: serde_json::Value,
+    pub(super) move_to_assigned: serde_json::Value,
+    pub(super) move_to_status: serde_json::Value,
+    pub(super) color: serde_json::Value,
 }
 
 impl ColumnDefinition {
     /// Read a definition from one raw index column, refusing anything the
     /// index does not report reliably.
-    fn from_index(column: &serde_json::Value) -> Result<Self> {
+    pub(super) fn from_index(column: &serde_json::Value) -> Result<Self> {
         let id = column.get("id").and_then(serde_json::Value::as_i64);
         let label = id.map_or_else(|| "?".to_string(), |id| id.to_string());
         let missing = COLUMN_MUTABLE_KEYS
@@ -547,7 +547,7 @@ impl Serialize for ColumnField {
 /// Exact whole-object payload for a column update. Shared by planning and
 /// application so dry-run cannot describe a different request from the live
 /// path.
-fn board_column_update_payload(column: &ColumnDefinition) -> serde_json::Value {
+pub(super) fn board_column_update_payload(column: &ColumnDefinition) -> serde_json::Value {
     serde_json::json!({
         "column": {
             "title": column.title,

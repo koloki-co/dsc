@@ -5,21 +5,24 @@
 //! `dsc board`: Discourse Boards, through the Boards plugin API.
 
 mod column;
+mod create;
 mod edit;
 mod lifecycle;
 mod render;
 mod scaffold;
+mod settings;
 mod snapshot;
 
 pub use column::{
     ColumnTagEdit, board_column_create, board_column_delete, board_column_edit, board_column_move,
 };
+pub use create::board_create;
 pub use edit::{BoardEditRequest, board_edit};
 pub use lifecycle::{board_archive, board_delete, board_unarchive};
 pub use scaffold::{BoardTemplate, board_scaffold, board_templates};
 pub use snapshot::{
-    BoardSnapshot, BoardSnapshotAssignee, BoardSnapshotCard, BoardSnapshotColumn,
-    BoardSnapshotDefinition, board_pull,
+    BoardGrantPermission, BoardSnapshot, BoardSnapshotAssignee, BoardSnapshotCard,
+    BoardSnapshotColumn, BoardSnapshotDefinition, BoardSnapshotGrant, board_pull,
 };
 
 use crate::api::{Board, CategoryInfo, DiscourseClient, TagInfo};

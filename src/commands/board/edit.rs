@@ -4,6 +4,7 @@
 
 //! `board edit`: a board's name, slug, scope and display settings.
 
+use super::settings::{BoardSettings, SettingChange, normalised, setting_changes};
 use super::{
     BoardAction, category_names, describe_categories, ensure_board_manageable, find_indexed_board,
     refuse_taken_slug, require_categories, resolve_scope_tags, validate_board_slug,
@@ -12,7 +13,7 @@ use crate::api::{Board, DiscourseClient, board_constraint_preview_payload, board
 use crate::cli::{BoardCardStyle, ListFormat};
 use crate::commands::common::{emit_with, ensure_api_credentials, require_yes, select_discourse};
 use crate::config::Config;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -54,116 +55,6 @@ impl BoardEditRequest {
             && self.show_topic_thumbnail.is_none()
             && self.require_confirmation.is_none()
     }
-}
-
-/// The settings `board edit` can change, with each scope sorted and
-/// deduplicated so order alone is never a change.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct BoardSettings {
-    name: String,
-    slug: String,
-    category_ids: Vec<i64>,
-    tag_names: Vec<String>,
-    card_style: String,
-    show_tags: bool,
-    show_topic_thumbnail: bool,
-    require_confirmation: bool,
-}
-
-impl BoardSettings {
-    /// Read one board's settings from the raw board index. A setting the
-    /// index omits, or reports as another type, is refused rather than
-    /// defaulted: the plan and its verification must never compare against a
-    /// guess.
-    fn from_index(raw_boards: &[Value], board_id: i64) -> Result<Self> {
-        let board = raw_boards
-            .iter()
-            .find(|board| board.get("id").and_then(Value::as_i64) == Some(board_id))
-            .ok_or_else(|| anyhow!("board {board_id} is not in the board index"))?;
-        let unreported = |key: &str, expected: &str| {
-            anyhow!(
-                "the board index does not report board {board_id}'s {key} as {expected}; \
-                 refusing to plan an edit against a guessed value"
-            )
-        };
-        let text = |key: &str| {
-            board
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .ok_or_else(|| unreported(key, "text"))
-        };
-        let flag = |key: &str| {
-            board
-                .get(key)
-                .and_then(Value::as_bool)
-                .ok_or_else(|| unreported(key, "true or false"))
-        };
-        let category_ids = board
-            .get("category_ids")
-            .and_then(Value::as_array)
-            .and_then(|ids| ids.iter().map(Value::as_i64).collect::<Option<Vec<_>>>())
-            .ok_or_else(|| unreported("category_ids", "a list of IDs"))?;
-        let tag_names = board
-            .get("tag_names")
-            .and_then(Value::as_array)
-            .and_then(|names| {
-                names
-                    .iter()
-                    .map(|name| name.as_str().map(str::to_string))
-                    .collect::<Option<Vec<_>>>()
-            })
-            .ok_or_else(|| unreported("tag_names", "a list of names"))?;
-        Ok(Self {
-            name: text("name")?,
-            slug: text("slug")?,
-            category_ids: normalised(category_ids),
-            tag_names: normalised(tag_names),
-            card_style: text("card_style")?,
-            show_tags: flag("show_tags")?,
-            show_topic_thumbnail: flag("show_topic_thumbnail")?,
-            require_confirmation: flag("require_confirmation")?,
-        })
-    }
-
-    /// Every setting as its payload key and value, in payload order.
-    fn entries(&self) -> [(&'static str, Value); 8] {
-        [
-            ("name", json!(self.name)),
-            ("slug", json!(self.slug)),
-            ("category_ids", json!(self.category_ids)),
-            ("tag_names", json!(self.tag_names)),
-            ("card_style", json!(self.card_style)),
-            ("show_tags", json!(self.show_tags)),
-            ("show_topic_thumbnail", json!(self.show_topic_thumbnail)),
-            ("require_confirmation", json!(self.require_confirmation)),
-        ]
-    }
-}
-
-/// A scope list, sorted and deduplicated.
-fn normalised<T: Ord>(mut values: Vec<T>) -> Vec<T> {
-    values.sort();
-    values.dedup();
-    values
-}
-
-/// One changed setting.
-#[derive(Debug, Clone, Serialize)]
-struct SettingChange {
-    key: &'static str,
-    before: Value,
-    after: Value,
-}
-
-fn setting_changes(before: &BoardSettings, after: &BoardSettings) -> Vec<SettingChange> {
-    before
-        .entries()
-        .into_iter()
-        .zip(after.entries())
-        .filter(|((_, before), (_, after))| before != after)
-        .map(|((key, before), (_, after))| SettingChange { key, before, after })
-        .collect()
 }
 
 /// Exact payload for a board update: only the changed keys, because Discourse
@@ -491,34 +382,6 @@ mod tests {
             json!({"board": {"name": "Roadmap 2027", "category_ids": [], "show_tags": true}})
         );
         assert!(setting_changes(&before, &before).is_empty());
-    }
-
-    #[test]
-    fn settings_are_read_strictly_from_the_raw_index() {
-        let mut board = json!({
-            "id": 3, "name": "Roadmap", "slug": "roadmap", "category_ids": [9, 4, 9],
-            "tag_names": ["beta", "alpha"], "card_style": "detailed", "show_tags": false,
-            "show_topic_thumbnail": false, "require_confirmation": true,
-        });
-        let settings =
-            BoardSettings::from_index(std::slice::from_ref(&board), 3).expect("settings");
-        assert_eq!(settings.category_ids, [4, 9]);
-        assert_eq!(settings.tag_names, ["alpha", "beta"]);
-
-        board["require_confirmation"] = Value::Null;
-        let error = BoardSettings::from_index(std::slice::from_ref(&board), 3)
-            .expect_err("a null flag is refused")
-            .to_string();
-        assert!(
-            error.contains("require_confirmation as true or false"),
-            "{error}"
-        );
-        board
-            .as_object_mut()
-            .expect("object")
-            .remove("require_confirmation");
-        assert!(BoardSettings::from_index(std::slice::from_ref(&board), 3).is_err());
-        assert!(BoardSettings::from_index(&[], 3).is_err());
     }
 
     #[test]

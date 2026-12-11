@@ -25,6 +25,8 @@ enum WriteMode {
     Apply,
     /// Answer success but change nothing: a dropped write.
     Drop,
+    /// Apply every write except column updates.
+    DropColumnUpdates,
 }
 
 #[derive(Default)]
@@ -35,11 +37,18 @@ struct Fake {
     tags: Vec<&'static str>,
     /// Categories as `(id, name)`, as `/categories.json` lists them.
     categories: Vec<(i64, &'static str)>,
+    /// Groups as `(id, name)`, as `/admin/groups.json` lists them.
+    groups: Vec<(i64, &'static str)>,
+    /// Users as `(id, username)`, as `/u/:username.json` finds them.
+    users: Vec<(i64, &'static str)>,
     /// Whether the API user is staff, as `/session/current.json` reports.
     staff: bool,
     /// Topic cards outside the board's scope: the scope preview counts them,
     /// and an applied board update removes them.
     cards_outside_scope: u64,
+    /// Board and column keys a create silently ignores, as Discourse ignores
+    /// a column colour.
+    ignored_create_keys: Vec<&'static str>,
     /// Every request as `METHOD path`, with the body on following lines.
     requests: Vec<String>,
     detail_gets: usize,
@@ -52,6 +61,8 @@ impl Fake {
             boards,
             tags: vec!["alpha", "beta"],
             categories: vec![(4, "General"), (9, "Staff")],
+            groups: vec![(1, "admins"), (41, "support-team")],
+            users: vec![(7, "jane")],
             staff: true,
             ..Self::default()
         }
@@ -86,6 +97,13 @@ fn is_scope_preview(request: &str) -> bool {
         .lines()
         .next()
         .is_some_and(|line| line.starts_with("POST ") && line.ends_with("/constraint-preview.json"))
+}
+
+/// A tag's ID in the fake, by its position in `tags`, or null.
+fn tag_id(tags: &[&str], name: &Value) -> Value {
+    name.as_str()
+        .and_then(|name| tags.iter().position(|tag| *tag == name))
+        .map_or(Value::Null, |index| json!(index + 1))
 }
 
 fn column(id: i64, title: &str) -> Value {
@@ -172,7 +190,7 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
         .filter(|segment| !segment.is_empty())
         .collect();
     let board_id = segments.first().and_then(|id| id.parse::<i64>().ok());
-    let apply = fake.write == WriteMode::Apply;
+    let apply = fake.write != WriteMode::Drop;
 
     match (method, path.split('?').next().unwrap_or_default()) {
         ("GET", "/tags.json") => {
@@ -185,6 +203,28 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
         ("GET", "/session/current.json") => {
             let user = json!({ "id": 1, "username": "system", "admin": fake.staff });
             return (200, json!({ "current_user": user }).to_string());
+        }
+        ("GET", "/admin/groups.json") => {
+            let groups: Vec<Value> = fake
+                .groups
+                .iter()
+                .map(|(id, name)| json!({ "id": id, "name": name }))
+                .collect();
+            return (200, json!({ "groups": groups }).to_string());
+        }
+        ("GET", user) if user.starts_with("/u/") => {
+            let name = user.trim_start_matches("/u/").trim_end_matches(".json");
+            return match fake
+                .users
+                .iter()
+                .find(|(_, username)| username.eq_ignore_ascii_case(name))
+            {
+                Some((id, username)) => (
+                    200,
+                    json!({ "user": { "id": id, "username": username } }).to_string(),
+                ),
+                None => (404, r#"{"errors":["not found"]}"#.to_string()),
+            };
         }
         ("GET", "/categories.json") => {
             let categories: Vec<Value> = fake
@@ -215,6 +255,105 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
                 ),
                 None => (404, r#"{"errors":["not found"]}"#.to_string()),
             }
+        }
+        ("POST", true, []) => {
+            let request: Value = serde_json::from_str(body).unwrap_or_default();
+            let Some(spec) = request.get("board").cloned() else {
+                return (400, r#"{"errors":["param is missing: board"]}"#.to_string());
+            };
+            let id = fake
+                .boards
+                .iter()
+                .filter_map(|board| board["id"].as_i64())
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let planned = spec["columns"].as_array().cloned().unwrap_or_default();
+            let columns: Vec<Value> = (1..)
+                .zip(&planned)
+                .map(|(position, planned)| {
+                    let mut created = column(
+                        id * 100 + position,
+                        planned["title"].as_str().unwrap_or_default(),
+                    );
+                    // Create takes these column fields and ignores a colour.
+                    for key in [
+                        "icon",
+                        "default_sort",
+                        "tag_name",
+                        "move_to_category_id",
+                        "move_to_assigned",
+                        "move_to_status",
+                    ] {
+                        if let Some(value) = planned.get(key)
+                            && !fake.ignored_create_keys.contains(&key)
+                        {
+                            created[key] = value.clone();
+                        }
+                    }
+                    created["tag_id"] = tag_id(&fake.tags, &created["tag_name"]);
+                    created
+                })
+                .collect();
+            let mut board = roadmap();
+            for key in [
+                "name",
+                "slug",
+                "category_ids",
+                "tag_names",
+                "card_style",
+                "show_tags",
+                "show_topic_thumbnail",
+                "require_confirmation",
+            ] {
+                if let Some(value) = spec.get(key)
+                    && !fake.ignored_create_keys.contains(&key)
+                {
+                    board[key] = value.clone();
+                }
+            }
+            board["id"] = json!(id);
+            board["columns"] = json!(columns);
+            if apply {
+                fake.boards.push(board.clone());
+            }
+            (201, json!({ "board": board }).to_string())
+        }
+        ("PUT", true, [_, "columns", column_id]) => {
+            let request: Value = serde_json::from_str(body).unwrap_or_default();
+            let Some(spec) = request.get("column").cloned() else {
+                return (
+                    400,
+                    r#"{"errors":["param is missing: column"]}"#.to_string(),
+                );
+            };
+            let column_id: i64 = column_id.parse().unwrap_or_default();
+            let tag = tag_id(&fake.tags, &spec["tag_name"]);
+            let apply = fake.write == WriteMode::Apply;
+            let Some(column) = board_id
+                .and_then(|id| fake.board(id))
+                .and_then(|board| board["columns"].as_array_mut())
+                .and_then(|columns| columns.iter_mut().find(|column| column["id"] == column_id))
+            else {
+                return (404, String::new());
+            };
+            if apply {
+                // A column update replaces every field.
+                for key in [
+                    "title",
+                    "icon",
+                    "default_sort",
+                    "tag_name",
+                    "move_to_category_id",
+                    "move_to_assigned",
+                    "move_to_status",
+                    "color",
+                ] {
+                    column[key] = spec.get(key).cloned().unwrap_or(Value::Null);
+                }
+                column["tag_id"] = tag;
+            }
+            (200, json!({ "column": column }).to_string())
         }
         ("PUT", true, [_]) => {
             let request: Value = serde_json::from_str(body).unwrap_or_default();
@@ -956,5 +1095,328 @@ fn board_edit_is_not_reported_when_the_index_shows_other_settings() {
             r#"verification failed: the board index shows name "Roadmap" where the plan set "Renamed""#
         ),
         "{stderr}"
+    );
+}
+
+const SUPPORT_DEFINITION: &str = "version: 1
+board_name: Support queue
+board:
+  name: Support queue
+  slug: support-queue
+  category_ids: [4]
+  tag_names: []
+  require_confirmation: true
+  show_tags: true
+  card_style: detailed
+  show_topic_thumbnail: false
+  acl:
+    - type: Group
+      name: support-team
+      permission: edit
+    - type: User
+      username: jane
+      permission: view
+columns:
+  - title: New
+    tag_name: alpha
+  - title: Doing
+    tag_name: beta
+    default_sort: recency
+  - title: Done
+    color: 2f7ed8
+";
+
+fn write_definition(dir: &TempDir, yaml: &str) -> String {
+    let path = dir.path().join("board.yaml");
+    std::fs::write(&path, yaml).expect("write board definition");
+    path.display().to_string()
+}
+
+#[test]
+fn board_create_plans_from_a_definition_then_creates_and_verifies_it() {
+    let (url, fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+    let file = write_definition(&dir, SUPPORT_DEFINITION);
+
+    let (plan, stderr, ok) = run(&config, &["--dry-run", "board", "create", "mock", &file]);
+    assert!(ok, "{stderr}");
+    for line in [
+        "[dry-run] create board 'Support queue' (slug support-queue) on mock from ",
+        "scope: categories General (4); tags none",
+        "access: admins manage (always); system owner (the creator); support-team (group) edit; jane (user) view",
+        "  1. New  [tag alpha]",
+        "  2. Doing  [tag beta, sort recency]",
+        "  3. Done  [colour 2f7ed8]",
+        "~ POST /boards/api/boards.json {\"board\":",
+        "~ then one column PUT for each of 1 column colour(s)",
+    ] {
+        assert!(plan.contains(line), "{line}\n{plan}");
+    }
+    {
+        let fake = fake.lock().unwrap();
+        assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+        assert!(
+            fake.requests
+                .iter()
+                .any(|request| request == "GET /u/jane.json?skip_track_visit=true"),
+            "a user lookup must not count as a profile visit: {:?}",
+            fake.requests
+        );
+    }
+
+    let (out, stderr, ok) = run(
+        &config,
+        &["board", "create", "mock", &file, "--format", "json"],
+    );
+    assert!(ok, "{stderr}");
+    let result: Value = serde_json::from_str(&out).expect("json result");
+    assert_eq!(result["action"], "created");
+    assert_eq!(result["board_id"], 4);
+    assert_eq!(
+        result["request"]["board"]["acl"],
+        json!([
+            {"type": "group", "id": 41, "permission": "edit"},
+            {"type": "user", "id": 7, "permission": "view"},
+        ])
+    );
+    let fake = fake.lock().unwrap();
+    let writes = fake.writes();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert!(
+        writes[0].starts_with("POST /boards/api/boards.json\n"),
+        "{writes:?}"
+    );
+    assert!(
+        !writes[0].contains("color"),
+        "create never carries a colour: {}",
+        writes[0]
+    );
+    assert!(
+        writes[1].starts_with("PUT /boards/api/boards/4/columns/403.json\n"),
+        "{writes:?}"
+    );
+    let board = &fake.boards[1];
+    assert_eq!(board["slug"], "support-queue");
+    assert_eq!(board["category_ids"], json!([4]));
+    let columns: Vec<(&str, &Value, &str, &Value)> = board["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .map(|column| {
+            (
+                column["title"].as_str().unwrap_or_default(),
+                &column["tag_name"],
+                column["default_sort"].as_str().unwrap_or_default(),
+                &column["color"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("New", &json!("alpha"), "priority", &Value::Null),
+            ("Doing", &json!("beta"), "recency", &Value::Null),
+            ("Done", &Value::Null, "priority", &json!("2f7ed8")),
+        ]
+    );
+    assert_eq!(fake.detail_gets, 0, "planning must not use the detail GET");
+}
+
+#[test]
+fn board_create_refuses_a_file_with_cards_unless_told_to_leave_them_out() {
+    let (url, fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+    let file = write_definition(
+        &dir,
+        &SUPPORT_DEFINITION.replacen(
+            "  - title: New\n    tag_name: alpha\n",
+            "  - id: 10\n    title: New\n    tag_name: alpha\n    cards:\n      - id: 100\n        \
+             card_type: floater\n        title: Write spec\n        notes: null\n        \
+             topic_id: null\n        assigned_to: null\n",
+            1,
+        ),
+    );
+
+    let (_, stderr, ok) = run(&config, &["board", "create", "mock", &file]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("the file has 1 card(s)") && stderr.contains("--skip-cards"),
+        "{stderr}"
+    );
+    assert!(
+        fake.lock().unwrap().requests.is_empty(),
+        "a file refused on its own makes no request"
+    );
+
+    let (plan, stderr, ok) = run(
+        &config,
+        &[
+            "--dry-run",
+            "board",
+            "create",
+            "mock",
+            &file,
+            "--skip-cards",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        plan.contains("note: 1 card(s) in the file are left out (--skip-cards)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("note: the IDs in the file belong to the board it came from and are ignored"),
+        "{plan}"
+    );
+}
+
+#[test]
+fn board_create_refuses_what_it_cannot_resolve_exactly_before_any_write() {
+    let (url, fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    for (old, new, error) in [
+        (
+            "slug: support-queue",
+            "slug: roadmap",
+            "board 'Roadmap' (id 3) already uses slug 'roadmap'",
+        ),
+        (
+            "tag_name: beta",
+            "tag_name: gamma",
+            "tag 'gamma' is not in the tag list",
+        ),
+        (
+            "tag_names: []",
+            "tag_names: [Alpha]",
+            "tag 'Alpha' is not in the tag list",
+        ),
+        (
+            "category_ids: [4]",
+            "category_ids: [99]",
+            "category 99 is not visible to the API user",
+        ),
+        (
+            "name: support-team",
+            "name: Support-Team",
+            "group 'Support-Team' is not in the group list visible to the API user (did you mean 'support-team'?)",
+        ),
+        (
+            "username: jane",
+            "username: ghost",
+            "looking up user 'ghost'",
+        ),
+    ] {
+        assert_eq!(SUPPORT_DEFINITION.matches(old).count(), 1, "{old}");
+        let file = write_definition(&dir, &SUPPORT_DEFINITION.replacen(old, new, 1));
+        let (_, stderr, ok) = run(&config, &["board", "create", "mock", &file]);
+        assert!(!ok, "{new}");
+        assert!(stderr.contains(error), "{new}: {stderr}");
+    }
+    let fake = fake.lock().unwrap();
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+}
+
+#[test]
+fn board_create_is_not_reported_when_the_index_does_not_show_the_board() {
+    let (url, _fake) = start(Fake {
+        write: WriteMode::Drop,
+        ..Fake::with_boards(vec![roadmap()])
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let file = write_definition(&dir, SUPPORT_DEFINITION);
+
+    let (_, stderr, ok) = run(&config(&url, &dir), &["board", "create", "mock", &file]);
+    assert!(!ok);
+    for part in [
+        "board create verification failed",
+        "board 4 is not in the board index",
+        "dsc board delete mock 4 --yes",
+    ] {
+        assert!(stderr.contains(part), "{part}: {stderr}");
+    }
+}
+
+#[test]
+fn board_create_is_not_reported_when_a_column_colour_does_not_stick() {
+    let (url, _fake) = start(Fake {
+        write: WriteMode::DropColumnUpdates,
+        ..Fake::with_boards(vec![roadmap()])
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let file = write_definition(&dir, SUPPORT_DEFINITION);
+
+    let (_, stderr, ok) = run(&config(&url, &dir), &["board", "create", "mock", &file]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("column 'Done' has colour null where the plan set \"2f7ed8\""),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn board_create_is_not_reported_when_a_setting_or_column_field_does_not_stick() {
+    for (ignored, error) in [
+        (
+            "require_confirmation",
+            "the board index shows require_confirmation false where the plan set true",
+        ),
+        (
+            "default_sort",
+            "column 'Doing' has default_sort \"priority\" where the plan set \"recency\"",
+        ),
+    ] {
+        let (url, _fake) = start(Fake {
+            ignored_create_keys: vec![ignored],
+            ..Fake::with_boards(vec![roadmap()])
+        });
+        let dir = TempDir::new().expect("tempdir");
+        let file = write_definition(&dir, SUPPORT_DEFINITION);
+
+        let (_, stderr, ok) = run(&config(&url, &dir), &["board", "create", "mock", &file]);
+        assert!(!ok, "{ignored}");
+        assert!(stderr.contains(error), "{ignored}: {stderr}");
+    }
+}
+
+#[test]
+fn board_create_grants_unlisted_automatic_groups_by_their_fixed_ids() {
+    let (url, _fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let file = write_definition(
+        &dir,
+        &SUPPORT_DEFINITION.replacen(
+            "    - type: User\n      username: jane\n      permission: view\n",
+            "    - type: Group\n      name: logged_in_users\n      permission: view\n    \
+             - type: Group\n      name: anonymous_users\n      permission: view\n",
+            1,
+        ),
+    );
+
+    let (out, stderr, ok) = run(
+        &config(&url, &dir),
+        &[
+            "--dry-run",
+            "board",
+            "create",
+            "mock",
+            &file,
+            "--format",
+            "json",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    let plan: Value = serde_json::from_str(&out).expect("json plan");
+    assert_eq!(plan["action"], "planned");
+    assert_eq!(
+        plan["request"]["board"]["acl"],
+        json!([
+            {"type": "group", "id": 41, "permission": "edit"},
+            {"type": "group", "id": 5, "permission": "view"},
+            {"type": "group", "id": 4, "permission": "view"},
+        ])
     );
 }

@@ -1118,6 +1118,26 @@ pub enum BoardCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
+    /// Create a board from a definition file: a `board pull` snapshot, or a
+    /// file written to its schema, with named access grants. A taken slug is
+    /// refused, so an existing board is never changed.
+    #[command(after_help = "Examples:
+  dsc --dry-run board create myforum support.yaml
+  dsc board create myforum support.yaml
+  dsc board create myforum roadmap-snapshot.yaml --skip-cards")]
+    Create {
+        /// Discourse name.
+        discourse: String,
+        /// Board definition file: YAML, or JSON by its extension.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
+        local_path: PathBuf,
+        /// Leave out the cards in the file, which create cannot copy.
+        #[arg(long)]
+        skip_cards: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// List boards accessible to the configured API user.
     #[command(visible_alias = "ls")]
     #[command(after_help = "Examples:
@@ -5295,6 +5315,7 @@ mod tests {
             &["dsc", "board", "list", "forum"],
             &["dsc", "board", "delete", "forum", "3"],
             &["dsc", "board", "archive", "forum", "3"],
+            &["dsc", "board", "create", "forum", "board.yaml"],
             &["dsc", "board", "edit", "forum", "3", "--name", "Roadmap"],
             &["dsc", "board", "unarchive", "forum", "3"],
             &["dsc", "board", "column", "move", "forum", "3", "1", "left"],

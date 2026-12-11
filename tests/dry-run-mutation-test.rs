@@ -405,6 +405,11 @@ const CASES: &[Case] = &[
     ),
     ("board delete", &["board", "delete", "mock", "3"], true),
     ("board archive", &["board", "archive", "mock", "3"], true),
+    (
+        "board create",
+        &["board", "create", "mock", "BOARDDEF"],
+        true,
+    ),
     // Sends the read-only scope preview POST that `is_read_only_post` allows.
     (
         "board edit",
@@ -860,6 +865,16 @@ fn dry_run_never_issues_a_mutating_request() {
     )
     .expect("write user fields");
     let csvout = dir.path().join("result.csv");
+    let boarddef = dir.path().join("board.yaml");
+    std::fs::write(
+        &boarddef,
+        "version: 1\nboard_name: Planning\nboard:\n  name: Planning\n  slug: planning\n  \
+         category_ids: [4]\n  require_confirmation: true\n  show_tags: true\n  \
+         show_topic_thumbnail: false\n  acl:\n    - type: Group\n      name: testgroup\n      \
+         permission: edit\n    - type: User\n      username: tester\n      permission: view\n\
+         columns:\n  - title: Doing\n    tag_name: alpha\n  - title: Done\n    color: 2f7ed8\n",
+    )
+    .expect("write board definition");
 
     let substitute = |arg: &str| -> String {
         match arg {
@@ -874,6 +889,7 @@ fn dry_run_never_issues_a_mutating_request() {
             "PALETTE" => palette.display().to_string(),
             "USERFIELDS" => user_fields.display().to_string(),
             "CSVOUT" => csvout.display().to_string(),
+            "BOARDDEF" => boarddef.display().to_string(),
             other => other.to_string(),
         }
     };

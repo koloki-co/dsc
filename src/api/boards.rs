@@ -242,7 +242,8 @@ struct BoardColumnEnvelope {
     column: BoardColumn,
 }
 
-const BOARDS_PATH: &str = "/boards/api/boards.json";
+/// Path for the board index and for creating a board.
+pub(crate) const BOARDS_PATH: &str = "/boards/api/boards.json";
 
 /// Exact payload accepted by Boards' transactional create endpoint. Shared by
 /// scaffold planning and application so dry-run cannot describe a different
@@ -375,8 +376,14 @@ impl DiscourseClient {
     /// Boards-plugin request. The caller deliberately supplies no cards,
     /// constraints, or ACL grants.
     pub fn create_board(&self, name: &str, slug: &str, columns: &[String]) -> Result<Board> {
-        let payload = board_create_payload(name, slug, columns);
-        let response = self.send_retrying(|| Ok(self.post(BOARDS_PATH)?.json(&payload)))?;
+        self.create_board_with(&board_create_payload(name, slug, columns))
+    }
+
+    /// Create a board from a complete `{"board": ...}` payload. Discourse
+    /// creates the board, its columns and its access list in one transaction
+    /// and answers 201 with the new board.
+    pub fn create_board_with(&self, payload: &Value) -> Result<Board> {
+        let response = self.send_retrying(|| Ok(self.post(BOARDS_PATH)?.json(payload)))?;
         let status = response.status();
         let text = response
             .text_capped()

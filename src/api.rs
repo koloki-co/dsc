@@ -41,14 +41,14 @@ pub use ai::{
     AiSpamConfig, AiToggle,
 };
 pub use api_keys::{ApiKeySummary, CreatedApiKey};
+pub(crate) use boards::{
+    BOARDS_PATH, board_archive_path, board_column_create_payload, board_column_path,
+    board_columns_path, board_constraint_preview_payload, board_create_payload,
+    board_move_column_path, board_move_column_payload, board_path, board_unarchive_path,
+};
 pub use boards::{
     Board, BoardAssignee, BoardCard, BoardCardTag, BoardCardTopic, BoardColumn, BoardDetail,
     BoardOwner, BoardUpdate, BoardUserRef,
-};
-pub(crate) use boards::{
-    board_archive_path, board_column_create_payload, board_column_path, board_columns_path,
-    board_constraint_preview_payload, board_create_payload, board_move_column_path,
-    board_move_column_payload, board_path, board_unarchive_path,
 };
 pub use client::{DiscourseClient, VersionInfo};
 pub use explorer::{

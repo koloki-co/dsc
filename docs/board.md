@@ -43,6 +43,55 @@ dsc board scaffold myforum to-do
 dsc board scaffold myforum to-do --name "Sysadmin tasks"
 ```
 
+## Create a board from a file
+
+```text
+dsc board create <discourse> <file> [--skip-cards] [--format text|json|yaml] [--dry-run]
+```
+
+Creates a new board from a definition file: a `board pull` snapshot, or a file written to the same [schema](#file-schema-version-1). The file sets the board's name, slug, scope, display settings and access grants, and its columns in order with their tag bindings, sort orders and colours. A slug another board uses is refused, so `board create` never changes an existing board; `board edit` and the column commands do that.
+
+```yaml
+version: 1
+board_name: Support queue
+board:
+  name: Support queue
+  slug: support-queue
+  category_ids: [12]
+  require_confirmation: true
+  show_tags: true
+  show_topic_thumbnail: false
+  acl:
+    - type: Group
+      name: support-team
+      permission: edit
+columns:
+  - title: New
+    tag_name: support-new
+  - title: In progress
+    tag_name: support-in-progress
+    default_sort: recency
+  - title: Done
+    tag_name: support-done
+    color: 2f7ed8
+```
+
+`board_name` must match `board.name`. `slug` defaults to one derived from the name, `card_style` to `detailed` and each column's `default_sort` to `priority`; `dsc` sends these defaults explicitly so it can verify them.
+
+Discourse always gives the admins group `manage` and makes the API user the board's owner. `board.acl` adds grants by group name or username, each with `view`, `edit` (view, and move and edit cards) or `manage`. For public read access, grant the `anonymous_users` group `view`; for every signed-in member, grant `logged_in_users`.
+
+Everything in the file is checked before anything is sent. Tags must match existing tags exactly, because Discourse creates a tag it does not know. Categories, groups and users must be visible to the API user. Discourse rejects most other mistakes with a bare error, so `dsc` refuses them first: an unknown card style or sort order, a colour that is not 3 or 6 hex digits, two columns with the same title or tag, a grant to `everyone`, or more than `view` for `anonymous_users`.
+
+`board create` makes a board and its columns, not cards. A file with cards, as pulled snapshots usually have, is refused unless you pass `--skip-cards`. Discourse fills tag-bound columns with topic cards when the board is first viewed; floater cards are not copied. IDs in the file belong to the board it came from and are ignored.
+
+The plan shows the board's scope, display settings, access and columns, and the exact create request. Discourse creates the board, its columns and its access list in one request. `dsc` then sets column colours with one column update each, because create ignores them. Success is reported only once a fresh index read shows every planned setting and column. If that check fails, the error gives the new board's ID so you can correct or delete it.
+
+```bash
+dsc --dry-run board create myforum support.yaml
+dsc board create myforum support.yaml
+dsc board create myforum roadmap-snapshot.yaml --skip-cards
+```
+
 ## Edit a board
 
 ```text
@@ -243,7 +292,7 @@ columns:
         assigned_to: null
 ```
 
-Schema v1 contains only stable, mutable board fields and identity fields needed for later reconciliation. Board, column, and card IDs identify pulled objects and may be omitted when authoring new objects for the later push phase. Assignees retain their `User`/`Group` type so equal user and group names cannot be confused. `provenance` is informational, contains no URL credentials, and is not a future cross-site apply restriction. The schema deliberately omits opaque positions, tag IDs where names are available, embedded topic metadata, permissions, ACLs, timestamps, usernames that record creation, and unrecognised API fields. JSON/YAML output from `board show` remains the appropriate way to inspect the full response model.
+Schema v1 contains only stable, mutable board fields and identity fields needed for later reconciliation. Board, column, and card IDs identify pulled objects and may be omitted when writing a file by hand; `board create` ignores them. Assignees retain their `User`/`Group` type so equal user and group names cannot be confused. The optional `board.acl` list holds access grants in the same shape, by group name or username, for [`board create`](#create-a-board-from-a-file); `board pull` does not write it yet. `provenance` is informational, contains no URL credentials, and is not a future cross-site apply restriction. The schema deliberately omits opaque positions, tag IDs where names are available, embedded topic metadata, permission flags, timestamps, usernames that record creation, and unrecognised API fields. JSON/YAML output from `board show` remains the appropriate way to inspect the full response model.
 
 ## Notes
 

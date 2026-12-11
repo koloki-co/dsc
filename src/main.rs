@@ -1940,6 +1940,19 @@ fn main() -> Result<()> {
                 format,
                 dry_run,
             ),
+            BoardCommand::Create {
+                discourse,
+                local_path,
+                skip_cards,
+                format,
+            } => commands::board::board_create(
+                &config,
+                &discourse,
+                &local_path,
+                skip_cards,
+                format,
+                dry_run,
+            ),
             BoardCommand::List { discourse, format } => {
                 commands::board::board_list(&config, &discourse, format)
             }

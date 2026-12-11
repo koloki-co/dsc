@@ -37,8 +37,9 @@ pub struct BoardSnapshot {
     pub columns: Vec<BoardSnapshotColumn>,
 }
 
-/// Mutable board fields retained in a snapshot. ACL-derived and runtime-only
-/// fields are intentionally excluded until ACL management has a defined schema.
+/// Mutable board fields retained in a snapshot. Runtime-only fields are
+/// excluded. `acl` holds named grants for `board create`; `board pull` does
+/// not write it yet.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BoardSnapshotDefinition {
@@ -52,6 +53,61 @@ pub struct BoardSnapshotDefinition {
     pub show_tags: bool,
     pub card_style: Option<String>,
     pub show_topic_thumbnail: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acl: Vec<BoardSnapshotGrant>,
+}
+
+/// One access grant, naming its group or user rather than numbering it so a
+/// definition can move between forums. Shaped like an assignee, plus the
+/// permission. Discourse always gives the admins group `manage` and makes the
+/// board's creator its owner, so neither needs a grant.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum BoardSnapshotGrant {
+    User {
+        username: String,
+        permission: BoardGrantPermission,
+    },
+    Group {
+        name: String,
+        permission: BoardGrantPermission,
+    },
+}
+
+impl BoardSnapshotGrant {
+    pub fn permission(&self) -> BoardGrantPermission {
+        match self {
+            Self::User { permission, .. } | Self::Group { permission, .. } => *permission,
+        }
+    }
+
+    /// `("user", username)` or `("group", name)`.
+    pub fn principal(&self) -> (&'static str, &str) {
+        match self {
+            Self::User { username, .. } => ("user", username),
+            Self::Group { name, .. } => ("group", name),
+        }
+    }
+}
+
+/// What a grant allows. `edit` includes `view`, and `manage` includes both.
+/// Discourse reserves its fourth permission, `owner`, for owners.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardGrantPermission {
+    View,
+    Edit,
+    Manage,
+}
+
+impl BoardGrantPermission {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::View => "view",
+            Self::Edit => "edit",
+            Self::Manage => "manage",
+        }
+    }
 }
 
 /// One column in snapshot list order. The server's opaque `position` is not
@@ -132,6 +188,7 @@ pub fn board_pull(
         show_tags: detail.board.show_tags,
         card_style: detail.board.card_style.clone(),
         show_topic_thumbnail: detail.board.show_topic_thumbnail,
+        acl: Vec::new(),
     };
     let columns = detail
         .columns
