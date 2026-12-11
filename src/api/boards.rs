@@ -262,6 +262,22 @@ pub(crate) fn board_column_path(board_id: i64, column_id: i64) -> String {
     format!("/boards/api/boards/{board_id}/columns/{column_id}.json")
 }
 
+/// Path for one board, as used by the detail GET, update and delete.
+pub(crate) fn board_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}.json")
+}
+
+/// Path for moving one column a step along a board.
+pub(crate) fn board_move_column_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/move-column.json")
+}
+
+/// Exact payload for moving one column one step: `direction` is `-1` for
+/// left and `1` for right. Shared by planning and application.
+pub(crate) fn board_move_column_payload(column_id: i64, direction: i8) -> Value {
+    serde_json::json!({ "column_id": column_id, "direction": direction })
+}
+
 impl DiscourseClient {
     /// List every board accessible to the configured API user.
     pub fn list_boards(&self) -> Result<Vec<Board>> {
@@ -290,8 +306,7 @@ impl DiscourseClient {
     /// Fetch one board's full definition: metadata plus every column and its
     /// cards (including floater cards, which have no topic behind them).
     pub fn show_board(&self, board_id: i64) -> Result<BoardDetail> {
-        let path = format!("/boards/api/boards/{board_id}.json");
-        let response = self.get(&path)?;
+        let response = self.get(&board_path(board_id))?;
         let status = response.status();
         let text = response.text_capped().context("reading board response")?;
         if !status.is_success() {
@@ -367,6 +382,52 @@ impl DiscourseClient {
         let envelope: BoardColumnEnvelope =
             serde_json::from_str(&text).context("parsing board column update response")?;
         Ok(envelope.column)
+    }
+}
+
+impl DiscourseClient {
+    /// Delete one board. Discourse cascades the delete to every column and
+    /// card on it; topics behind topic cards are not changed.
+    pub fn delete_board(&self, board_id: i64) -> Result<()> {
+        let path = board_path(board_id);
+        let response = self.send_retrying(|| self.delete_builder(&path))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text_capped()
+                .unwrap_or_else(|_| "<failed to read response body>".to_string());
+            return Err(boards_http_error("delete board", status, &text));
+        }
+        Ok(())
+    }
+
+    /// Delete one column of a board.
+    pub fn delete_board_column(&self, board_id: i64, column_id: i64) -> Result<()> {
+        let path = board_column_path(board_id, column_id);
+        let response = self.send_retrying(|| self.delete_builder(&path))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text_capped()
+                .unwrap_or_else(|_| "<failed to read response body>".to_string());
+            return Err(boards_http_error("delete board column", status, &text));
+        }
+        Ok(())
+    }
+
+    /// Move one column a step left or right. The response's column order is
+    /// not trusted: callers verify the result with a fresh index read.
+    pub fn move_board_column(&self, board_id: i64, payload: &Value) -> Result<()> {
+        let path = board_move_column_path(board_id);
+        let response = self.send_retrying(|| Ok(self.post(&path)?.json(payload)))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text_capped()
+                .unwrap_or_else(|_| "<failed to read response body>".to_string());
+            return Err(boards_http_error("move board column", status, &text));
+        }
+        Ok(())
     }
 }
 

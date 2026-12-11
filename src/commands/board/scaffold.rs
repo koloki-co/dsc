@@ -4,7 +4,7 @@
 
 //! Bundled board templates and create-only scaffolding.
 
-use super::board_column_titles;
+use super::{BoardAction, board_column_titles};
 use crate::api::{Board, DiscourseClient, board_create_payload};
 use crate::cli::ListFormat;
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
@@ -35,8 +35,7 @@ struct BoardScaffoldResult {
     name: String,
     slug: String,
     columns: Vec<String>,
-    /// `planned`, `created`, or `unchanged`.
-    action: String,
+    action: BoardAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     board_id: Option<i64>,
     /// The exact JSON body for the sole mutating request, when creating.
@@ -107,7 +106,7 @@ pub fn board_scaffold(
                     name: name.to_string(),
                     slug,
                     columns,
-                    action: "unchanged".to_string(),
+                    action: BoardAction::Unchanged,
                     board_id: Some(board.id),
                     request: None,
                 },
@@ -126,7 +125,7 @@ pub fn board_scaffold(
         name: name.to_string(),
         slug: slug.clone(),
         columns: columns.clone(),
-        action: "planned".to_string(),
+        action: BoardAction::Planned,
         board_id: None,
         request: Some(board_create_payload(name, &slug, &columns)),
     };
@@ -151,7 +150,7 @@ pub fn board_scaffold(
     emit_scaffold_result(
         format,
         BoardScaffoldResult {
-            action: "created".to_string(),
+            action: BoardAction::Created,
             board_id: Some(created.id),
             ..planned
         },
@@ -201,7 +200,7 @@ fn emit_scaffold_result(
     dry_run: bool,
 ) -> Result<()> {
     emit_with(format, &result, || {
-        if dry_run && result.action == "planned" {
+        if dry_run && result.action == BoardAction::Planned {
             println!(
                 "[dry-run] scaffold board '{}' on {}",
                 result.name, result.discourse
@@ -218,10 +217,12 @@ fn emit_scaffold_result(
             )
             .context("serializing board scaffold plan")?;
             println!("+ POST /boards/api/boards.json {request}");
-        } else if result.action == "unchanged" {
+        } else if result.action == BoardAction::Unchanged {
             println!(
-                "Board '{}' already matches the {} template; no changes made.",
-                result.name, result.template
+                "{}Board '{}' already matches the {} template; no changes made.",
+                if dry_run { "[dry-run] " } else { "" },
+                result.name,
+                result.template
             );
         } else {
             println!(

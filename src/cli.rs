@@ -1166,6 +1166,25 @@ pub enum BoardCommand {
         #[arg(long)]
         force: bool,
     },
+    /// Delete a board with every column and card on it. Topics behind topic
+    /// cards are not changed. Needs --yes; plan it with --dry-run first.
+    #[command(visible_alias = "rm")]
+    #[command(after_help = "Examples:
+  dsc --dry-run board delete myforum 3
+  dsc board delete myforum 3 --yes")]
+    Delete {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Confirm the delete after reviewing the --dry-run plan.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// Manage the columns of an existing board.
     #[command(after_help = "Examples:
   dsc --dry-run board column create myforum 3 Review --tag needs-review
@@ -1237,6 +1256,49 @@ pub enum BoardColumnCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
+    /// Move one column a step left or right. Plans from the side-effect-free
+    /// board index and verifies the new order before succeeding.
+    #[command(after_help = "Examples:
+  dsc --dry-run board column move myforum 3 12 left
+  dsc board column move myforum 3 12 right --format json")]
+    Move {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Column ID, from `dsc board list <discourse> --format json`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        column_id: i64,
+        /// Which way to move the column, one place.
+        #[arg(value_enum)]
+        direction: BoardColumnDirection,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Delete one column and its cards. Topics behind topic cards are not
+    /// changed. Needs --yes; plan it with --dry-run first.
+    #[command(visible_alias = "rm")]
+    #[command(after_help = "Examples:
+  dsc --dry-run board column delete myforum 3 12
+  dsc board column delete myforum 3 12 --yes")]
+    Delete {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Column ID, from `dsc board list <discourse> --format json`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        column_id: i64,
+        /// Confirm the delete after reviewing the --dry-run plan.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
 }
 
 /// Card sort order for a board column.
@@ -1253,6 +1315,33 @@ impl BoardColumnSort {
         match self {
             Self::Priority => "priority",
             Self::Recency => "recency",
+        }
+    }
+}
+
+/// Which way to move a board column, one step at a time.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardColumnDirection {
+    /// One place towards the start of the board.
+    Left,
+    /// One place towards the end of the board.
+    Right,
+}
+
+impl BoardColumnDirection {
+    /// The Boards API's `direction`: `-1` for left, `1` for right.
+    pub fn as_api_value(self) -> i8 {
+        match self {
+            Self::Left => -1,
+            Self::Right => 1,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
         }
     }
 }
@@ -5080,6 +5169,9 @@ mod tests {
             &["dsc", "explorer", "show", "forum", "1"],
             &["dsc", "explorer", "run", "forum", "1"],
             &["dsc", "board", "list", "forum"],
+            &["dsc", "board", "delete", "forum", "3"],
+            &["dsc", "board", "column", "move", "forum", "3", "1", "left"],
+            &["dsc", "board", "column", "delete", "forum", "3", "1"],
             &[
                 "dsc",
                 "webhook",

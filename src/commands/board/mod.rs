@@ -5,11 +5,15 @@
 //! `dsc board`: Discourse Boards, through the Boards plugin API.
 
 mod column;
+mod lifecycle;
 mod render;
 mod scaffold;
 mod snapshot;
 
-pub use column::{ColumnTagEdit, board_column_create, board_column_edit};
+pub use column::{
+    ColumnTagEdit, board_column_create, board_column_delete, board_column_edit, board_column_move,
+};
+pub use lifecycle::board_delete;
 pub use scaffold::{BoardTemplate, board_scaffold, board_templates};
 pub use snapshot::{
     BoardSnapshot, BoardSnapshotAssignee, BoardSnapshotCard, BoardSnapshotColumn,
@@ -22,6 +26,7 @@ use crate::commands::common::{emit_with, ensure_api_credentials, select_discours
 use crate::config::Config;
 use anyhow::{Result, anyhow, bail};
 use render::{print_board_detail, print_board_list};
+use serde::Serialize;
 
 /// List every board accessible to the configured API user.
 pub fn board_list(config: &Config, discourse_name: &str, format: ListFormat) -> Result<()> {
@@ -57,6 +62,19 @@ pub fn board_show(
 }
 
 // ─── Shared index and tag helpers ───────────────────────────────────────────
+
+/// What a board command did, or would do under `--dry-run`. Serialized in
+/// lowercase as each result's `action`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum BoardAction {
+    Planned,
+    Created,
+    Updated,
+    Moved,
+    Deleted,
+    Unchanged,
+}
 
 /// A tag resolved exactly against the tags visible to the API user.
 struct ResolvedTag {

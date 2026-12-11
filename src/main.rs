@@ -1954,6 +1954,12 @@ fn main() -> Result<()> {
                 local_path,
                 force,
             } => commands::board::board_pull(&config, &discourse, board_id, &local_path, force),
+            BoardCommand::Delete {
+                discourse,
+                board_id,
+                yes,
+                format,
+            } => commands::board::board_delete(&config, &discourse, board_id, yes, format, dry_run),
             BoardCommand::Column { command } => match command {
                 BoardColumnCommand::Create {
                     discourse,
@@ -1991,6 +1997,24 @@ fn main() -> Result<()> {
                     sort,
                     format,
                     dry_run,
+                ),
+                BoardColumnCommand::Move {
+                    discourse,
+                    board_id,
+                    column_id,
+                    direction,
+                    format,
+                } => commands::board::board_column_move(
+                    &config, &discourse, board_id, column_id, direction, format, dry_run,
+                ),
+                BoardColumnCommand::Delete {
+                    discourse,
+                    board_id,
+                    column_id,
+                    yes,
+                    format,
+                } => commands::board::board_column_delete(
+                    &config, &discourse, board_id, column_id, yes, format, dry_run,
                 ),
             },
         },

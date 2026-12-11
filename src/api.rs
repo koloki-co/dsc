@@ -47,6 +47,7 @@ pub use boards::{
 };
 pub(crate) use boards::{
     board_column_create_payload, board_column_path, board_columns_path, board_create_payload,
+    board_move_column_path, board_move_column_payload, board_path,
 };
 pub use client::{DiscourseClient, VersionInfo};
 pub use explorer::{

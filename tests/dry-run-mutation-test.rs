@@ -375,6 +375,19 @@ const CASES: &[Case] = &[
         ],
         true,
     ),
+    // The fixture board has one column, so a move is an edge no-op; the
+    // move's planned request is covered in `tests/board-admin-test.rs`.
+    (
+        "board column move",
+        &["board", "column", "move", "mock", "3", "1", "right"],
+        true,
+    ),
+    (
+        "board column delete",
+        &["board", "column", "delete", "mock", "3", "1"],
+        true,
+    ),
+    ("board delete", &["board", "delete", "mock", "3"], true),
     (
         "upcoming-change enable",
         &[

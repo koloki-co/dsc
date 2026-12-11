@@ -2,17 +2,18 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! `board column create` and `board column edit`.
+//! `board column create`, `edit`, `move` and `delete`.
 
 use super::{
-    ResolvedTag, board_column_titles, find_indexed_board, resolve_tag_exactly, titles_conflict,
+    BoardAction, ResolvedTag, board_column_titles, find_indexed_board, resolve_tag_exactly,
+    titles_conflict,
 };
 use crate::api::{
     Board, BoardColumn, DiscourseClient, board_column_create_payload, board_column_path,
-    board_columns_path,
+    board_columns_path, board_move_column_path, board_move_column_payload,
 };
-use crate::cli::{BoardColumnSort, ListFormat};
-use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
+use crate::cli::{BoardColumnDirection, BoardColumnSort, ListFormat};
+use crate::commands::common::{emit_with, ensure_api_credentials, require_yes, select_discourse};
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
@@ -33,8 +34,7 @@ struct BoardColumnCreateResult {
     /// `None` leaves the sort order to the server default.
     #[serde(skip_serializing_if = "Option::is_none")]
     default_sort: Option<String>,
-    /// `planned`, `created`, or `unchanged`.
-    action: String,
+    action: BoardAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     column_id: Option<i64>,
     /// Column titles in board order before the write.
@@ -87,7 +87,7 @@ pub fn board_column_create(
     };
     let columns_before = board_column_titles(&board);
 
-    let result = |action: &str, column_id: Option<i64>, columns_after: Vec<String>| {
+    let result = |action: BoardAction, column_id: Option<i64>, columns_after: Vec<String>| {
         BoardColumnCreateResult {
             discourse: discourse.name.clone(),
             board_id,
@@ -96,7 +96,7 @@ pub fn board_column_create(
             tag_name: resolved.as_ref().map(|tag| tag.name.clone()),
             tag_id: resolved.as_ref().map(|tag| tag.id),
             default_sort: default_sort.map(str::to_string),
-            action: action.to_string(),
+            action,
             column_id,
             columns_before: columns_before.clone(),
             columns_after,
@@ -110,7 +110,12 @@ pub fn board_column_create(
     {
         return emit_column_create_result(
             format,
-            result("unchanged", Some(existing.id), columns_before.clone()),
+            result(
+                BoardAction::Unchanged,
+                Some(existing.id),
+                columns_before.clone(),
+            ),
+            dry_run,
         );
     }
     if let Some(tag) = &resolved {
@@ -128,10 +133,10 @@ pub fn board_column_create(
     let planned = BoardColumnCreateResult {
         request_path: Some(path.clone()),
         request: Some(payload.clone()),
-        ..result("planned", None, planned_order)
+        ..result(BoardAction::Planned, None, planned_order)
     };
     if dry_run {
-        return emit_column_create_result(format, planned);
+        return emit_column_create_result(format, planned, dry_run);
     }
 
     let created = client
@@ -185,11 +190,12 @@ pub fn board_column_create(
     emit_column_create_result(
         format,
         BoardColumnCreateResult {
-            action: "created".to_string(),
+            action: BoardAction::Created,
             column_id: Some(created.id),
             columns_after: board_column_titles(&refreshed),
             ..planned
         },
+        false,
     )
 }
 
@@ -297,15 +303,20 @@ fn verify_created_column(
     Ok(())
 }
 
-fn emit_column_create_result(format: ListFormat, result: BoardColumnCreateResult) -> Result<()> {
+fn emit_column_create_result(
+    format: ListFormat,
+    result: BoardColumnCreateResult,
+    dry_run: bool,
+) -> Result<()> {
+    let prefix = if dry_run { "[dry-run] " } else { "" };
     emit_with(format, &result, || {
         let tag = match (&result.tag_name, result.tag_id) {
             (Some(name), Some(id)) => format!("{name} (id {id})"),
             _ => "none".to_string(),
         };
         let sort = result.default_sort.as_deref().unwrap_or("server default");
-        match result.action.as_str() {
-            "planned" => {
+        match result.action {
+            BoardAction::Planned => {
                 println!(
                     "[dry-run] create column '{}' on board '{}' (id {}) on {}",
                     result.title, result.board_name, result.board_id, result.discourse
@@ -331,8 +342,8 @@ fn emit_column_create_result(format: ListFormat, result: BoardColumnCreateResult
                     );
                 }
             }
-            "unchanged" => println!(
-                "Column '{}' (id {}) already exists on board '{}' with this definition; no changes made.",
+            BoardAction::Unchanged => println!(
+                "{prefix}Column '{}' (id {}) already exists on board '{}' with this definition; no changes made.",
                 result.title,
                 result.column_id.unwrap_or_default(),
                 result.board_name
@@ -576,8 +587,7 @@ struct BoardColumnEditResult {
     board_id: i64,
     board_name: String,
     column_id: i64,
-    /// `planned`, `updated`, or `unchanged`.
-    action: String,
+    action: BoardAction,
     /// Mutable fields whose value changes.
     changed: Vec<ColumnField>,
     before: ColumnDefinition,
@@ -702,7 +712,7 @@ pub fn board_column_edit(
         board_id,
         board_name: board.name.clone(),
         column_id,
-        action: "unchanged".to_string(),
+        action: BoardAction::Unchanged,
         changed: changed.clone(),
         before: before.clone(),
         after: after.clone(),
@@ -710,19 +720,19 @@ pub fn board_column_edit(
         request: None,
     };
     if changed.is_empty() {
-        return emit_column_edit_result(format, result);
+        return emit_column_edit_result(format, result, dry_run);
     }
 
     let path = board_column_path(board_id, column_id);
     let payload = board_column_update_payload(&after);
     let planned = BoardColumnEditResult {
-        action: "planned".to_string(),
+        action: BoardAction::Planned,
         request_path: Some(path),
         request: Some(payload.clone()),
         ..result
     };
     if dry_run {
-        return emit_column_edit_result(format, planned);
+        return emit_column_edit_result(format, planned, dry_run);
     }
 
     let updated = client
@@ -778,10 +788,11 @@ pub fn board_column_edit(
     emit_column_edit_result(
         format,
         BoardColumnEditResult {
-            action: "updated".to_string(),
+            action: BoardAction::Updated,
             after: actual,
             ..planned
         },
+        false,
     )
 }
 
@@ -800,16 +811,21 @@ fn display_tag(column: &ColumnDefinition) -> String {
     }
 }
 
-fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) -> Result<()> {
+fn emit_column_edit_result(
+    format: ListFormat,
+    result: BoardColumnEditResult,
+    dry_run: bool,
+) -> Result<()> {
+    let prefix = if dry_run { "[dry-run] " } else { "" };
     emit_with(format, &result, || {
         let tag_changed = result.changed.contains(&ColumnField::Tag);
-        match result.action.as_str() {
-            "unchanged" => println!(
-                "Column '{}' (id {}) on board '{}' already has this definition; no changes made.",
+        match result.action {
+            BoardAction::Unchanged => println!(
+                "{prefix}Column '{}' (id {}) on board '{}' already has this definition; no changes made.",
                 result.before.title, result.column_id, result.board_name
             ),
             action => {
-                if action == "planned" {
+                if action == BoardAction::Planned {
                     println!(
                         "[dry-run] edit column '{}' (id {}) on board '{}' (id {}) on {}",
                         result.before.title,
@@ -832,7 +848,7 @@ fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) ->
                         field.display(&result.after)
                     );
                 }
-                if action == "planned" {
+                if action == BoardAction::Planned {
                     let request = serde_json::to_string(
                         result
                             .request
@@ -852,6 +868,302 @@ fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) ->
                 "note: changing a tag binding can change which topic cards the column shows and \
                  the tags on its floater cards; topics themselves are not edited"
             );
+        }
+        Ok(())
+    })
+}
+
+// ─── Column move and delete ─────────────────────────────────────────────────
+
+/// One column in board order, as a plan shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ColumnRef {
+    id: i64,
+    title: String,
+}
+
+fn column_order(board: &Board) -> Vec<ColumnRef> {
+    board
+        .columns
+        .iter()
+        .map(|column| ColumnRef {
+            id: column.id,
+            title: column.title.clone(),
+        })
+        .collect()
+}
+
+fn order_titles(order: &[ColumnRef]) -> String {
+    order
+        .iter()
+        .map(|column| column.title.as_str())
+        .collect::<Vec<_>>()
+        .join(" -> ")
+}
+
+/// The position of `column_id` on `board`, or an error naming where to look.
+fn column_position(board: &Board, column_id: i64, discourse_name: &str) -> Result<usize> {
+    board
+        .columns
+        .iter()
+        .position(|column| column.id == column_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "column {column_id} is not on board '{}' (id {}); check `dsc board list {discourse_name} --format json`",
+                board.name,
+                board.id
+            )
+        })
+}
+
+/// Plan or outcome of `board column move` and `board column delete`.
+#[derive(Debug, Serialize)]
+struct BoardColumnOrderResult {
+    discourse: String,
+    board_id: i64,
+    board_name: String,
+    column_id: i64,
+    column_title: String,
+    /// `left` or `right` for a move; absent for a delete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<BoardColumnDirection>,
+    action: BoardAction,
+    columns_before: Vec<ColumnRef>,
+    columns_after: Vec<ColumnRef>,
+    /// The method, path and JSON body (if any) of the sole mutating request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_method: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<serde_json::Value>,
+}
+
+/// Move one column a step left or right.
+///
+/// Plans from the side-effect-free board index; a move off the edge of the
+/// board is a no-op. Success is reported only after a fresh index read shows
+/// the planned column order.
+pub fn board_column_move(
+    config: &Config,
+    discourse_name: &str,
+    board_id: i64,
+    column_id: i64,
+    direction: BoardColumnDirection,
+    format: ListFormat,
+    dry_run: bool,
+) -> Result<()> {
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+
+    let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    let index = column_position(&board, column_id, &discourse.name)?;
+    let before = column_order(&board);
+    let neighbour = match direction {
+        BoardColumnDirection::Left => index.checked_sub(1),
+        BoardColumnDirection::Right => Some(index + 1).filter(|next| *next < before.len()),
+    };
+    let mut after = before.clone();
+    if let Some(neighbour) = neighbour {
+        after.swap(index, neighbour);
+    }
+    let path = board_move_column_path(board_id);
+    let payload = board_move_column_payload(column_id, direction.as_api_value());
+    let planned = BoardColumnOrderResult {
+        discourse: discourse.name.clone(),
+        board_id,
+        board_name: board.name.clone(),
+        column_id,
+        column_title: before[index].title.clone(),
+        direction: Some(direction),
+        action: if neighbour.is_some() {
+            BoardAction::Planned
+        } else {
+            BoardAction::Unchanged
+        },
+        columns_before: before,
+        columns_after: after.clone(),
+        request_method: neighbour.map(|_| "POST"),
+        request_path: neighbour.map(|_| path),
+        request: neighbour.map(|_| payload.clone()),
+    };
+    if neighbour.is_none() || dry_run {
+        return emit_column_order_result(format, planned, dry_run);
+    }
+
+    client
+        .move_board_column(board_id, &payload)
+        .with_context(|| {
+            format!(
+                "moving column {column_id} on board {board_id}; the move may still have been \
+                 applied. Check the column order with `dsc board list {}` before retrying",
+                discourse.name
+            )
+        })?;
+    let refreshed = verify_column_order(&client, board_id, &after, "board column move")?;
+    emit_column_order_result(
+        format,
+        BoardColumnOrderResult {
+            action: BoardAction::Moved,
+            columns_after: refreshed,
+            ..planned
+        },
+        false,
+    )
+}
+
+/// Delete one column from a board.
+///
+/// Plans from the side-effect-free board index. The column's cards go with
+/// it, so a real run needs `--yes`. Success is reported only after a fresh
+/// index read shows the column gone and the others in their planned order.
+#[allow(clippy::too_many_arguments)]
+pub fn board_column_delete(
+    config: &Config,
+    discourse_name: &str,
+    board_id: i64,
+    column_id: i64,
+    yes: bool,
+    format: ListFormat,
+    dry_run: bool,
+) -> Result<()> {
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+
+    let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    let index = column_position(&board, column_id, &discourse.name)?;
+    let before = column_order(&board);
+    let mut after = before.clone();
+    let removed = after.remove(index);
+    let planned = BoardColumnOrderResult {
+        discourse: discourse.name.clone(),
+        board_id,
+        board_name: board.name.clone(),
+        column_id,
+        column_title: removed.title.clone(),
+        direction: None,
+        action: BoardAction::Planned,
+        columns_before: before,
+        columns_after: after.clone(),
+        request_method: Some("DELETE"),
+        request_path: Some(board_column_path(board_id, column_id)),
+        request: None,
+    };
+    if dry_run {
+        return emit_column_order_result(format, planned, dry_run);
+    }
+    require_yes(
+        yes,
+        format_args!(
+            "delete column '{}' (id {column_id}) and its cards from board '{}'",
+            removed.title, board.name
+        ),
+        true,
+    )?;
+
+    client
+        .delete_board_column(board_id, column_id)
+        .with_context(|| {
+            format!(
+                "deleting column {column_id} from board {board_id}; the column may still have been \
+                 deleted. Check the board's columns with `dsc board list {}` before retrying",
+                discourse.name
+            )
+        })?;
+    let refreshed = verify_column_order(&client, board_id, &after, "board column delete")?;
+    emit_column_order_result(
+        format,
+        BoardColumnOrderResult {
+            action: BoardAction::Deleted,
+            columns_after: refreshed,
+            ..planned
+        },
+        false,
+    )
+}
+
+/// Re-read the board index and require exactly the expected column order,
+/// by ID. Returns the order the index now shows.
+fn verify_column_order(
+    client: &DiscourseClient,
+    board_id: i64,
+    expected: &[ColumnRef],
+    command: &str,
+) -> Result<Vec<ColumnRef>> {
+    let refreshed = find_indexed_board(&client.list_boards()?, board_id)
+        .with_context(|| format!("{command} verification failed"))?;
+    let actual = column_order(&refreshed);
+    let ids = |order: &[ColumnRef]| order.iter().map(|column| column.id).collect::<Vec<_>>();
+    if ids(&actual) != ids(expected) {
+        bail!(
+            "{command} verification failed: expected the column order {}, but the board index shows {}",
+            order_titles(expected),
+            order_titles(&actual)
+        );
+    }
+    Ok(actual)
+}
+
+fn emit_column_order_result(
+    format: ListFormat,
+    result: BoardColumnOrderResult,
+    dry_run: bool,
+) -> Result<()> {
+    let prefix = if dry_run { "[dry-run] " } else { "" };
+    emit_with(format, &result, || {
+        let column = format!("column '{}' (id {})", result.column_title, result.column_id);
+        let direction = result.direction.map(BoardColumnDirection::as_str);
+        match (result.action, direction) {
+            (BoardAction::Unchanged, direction) => println!(
+                "{prefix}Column '{}' (id {}) is already the {} column of board '{}'; no changes made.",
+                result.column_title,
+                result.column_id,
+                if direction == Some("left") {
+                    "leftmost"
+                } else {
+                    "rightmost"
+                },
+                result.board_name
+            ),
+            (BoardAction::Planned, direction) => {
+                let verb = match direction {
+                    Some(direction) => format!("move {column} {direction}"),
+                    None => format!("delete {column}"),
+                };
+                println!(
+                    "[dry-run] {verb} on board '{}' (id {}) on {}",
+                    result.board_name, result.board_id, result.discourse
+                );
+                println!("columns before: {}", order_titles(&result.columns_before));
+                println!("columns after:  {}", order_titles(&result.columns_after));
+                let method = result.request_method.unwrap_or_default();
+                let path = result.request_path.as_deref().unwrap_or_default();
+                match &result.request {
+                    Some(body) => println!(
+                        "~ {method} {path} {}",
+                        serde_json::to_string(body).context("serializing board column plan")?
+                    ),
+                    None => println!("- {method} {path}"),
+                }
+                if direction.is_none() {
+                    println!(
+                        "note: the column's cards are deleted with it; topics behind topic cards are not changed"
+                    );
+                }
+            }
+            (_, Some(direction)) => {
+                println!(
+                    "Moved {column} {direction} on board '{}'.",
+                    result.board_name
+                );
+                println!("columns: {}", order_titles(&result.columns_after));
+            }
+            (_, None) => {
+                println!("Deleted {column} from board '{}'.", result.board_name);
+                println!("columns: {}", order_titles(&result.columns_after));
+            }
         }
         Ok(())
     })
