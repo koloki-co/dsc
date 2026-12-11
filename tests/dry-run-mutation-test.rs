@@ -132,7 +132,7 @@ fn get_body(path: &str) -> String {
             .to_string();
     }
     if p == "/boards/api/boards.json" {
-        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","columns":[{"id":1,"title":"Backlog","icon":null,"default_sort":"priority","tag_id":null,"tag_name":null,"move_to_category_id":null,"move_to_assigned":null,"move_to_status":null,"color":null}]}]}"#.to_string();
+        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","can_manage":true,"can_archive":true,"columns":[{"id":1,"title":"Backlog","icon":null,"default_sort":"priority","tag_id":null,"tag_name":null,"move_to_category_id":null,"move_to_assigned":null,"move_to_status":null,"color":null}]}]}"#.to_string();
     }
     if p == "/session/current.json" {
         return r#"{"current_user":{"id":1,"username":"system","admin":true}}"#.to_string();
@@ -388,6 +388,14 @@ const CASES: &[Case] = &[
         true,
     ),
     ("board delete", &["board", "delete", "mock", "3"], true),
+    ("board archive", &["board", "archive", "mock", "3"], true),
+    // The fixture board is open, so an unarchive is a no-op; its planned
+    // request is covered in `tests/board-admin-test.rs`.
+    (
+        "board unarchive",
+        &["board", "unarchive", "mock", "3"],
+        true,
+    ),
     (
         "upcoming-change enable",
         &[

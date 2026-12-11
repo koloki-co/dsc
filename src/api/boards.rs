@@ -51,10 +51,21 @@ pub enum BoardAssignee {
     },
 }
 
+/// A board owner, as every board response lists them (owners are always
+/// visible to readers, unlike the rest of the ACL).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BoardOwner {
+    pub id: i64,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
 /// One accessible board, as returned by both `boards.json` (list) and the
 /// `board` key of `boards/:id.json` (show). Fields not modelled explicitly
-/// (e.g. `acl`, whose flattened format was not captured) survive in `extra`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// (e.g. `acl`, which only the detail GET fills in) survive in `extra`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Board {
     pub id: i64,
     pub name: String,
@@ -80,6 +91,20 @@ pub struct Board {
     pub can_write: bool,
     #[serde(default)]
     pub can_manage: bool,
+    /// An archived board is read-only for everyone, administrators included,
+    /// until it is unarchived. Its slug carries an `-archived-YYYYMMDD` suffix.
+    #[serde(default)]
+    pub archived: bool,
+    /// Whether another board has taken this archived board's original slug,
+    /// so unarchiving needs a new one.
+    #[serde(default)]
+    pub old_slug_used: bool,
+    #[serde(default)]
+    pub can_archive: bool,
+    #[serde(default)]
+    pub can_unarchive: bool,
+    #[serde(default)]
+    pub owners: Vec<BoardOwner>,
     #[serde(default)]
     pub created_by: Option<BoardUserRef>,
     /// The board index includes ordered column definitions without invoking the
@@ -206,8 +231,9 @@ struct BoardShowEnvelope {
     columns: Vec<BoardColumn>,
 }
 
+/// The `{"board": ...}` envelope of create, archive and unarchive responses.
 #[derive(Debug, Deserialize)]
-struct BoardCreateEnvelope {
+struct BoardEnvelope {
     board: Board,
 }
 
@@ -265,6 +291,16 @@ pub(crate) fn board_column_path(board_id: i64, column_id: i64) -> String {
 /// Path for one board, as used by the detail GET, update and delete.
 pub(crate) fn board_path(board_id: i64) -> String {
     format!("/boards/api/boards/{board_id}.json")
+}
+
+/// Path for archiving one board.
+pub(crate) fn board_archive_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/archive.json")
+}
+
+/// Path for unarchiving one board.
+pub(crate) fn board_unarchive_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/unarchive.json")
 }
 
 /// Path for moving one column a step along a board.
@@ -333,7 +369,7 @@ impl DiscourseClient {
         if status != reqwest::StatusCode::CREATED {
             return Err(boards_http_error("create board", status, &text));
         }
-        let envelope: BoardCreateEnvelope =
+        let envelope: BoardEnvelope =
             serde_json::from_str(&text).context("parsing board create response")?;
         Ok(envelope.board)
     }
@@ -386,6 +422,36 @@ impl DiscourseClient {
 }
 
 impl DiscourseClient {
+    /// Archive one board. Discourse makes it read-only for everyone and adds an
+    /// `-archived-YYYYMMDD` suffix to its slug; nothing is deleted.
+    pub fn archive_board(&self, board_id: i64) -> Result<Board> {
+        self.post_board_action(
+            &board_archive_path(board_id),
+            &serde_json::json!({}),
+            "archive board",
+        )
+    }
+
+    /// Unarchive one board. `payload` is `{}` to restore the original slug, or
+    /// `{"slug": ...}` for a new one when the original has been taken.
+    pub fn unarchive_board(&self, board_id: i64, payload: &Value) -> Result<Board> {
+        self.post_board_action(&board_unarchive_path(board_id), payload, "unarchive board")
+    }
+
+    fn post_board_action(&self, path: &str, payload: &Value, action: &str) -> Result<Board> {
+        let response = self.send_retrying(|| Ok(self.post(path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .with_context(|| format!("reading {action} response"))?;
+        if !status.is_success() {
+            return Err(boards_http_error(action, status, &text));
+        }
+        let envelope: BoardEnvelope =
+            serde_json::from_str(&text).with_context(|| format!("parsing {action} response"))?;
+        Ok(envelope.board)
+    }
+
     /// Delete one board. Discourse cascades the delete to every column and
     /// card on it; topics behind topic cards are not changed.
     pub fn delete_board(&self, board_id: i64) -> Result<()> {

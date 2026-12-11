@@ -71,6 +71,7 @@ fn roadmap() -> Value {
         "id": 3, "name": "Roadmap", "slug": "roadmap", "category_ids": [], "tag_names": [],
         "card_style": "detailed", "show_tags": true, "show_topic_thumbnail": false,
         "require_confirmation": false, "can_write": true, "can_manage": true,
+        "archived": false, "old_slug_used": false, "can_archive": true, "can_unarchive": false,
         "columns": [column(1, "Backlog"), column(2, "Doing"), column(3, "Done")],
     })
 }
@@ -184,6 +185,36 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
             }
             let order: Vec<Value> = columns.iter().map(|column| column["id"].clone()).collect();
             (200, json!({ "column_order": order }).to_string())
+        }
+        ("POST", true, [_, action @ ("archive" | "unarchive")]) => {
+            let request: Value = serde_json::from_str(body).unwrap_or_default();
+            let Some(board) = board_id.and_then(|id| fake.board(id)) else {
+                return (404, String::new());
+            };
+            let archive = *action == "archive";
+            if board["archived"] == archive {
+                return (403, r#"{"errors":["invalid access"]}"#.to_string());
+            }
+            if apply {
+                if archive {
+                    board["original_slug"] = board["slug"].clone();
+                    board["slug"] = json!(format!(
+                        "{}-archived-20261211",
+                        board["slug"].as_str().unwrap_or_default()
+                    ));
+                } else {
+                    board["slug"] = match request.get("slug") {
+                        Some(slug) => slug.clone(),
+                        None => board["original_slug"].clone(),
+                    };
+                }
+                board["archived"] = json!(archive);
+                board["can_manage"] = json!(!archive);
+                board["can_write"] = json!(!archive);
+                board["can_archive"] = json!(!archive);
+                board["can_unarchive"] = json!(archive);
+            }
+            (200, json!({ "board": board }).to_string())
         }
         ("DELETE", true, [_, "columns", column_id]) => {
             let column_id: i64 = column_id.parse().unwrap_or_default();
@@ -380,6 +411,117 @@ fn board_delete_needs_yes_plans_from_the_index_and_verifies_the_board_is_gone() 
     assert!(fake.boards.is_empty());
     assert_eq!(fake.writes(), ["DELETE /boards/api/boards/3.json"]);
     assert_eq!(fake.detail_gets, 0, "planning must not use the detail GET");
+}
+
+#[test]
+fn archive_makes_the_board_read_only_and_unarchive_restores_its_slug() {
+    let (url, fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    let (plan, stderr, ok) = run(&config, &["--dry-run", "board", "archive", "mock", "3"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        plan.contains("[dry-run] archive board 'Roadmap' (id 3)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("~ POST /boards/api/boards/3/archive.json {}"),
+        "{plan}"
+    );
+    assert!(fake.lock().unwrap().writes().is_empty());
+
+    let (out, stderr, ok) = run(&config, &["board", "archive", "mock", "3"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        out.contains("Archived board 'Roadmap' (id 3); slug roadmap -> roadmap-archived-20261211."),
+        "{out}"
+    );
+
+    // An archived board is read-only, so every write is refused up front.
+    for args in [
+        &["board", "delete", "mock", "3", "--yes"][..],
+        &["board", "column", "move", "mock", "3", "2", "left"],
+        &["board", "column", "delete", "mock", "3", "2", "--yes"],
+        &["board", "column", "create", "mock", "3", "Review"],
+    ] {
+        let (_, stderr, ok) = run(&config, args);
+        assert!(!ok, "{args:?}");
+        assert!(
+            stderr.contains("is archived and read-only; unarchive it first"),
+            "{args:?}: {stderr}"
+        );
+    }
+    let (out, _, ok) = run(&config, &["board", "archive", "mock", "3"]);
+    assert!(ok);
+    assert!(out.contains("already archived"), "{out}");
+
+    let (out, stderr, ok) = run(
+        &config,
+        &["board", "unarchive", "mock", "3", "--format", "json"],
+    );
+    assert!(ok, "{stderr}");
+    let result: Value = serde_json::from_str(&out).expect("json result");
+    assert_eq!(result["action"], "unarchived");
+    assert_eq!(result["slug_after"], "roadmap");
+    assert_eq!(
+        fake.lock().unwrap().writes(),
+        [
+            "POST /boards/api/boards/3/archive.json\n{}",
+            "POST /boards/api/boards/3/unarchive.json\n{}"
+        ]
+    );
+}
+
+#[test]
+fn unarchive_needs_a_new_slug_when_another_board_took_the_original() {
+    let mut board = roadmap();
+    for (key, value) in [
+        ("archived", json!(true)),
+        ("slug", json!("roadmap-archived-20261211")),
+        ("original_slug", json!("roadmap")),
+        ("old_slug_used", json!(true)),
+        ("can_manage", json!(false)),
+        ("can_archive", json!(false)),
+        ("can_unarchive", json!(true)),
+    ] {
+        board[key] = value;
+    }
+    let (url, fake) = start(Fake::with_boards(vec![board]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    let (_, stderr, ok) = run(&config, &["board", "unarchive", "mock", "3"]);
+    assert!(!ok);
+    assert!(stderr.contains("choose a new one with --slug"), "{stderr}");
+    assert!(fake.lock().unwrap().writes().is_empty());
+
+    let (plan, stderr, ok) = run(
+        &config,
+        &[
+            "--dry-run",
+            "board",
+            "unarchive",
+            "mock",
+            "3",
+            "--slug",
+            "roadmap-2027",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        plan.contains(r#"~ POST /boards/api/boards/3/unarchive.json {"slug":"roadmap-2027"}"#),
+        "{plan}"
+    );
+    let (out, stderr, ok) = run(
+        &config,
+        &["board", "unarchive", "mock", "3", "--slug", "roadmap-2027"],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        out.contains("slug roadmap-archived-20261211 -> roadmap-2027"),
+        "{out}"
+    );
 }
 
 #[test]

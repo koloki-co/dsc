@@ -5,8 +5,8 @@
 //! `board column create`, `edit`, `move` and `delete`.
 
 use super::{
-    BoardAction, ResolvedTag, board_column_titles, find_indexed_board, resolve_tag_exactly,
-    titles_conflict,
+    BoardAction, ResolvedTag, board_column_titles, ensure_board_manageable, find_indexed_board,
+    resolve_tag_exactly, titles_conflict,
 };
 use crate::api::{
     Board, BoardColumn, DiscourseClient, board_column_create_payload, board_column_path,
@@ -81,6 +81,7 @@ pub fn board_column_create(
     let client = DiscourseClient::new(discourse)?;
 
     let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    ensure_board_manageable(&board, &discourse.name)?;
     let resolved = match tag {
         Some(name) => Some(resolve_tag_exactly(&client, name)?),
         None => None,
@@ -646,6 +647,7 @@ pub fn board_column_edit(
             anyhow!("board {board_id} is not in the board index visible to the API user; check `dsc board list`")
         })?;
     let board: Board = serde_json::from_value(raw_board.clone()).context("parsing board index")?;
+    ensure_board_manageable(&board, &discourse.name)?;
     let raw_column = raw_board
         .get("columns")
         .and_then(serde_json::Value::as_array)
@@ -958,6 +960,7 @@ pub fn board_column_move(
     let client = DiscourseClient::new(discourse)?;
 
     let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    ensure_board_manageable(&board, &discourse.name)?;
     let index = column_position(&board, column_id, &discourse.name)?;
     let before = column_order(&board);
     let neighbour = match direction {
@@ -1033,6 +1036,7 @@ pub fn board_column_delete(
     let client = DiscourseClient::new(discourse)?;
 
     let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    ensure_board_manageable(&board, &discourse.name)?;
     let index = column_position(&board, column_id, &discourse.name)?;
     let before = column_order(&board);
     let mut after = before.clone();

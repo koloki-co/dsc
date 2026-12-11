@@ -13,7 +13,7 @@ mod snapshot;
 pub use column::{
     ColumnTagEdit, board_column_create, board_column_delete, board_column_edit, board_column_move,
 };
-pub use lifecycle::board_delete;
+pub use lifecycle::{board_archive, board_delete, board_unarchive};
 pub use scaffold::{BoardTemplate, board_scaffold, board_templates};
 pub use snapshot::{
     BoardSnapshot, BoardSnapshotAssignee, BoardSnapshotCard, BoardSnapshotColumn,
@@ -63,6 +63,29 @@ pub fn board_show(
 
 // ─── Shared index and tag helpers ───────────────────────────────────────────
 
+/// Refuse a write the API user cannot make, before planning it. An archived
+/// board is read-only for everyone, administrators included; any other write
+/// needs the manage permission the index reports.
+fn ensure_board_manageable(board: &Board, discourse_name: &str) -> Result<()> {
+    if board.archived {
+        bail!(
+            "board '{}' (id {}) is archived and read-only; unarchive it first with `dsc board unarchive {discourse_name} {}`",
+            board.name,
+            board.id,
+            board.id
+        );
+    }
+    if !board.can_manage {
+        bail!(
+            "the API user cannot manage board '{}' (id {}); changing a board needs a manage grant on it \
+             and membership of a group in boards_manage_board_allowed_groups",
+            board.name,
+            board.id
+        );
+    }
+    Ok(())
+}
+
 /// What a board command did, or would do under `--dry-run`. Serialized in
 /// lowercase as each result's `action`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -73,6 +96,8 @@ enum BoardAction {
     Updated,
     Moved,
     Deleted,
+    Archived,
+    Unarchived,
     Unchanged,
 }
 

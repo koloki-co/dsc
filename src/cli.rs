@@ -1166,6 +1166,39 @@ pub enum BoardCommand {
         #[arg(long)]
         force: bool,
     },
+    /// Archive a board: it becomes read-only for everyone until unarchived,
+    /// and its slug gains an -archived-YYYYMMDD suffix. Nothing is deleted.
+    #[command(after_help = "Examples:
+  dsc --dry-run board archive myforum 3
+  dsc board archive myforum 3")]
+    Archive {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Unarchive a board, restoring its original slug, or --slug when another
+    /// board has taken the original.
+    #[command(after_help = "Examples:
+  dsc --dry-run board unarchive myforum 3
+  dsc board unarchive myforum 3 --slug roadmap-2027")]
+    Unarchive {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// New slug, needed when another board now uses the original one.
+        #[arg(long)]
+        slug: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// Delete a board with every column and card on it. Topics behind topic
     /// cards are not changed. Needs --yes; plan it with --dry-run first.
     #[command(visible_alias = "rm")]
@@ -5170,6 +5203,8 @@ mod tests {
             &["dsc", "explorer", "run", "forum", "1"],
             &["dsc", "board", "list", "forum"],
             &["dsc", "board", "delete", "forum", "3"],
+            &["dsc", "board", "archive", "forum", "3"],
+            &["dsc", "board", "unarchive", "forum", "3"],
             &["dsc", "board", "column", "move", "forum", "3", "1", "left"],
             &["dsc", "board", "column", "delete", "forum", "3", "1"],
             &[

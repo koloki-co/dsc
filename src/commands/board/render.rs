@@ -17,8 +17,9 @@ pub(super) fn print_board_list(boards: &[Board]) {
         let slug = board.slug.as_deref().unwrap_or("-");
         let acl = acl_summary(board);
         let constraints = constraint_summary(board);
+        let archived = if board.archived { " [archived]" } else { "" };
         println!(
-            "{:>5}  {}  slug:{}  {}  {}",
+            "{:>5}  {}{archived}  slug:{}  {}  {}",
             board.id, board.name, slug, acl, constraints
         );
     }
@@ -131,20 +132,7 @@ mod tests {
         let mut board = Board {
             id: 1,
             name: "b".to_string(),
-            slug: None,
-            category_ids: vec![],
-            tag_ids: vec![],
-            tag_names: vec![],
-            anonymous_can_read: false,
-            require_confirmation: false,
-            show_tags: false,
-            card_style: None,
-            show_topic_thumbnail: false,
-            can_write: false,
-            can_manage: false,
-            created_by: None,
-            columns: vec![],
-            extra: Default::default(),
+            ..Board::default()
         };
         assert_eq!(acl_summary(&board), "acl:read");
         board.can_write = true;
@@ -158,20 +146,8 @@ mod tests {
         let board = Board {
             id: 1,
             name: "b".to_string(),
-            slug: None,
-            category_ids: vec![],
-            tag_ids: vec![],
             tag_names: vec!["discourse".to_string()],
-            anonymous_can_read: false,
-            require_confirmation: false,
-            show_tags: false,
-            card_style: None,
-            show_topic_thumbnail: false,
-            can_write: false,
-            can_manage: false,
-            created_by: None,
-            columns: vec![],
-            extra: Default::default(),
+            ..Board::default()
         };
         assert_eq!(constraint_summary(&board), "tags:discourse");
     }

@@ -1960,6 +1960,24 @@ fn main() -> Result<()> {
                 yes,
                 format,
             } => commands::board::board_delete(&config, &discourse, board_id, yes, format, dry_run),
+            BoardCommand::Archive {
+                discourse,
+                board_id,
+                format,
+            } => commands::board::board_archive(&config, &discourse, board_id, format, dry_run),
+            BoardCommand::Unarchive {
+                discourse,
+                board_id,
+                slug,
+                format,
+            } => commands::board::board_unarchive(
+                &config,
+                &discourse,
+                board_id,
+                slug.as_deref(),
+                format,
+                dry_run,
+            ),
             BoardCommand::Column { command } => match command {
                 BoardColumnCommand::Create {
                     discourse,

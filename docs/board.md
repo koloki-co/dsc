@@ -113,13 +113,30 @@ dsc --dry-run board column delete myforum 3 12
 dsc board column delete myforum 3 12 --yes
 ```
 
+## Archive and unarchive a board
+
+```text
+dsc board archive <discourse> <board-id> [--format text|json|yaml] [--dry-run]
+dsc board unarchive <discourse> <board-id> [--slug <slug>] [--format text|json|yaml] [--dry-run]
+```
+
+Archiving retires a board without deleting anything. Discourse makes an archived board read-only for everyone, administrators included, and adds an `-archived-YYYYMMDD` suffix to its slug, so links to it change. `board list` still shows it, marked `[archived]`. `dsc` refuses every other write to an archived board, including `board delete`, until it is unarchived.
+
+Unarchiving restores the original slug. If another board has taken it since, `dsc` refuses and asks for a new one with `--slug`. Both commands plan from the side-effect-free board index, show the exact request, and report success only once a fresh index read shows the new state. Archiving an archived board, or unarchiving an open one, is a no-op. Both need a manage grant on the board.
+
+```bash
+dsc --dry-run board archive myforum 3
+dsc board archive myforum 3
+dsc board unarchive myforum 3 --slug roadmap-2027
+```
+
 ## Delete a board
 
 ```text
 dsc board delete <discourse> <board-id> [--yes] [--format text|json|yaml] [--dry-run]
 ```
 
-Deletes a board with every column and card on it. Topics behind topic cards are not changed. The plan reads only the side-effect-free board index, so `--dry-run` changes nothing, and it names the board, its slug and its columns. A real run needs `--yes`, and success is reported only once a fresh index read no longer lists the board. `board rm` is an alias.
+Deletes a board with every column and card on it. Topics behind topic cards are not changed. The plan reads only the side-effect-free board index, so `--dry-run` changes nothing, and it names the board, its slug and its columns. A real run needs `--yes`, and success is reported only once a fresh index read no longer lists the board. Discourse cannot delete an archived board, so unarchive it first. `board rm` is an alias.
 
 ```bash
 dsc --dry-run board delete myforum 3
