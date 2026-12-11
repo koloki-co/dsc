@@ -6,6 +6,8 @@ A production forum is replacing a six-column legacy Kanban view with native Boar
 
 Rechecked on 27 November 2026 with a `dsc` build from `main` (before 0.25.0) against Discourse `2026.12.0-latest` (`567de4f2dad888322bbbd45f4d4e98161e514a29`): `dsc board --help` had no column commands. `dsc -n board scaffold <discourse> to-do --name <name>` planned `Ideas → Backlog → In progress → Completed → Reference`, without category constraints, tag bindings or additional group grants. The site already had Boards enabled. `dsc tag list` and `tag pull` omitted some tags found on existing topics; the cause is unconfirmed. A missing taxonomy entry is not sufficient evidence to create a replacement tag or to leave a column unbound.
 
+On 8 December 2026, installed `dsc` 0.25.0 was checked on another production forum with four restricted legacy views. `board list` returned no native boards, and installed `board --help` exposed only the fixed scaffold for creation. The legacy views require distinct category scopes, ordered workflow tags and explicit group grants. Two also use `@untagged`, which must be handled separately from existing-tag bindings because unbound native columns do not auto-fill. The legacy listing can include narrower-access subcategories. No production writes were performed; no raw API write was used as a fallback.
+
 ## First delivery: column create and edit
 
 ```text
@@ -26,6 +28,23 @@ Status (2026-12-07): `create` and `edit` are implemented and mock-tested. `edit`
 - **Board access:** accept an explicit named-group `edit` grant at creation, separate from category scope. Preserve mandatory administrator access and normal creator ownership. No implicit staff-wide, public or anonymous grants. Provide a way to verify the actual grants and to add a grant after setup; if the API lacks a side-effect-free complete ACL read, keep edits to existing ACLs UI-only until a complete dry-run is possible. Verify access using an administrator, a non-admin group member, a signed-in outsider and a signed-out visitor. Check the source category's security separately; never alter it to make the board work.
 
 ## API evidence
+
+### Migration operations to support (field follow-up, 9 December 2026)
+
+Installed `dsc` 0.26.0 includes `board column create` and `edit`. Those are not new requests. A production migration from an old tag-driven Kanban component needs the following in addition:
+
+| Operation | Expected behaviour |
+| --- | --- |
+| `board create` from a definition | Create name/slug, category/tag scope, ordered columns with resolved existing tags and recency sorting, card display settings and an explicit initial ACL in one transaction. Support private staging and a no-write dry-run. |
+| `board edit` with constraint preview | Change display settings and category/tag scope without resetting omitted fields. Preview the IDs or counts of cards that would be removed before an explicitly confirmed write. |
+| `board acl show` / guarded ACL change | Read complete effective grants and explicit principals without triggering backfill when the server supports it. Show before/after grants by ID and role and preserve mandatory administrators and owners. Refuse if the response hides grants or the principal is ambiguous. |
+| `board column move` | Reorder by board and column ID, with exact before/after order and no-op at the edge. |
+| `board verify` / migration reconciliation | Compare expected topic IDs per ordered tag column, reporting missing/extra cards, and separate read-only inventory from explicitly requested normal backfill. Check empty/missing tag bindings and do not treat an unbound column as automatic intake for untagged topics. |
+| `board archive` / `unarchive` | Reversible retirement of a staged native board by ID, with a dry-run; do not delete it or edit source topics. |
+
+Card writes remain in R58: attach existing topic cards by explicit IDs only when requested, report any topic mutation before applying, and never manufacture a workflow status from an untagged topic. A reviewed topic-tag plan is separate from board setup and must preserve other tags and category permissions. The legacy component cutover remains a separate operation; installed `dsc` already supports theme disable, enable and delete.
+
+Verified on a live forum with operator approval on 9 December 2026: four category-scoped boards created via `POST /boards/api/boards.json` with `board.acl: []`, explicit ordered tag-bound columns and `default_sort: "recency"`. The detail response still showed an administrator `manage` grant and the creator's `owner` entry. All 66 expected topic IDs matched by column after native backfill. No topic, tag or access changes were used to make the counts match. Non-admin grant changes, signed-in outsider access and archive/unarchive were not exercised.
 
 The earlier [R58 capture](boards.md#reference-captured-exchanges) exercised create, tag rebind and reorder. The following details are source-derived from the [Boards plugin at `9c72f9d`](https://github.com/discourse/discourse/tree/9c72f9d3e93292cca012525b428ff0eee777e140/plugins/boards), not a fresh API write against the field forum. Example IDs and tag names are synthetic.
 
