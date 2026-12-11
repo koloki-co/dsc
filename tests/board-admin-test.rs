@@ -31,6 +31,15 @@ enum WriteMode {
 struct Fake {
     /// Boards as the index reports them, each with its ordered `columns`.
     boards: Vec<Value>,
+    /// Tag names, as `/tags.json` lists them.
+    tags: Vec<&'static str>,
+    /// Categories as `(id, name)`, as `/categories.json` lists them.
+    categories: Vec<(i64, &'static str)>,
+    /// Whether the API user is staff, as `/session/current.json` reports.
+    staff: bool,
+    /// Topic cards outside the board's scope: the scope preview counts them,
+    /// and an applied board update removes them.
+    cards_outside_scope: u64,
     /// Every request as `METHOD path`, with the body on following lines.
     requests: Vec<String>,
     detail_gets: usize,
@@ -41,14 +50,28 @@ impl Fake {
     fn with_boards(boards: Vec<Value>) -> Self {
         Self {
             boards,
+            tags: vec!["alpha", "beta"],
+            categories: vec![(4, "General"), (9, "Staff")],
+            staff: true,
             ..Self::default()
         }
     }
 
+    /// Requests that can change state: all but GETs and the read-only scope
+    /// preview.
     fn writes(&self) -> Vec<String> {
         self.requests
             .iter()
-            .filter(|request| !request.starts_with("GET "))
+            .filter(|request| !request.starts_with("GET ") && !is_scope_preview(request))
+            .cloned()
+            .collect()
+    }
+
+    /// Scope preview requests, each with its body.
+    fn previews(&self) -> Vec<String> {
+        self.requests
+            .iter()
+            .filter(|request| is_scope_preview(request))
             .cloned()
             .collect()
     }
@@ -56,6 +79,13 @@ impl Fake {
     fn board(&mut self, id: i64) -> Option<&mut Value> {
         self.boards.iter_mut().find(|board| board["id"] == id)
     }
+}
+
+fn is_scope_preview(request: &str) -> bool {
+    request
+        .lines()
+        .next()
+        .is_some_and(|line| line.starts_with("POST ") && line.ends_with("/constraint-preview.json"))
 }
 
 fn column(id: i64, title: &str) -> Value {
@@ -144,6 +174,32 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
     let board_id = segments.first().and_then(|id| id.parse::<i64>().ok());
     let apply = fake.write == WriteMode::Apply;
 
+    match (method, path.split('?').next().unwrap_or_default()) {
+        ("GET", "/tags.json") => {
+            let tags: Vec<Value> = (1..)
+                .zip(&fake.tags)
+                .map(|(id, name)| json!({ "id": id, "text": name, "count": 0, "pm_count": 0 }))
+                .collect();
+            return (200, json!({ "tags": tags }).to_string());
+        }
+        ("GET", "/session/current.json") => {
+            let user = json!({ "id": 1, "username": "system", "admin": fake.staff });
+            return (200, json!({ "current_user": user }).to_string());
+        }
+        ("GET", "/categories.json") => {
+            let categories: Vec<Value> = fake
+                .categories
+                .iter()
+                .map(|(id, name)| json!({ "id": id, "name": name, "slug": name.to_lowercase() }))
+                .collect();
+            return (
+                200,
+                json!({ "category_list": { "categories": categories } }).to_string(),
+            );
+        }
+        _ => {}
+    }
+
     match (
         method,
         path.starts_with("/boards/api/boards"),
@@ -159,6 +215,56 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
                 ),
                 None => (404, r#"{"errors":["not found"]}"#.to_string()),
             }
+        }
+        ("PUT", true, [_]) => {
+            let request: Value = serde_json::from_str(body).unwrap_or_default();
+            let Some(changes) = request.get("board").and_then(Value::as_object).cloned() else {
+                return (400, r#"{"errors":["param is missing: board"]}"#.to_string());
+            };
+            // Discourse fails on a null setting and on an unknown card style.
+            if changes.values().any(Value::is_null)
+                || changes
+                    .get("card_style")
+                    .is_some_and(|style| style != "detailed" && style != "simple")
+            {
+                return (500, r#"{"errors":["internal server error"]}"#.to_string());
+            }
+            let removed = if apply {
+                std::mem::take(&mut fake.cards_outside_scope)
+            } else {
+                0
+            };
+            let Some(board) = board_id.and_then(|id| fake.board(id)) else {
+                return (404, String::new());
+            };
+            if apply {
+                for (key, value) in changes {
+                    board[key.as_str()] = value;
+                }
+            }
+            let mut response = json!({ "board": board });
+            if removed > 0 {
+                response["cards_removed_count"] = json!(removed);
+            }
+            (200, response.to_string())
+        }
+        ("POST", true, [_, "constraint-preview"]) => {
+            // dsc always sends the complete scope at the top level; Discourse
+            // fails on a tag name that is not a string.
+            let request: Value = serde_json::from_str(body).unwrap_or_default();
+            let ids = request["category_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().all(Value::is_i64));
+            let names = request["tag_names"]
+                .as_array()
+                .is_some_and(|names| names.iter().all(Value::is_string));
+            if !ids || !names {
+                return (500, r#"{"errors":["internal server error"]}"#.to_string());
+            }
+            (
+                200,
+                json!({ "cards_to_remove": fake.cards_outside_scope }).to_string(),
+            )
         }
         ("DELETE", true, [_]) => {
             let Some(id) = board_id else {
@@ -537,4 +643,318 @@ fn board_delete_is_not_reported_while_the_board_is_still_listed() {
     );
     assert!(!ok);
     assert!(stderr.contains("still in the board index"), "{stderr}");
+}
+
+/// The roadmap board scoped to category 4.
+fn scoped_roadmap() -> Value {
+    let mut board = roadmap();
+    board["category_ids"] = json!([4]);
+    board
+}
+
+#[test]
+fn board_edit_plans_only_the_changed_keys_and_previews_the_scope() {
+    let (url, fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+    let edit = [
+        "board",
+        "edit",
+        "mock",
+        "3",
+        "--name",
+        "Roadmap 2027",
+        "--category",
+        "9",
+        "--category",
+        "4",
+        "--show-tags",
+        "false",
+        "--card-style",
+        "detailed",
+    ];
+
+    let mut dry_run = vec!["--dry-run"];
+    dry_run.extend(edit);
+    let (plan, stderr, ok) = run(&config, &dry_run);
+    assert!(ok, "{stderr}");
+    assert!(
+        plan.contains("[dry-run] edit board 'Roadmap' (id 3) on mock"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("~ name: 'Roadmap' -> 'Roadmap 2027'"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("~ category_ids: none -> General (4), Staff (9)"),
+        "{plan}"
+    );
+    assert!(plan.contains("~ show_tags: true -> false"), "{plan}");
+    assert!(
+        !plan.contains("card_style"),
+        "an unchanged setting is not planned: {plan}"
+    );
+    assert!(
+        plan.contains("scope preview: no topic cards would be removed"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains(
+            r#"~ PUT /boards/api/boards/3.json {"board":{"category_ids":[4,9],"name":"Roadmap 2027","show_tags":false}}"#
+        ),
+        "{plan}"
+    );
+    {
+        let fake = fake.lock().unwrap();
+        assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+        assert_eq!(
+            fake.previews(),
+            [
+                "POST /boards/api/boards/3/constraint-preview.json\n{\"category_ids\":[4,9],\"tag_names\":[]}"
+            ]
+        );
+    }
+
+    let mut real = edit.to_vec();
+    real.extend(["--format", "json"]);
+    let (out, stderr, ok) = run(&config, &real);
+    assert!(ok, "{stderr}");
+    let result: Value = serde_json::from_str(&out).expect("json result");
+    assert_eq!(result["action"], "updated");
+    assert_eq!(result["board_name"], "Roadmap 2027");
+    assert_eq!(result["cards_to_remove"], 0);
+    assert_eq!(result["cards_removed"], 0);
+    let fake = fake.lock().unwrap();
+    assert_eq!(
+        fake.writes(),
+        [
+            "PUT /boards/api/boards/3.json\n{\"board\":{\"category_ids\":[4,9],\"name\":\"Roadmap 2027\",\"show_tags\":false}}"
+        ]
+    );
+    assert_eq!(fake.boards[0]["card_style"], "detailed");
+    assert_eq!(fake.detail_gets, 0, "planning must not use the detail GET");
+}
+
+#[test]
+fn board_edit_needs_yes_when_the_update_would_remove_cards() {
+    let (url, fake) = start(Fake {
+        cards_outside_scope: 2,
+        ..Fake::with_boards(vec![roadmap()])
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+    let edit = [
+        "board", "edit", "mock", "3", "--tag", "beta", "--tag", "alpha",
+    ];
+
+    let mut dry_run = vec!["--dry-run"];
+    dry_run.extend(edit);
+    let (plan, stderr, ok) = run(&config, &dry_run);
+    assert!(ok, "{stderr}");
+    assert!(plan.contains("~ tag_names: none -> alpha, beta"), "{plan}");
+    assert!(
+        plan.contains(
+            "scope preview: 2 topic card(s) fall outside the scope and would be removed; a real run needs --yes"
+        ),
+        "{plan}"
+    );
+
+    let (_, stderr, ok) = run(&config, &edit);
+    assert!(!ok);
+    assert!(
+        stderr.contains("remove 2 topic card(s) outside its scope without --yes"),
+        "{stderr}"
+    );
+    assert!(fake.lock().unwrap().writes().is_empty());
+
+    let mut confirmed = edit.to_vec();
+    confirmed.push("--yes");
+    let (out, stderr, ok) = run(&config, &confirmed);
+    assert!(ok, "{stderr}");
+    assert!(out.contains("~ tag_names: none -> alpha, beta"), "{out}");
+    assert!(
+        out.contains("removed 2 topic card(s) outside the board's scope"),
+        "{out}"
+    );
+    let fake = fake.lock().unwrap();
+    assert_eq!(fake.boards[0]["tag_names"], json!(["alpha", "beta"]));
+    assert_eq!(fake.previews().len(), 3, "every plan previews the scope");
+}
+
+#[test]
+fn board_edit_previews_the_complete_scope_when_clearing_part_of_it() {
+    let mut board = scoped_roadmap();
+    board["tag_names"] = json!(["alpha"]);
+    let (url, fake) = start(Fake::with_boards(vec![board]));
+    let dir = TempDir::new().expect("tempdir");
+
+    let (out, stderr, ok) = run(
+        &config(&url, &dir),
+        &["board", "edit", "mock", "3", "--clear-categories"],
+    );
+    assert!(ok, "{stderr}");
+    assert!(out.contains("~ category_ids: General (4) -> none"), "{out}");
+    let fake = fake.lock().unwrap();
+    // The preview counts against the whole scope the board keeps: an omitted
+    // tag list would mean no tag scope, not an unchanged one.
+    assert_eq!(
+        fake.previews(),
+        [
+            "POST /boards/api/boards/3/constraint-preview.json\n{\"category_ids\":[],\"tag_names\":[\"alpha\"]}"
+        ]
+    );
+    assert_eq!(
+        fake.writes(),
+        ["PUT /boards/api/boards/3.json\n{\"board\":{\"category_ids\":[]}}"]
+    );
+    assert_eq!(fake.boards[0]["tag_names"], json!(["alpha"]));
+}
+
+#[test]
+fn board_edit_refuses_unknown_tags_and_categories_before_previewing() {
+    let (url, fake) = start(Fake::with_boards(vec![roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    for (args, error) in [
+        (&["--tag", "Alpha"][..], "not in the tag list"),
+        (&["--tag", "gamma"], "not in the tag list"),
+        (
+            &["--category", "99"],
+            "category 99 is not visible to the API user",
+        ),
+    ] {
+        let mut command = vec!["board", "edit", "mock", "3"];
+        command.extend(args);
+        let (_, stderr, ok) = run(&config, &command);
+        assert!(!ok, "{args:?}");
+        assert!(stderr.contains(error), "{args:?}: {stderr}");
+    }
+    let fake = fake.lock().unwrap();
+    assert!(fake.previews().is_empty(), "{:?}", fake.requests);
+    assert!(fake.writes().is_empty(), "{:?}", fake.requests);
+}
+
+#[test]
+fn board_edit_refuses_an_api_user_who_cannot_see_every_tag() {
+    let (url, fake) = start(Fake {
+        staff: false,
+        ..Fake::with_boards(vec![roadmap()])
+    });
+    let dir = TempDir::new().expect("tempdir");
+
+    let (_, stderr, ok) = run(
+        &config(&url, &dir),
+        &["board", "edit", "mock", "3", "--name", "Renamed"],
+    );
+    assert!(!ok);
+    assert!(stderr.contains("the API user is not staff"), "{stderr}");
+    let fake = fake.lock().unwrap();
+    assert!(fake.previews().is_empty() && fake.writes().is_empty());
+}
+
+#[test]
+fn board_edit_refuses_a_slug_discourse_would_rewrite_or_another_board_uses() {
+    let mut ideas = roadmap();
+    ideas["id"] = json!(4);
+    ideas["name"] = json!("Ideas");
+    ideas["slug"] = json!("ideas");
+    let (url, fake) = start(Fake::with_boards(vec![roadmap(), ideas]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    for (slug, error) in [
+        (
+            "Road_Map",
+            "must use lowercase letters, digits and single hyphens",
+        ),
+        (
+            "road--map",
+            "must use lowercase letters, digits and single hyphens",
+        ),
+        ("2027", "needs a letter"),
+        ("ideas", "board 'Ideas' (id 4) already uses slug 'ideas'"),
+    ] {
+        let (_, stderr, ok) = run(&config, &["board", "edit", "mock", "3", "--slug", slug]);
+        assert!(!ok, "{slug}");
+        assert!(stderr.contains(error), "{slug}: {stderr}");
+    }
+    // The board's own slug is no change at all.
+    let (out, stderr, ok) = run(
+        &config,
+        &["board", "edit", "mock", "3", "--slug", "roadmap"],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        out.contains("already has these settings; no changes made"),
+        "{out}"
+    );
+    let fake = fake.lock().unwrap();
+    assert!(fake.previews().is_empty() && fake.writes().is_empty());
+}
+
+#[test]
+fn board_edit_with_the_current_settings_sends_nothing() {
+    let (url, fake) = start(Fake::with_boards(vec![scoped_roadmap()]));
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    let (out, stderr, ok) = run(
+        &config,
+        &[
+            "board",
+            "edit",
+            "mock",
+            "3",
+            "--name",
+            "Roadmap",
+            "--category",
+            "4",
+            "--show-tags",
+            "true",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        out.contains("The board 'Roadmap' (id 3) already has these settings; no changes made."),
+        "{out}"
+    );
+    let (out, stderr, ok) = run(
+        &config,
+        &[
+            "--dry-run",
+            "board",
+            "edit",
+            "mock",
+            "3",
+            "--card-style",
+            "detailed",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    assert!(out.starts_with("[dry-run] The board"), "{out}");
+    let fake = fake.lock().unwrap();
+    assert!(fake.previews().is_empty() && fake.writes().is_empty());
+}
+
+#[test]
+fn board_edit_is_not_reported_when_the_index_shows_other_settings() {
+    let (url, _fake) = start(Fake {
+        write: WriteMode::Drop,
+        ..Fake::with_boards(vec![roadmap()])
+    });
+    let dir = TempDir::new().expect("tempdir");
+
+    let (_, stderr, ok) = run(
+        &config(&url, &dir),
+        &["board", "edit", "mock", "3", "--name", "Renamed"],
+    );
+    assert!(!ok);
+    assert!(
+        stderr.contains(
+            r#"verification failed: the board index shows name "Roadmap" where the plan set "Renamed""#
+        ),
+        "{stderr}"
+    );
 }

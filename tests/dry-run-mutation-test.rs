@@ -132,7 +132,7 @@ fn get_body(path: &str) -> String {
             .to_string();
     }
     if p == "/boards/api/boards.json" {
-        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","can_manage":true,"can_archive":true,"columns":[{"id":1,"title":"Backlog","icon":null,"default_sort":"priority","tag_id":null,"tag_name":null,"move_to_category_id":null,"move_to_assigned":null,"move_to_status":null,"color":null}]}]}"#.to_string();
+        return r#"{"boards":[{"id":3,"name":"Roadmap","slug":"roadmap","category_ids":[],"tag_names":[],"card_style":"detailed","show_tags":true,"show_topic_thumbnail":false,"require_confirmation":true,"can_manage":true,"can_archive":true,"columns":[{"id":1,"title":"Backlog","icon":null,"default_sort":"priority","tag_id":null,"tag_name":null,"move_to_category_id":null,"move_to_assigned":null,"move_to_status":null,"color":null}]}]}"#.to_string();
     }
     if p == "/session/current.json" {
         return r#"{"current_user":{"id":1,"username":"system","admin":true}}"#.to_string();
@@ -215,6 +215,8 @@ fn handle(mut stream: TcpStream, log: &Arc<Mutex<Vec<String>>>) {
         r#"{"web_hook":{"id":999,"payload_url":"https://user:server-url-canary@example.test/hook","content_type":1,"active":true,"wildcard_web_hook":true,"secret":"server-secret-canary","verify_certificate":true,"last_delivery_status":3,"category_ids":[],"group_ids":[],"tags":[],"web_hook_event_types":[]}}"#.to_string()
     } else if method == "POST" && path == "/categories" {
         r#"{"category":{"id":999}}"#.to_string()
+    } else if method == "POST" && path.ends_with("/constraint-preview.json") {
+        r#"{"cards_to_remove":0}"#.to_string()
     } else {
         r#"{"success":"OK","id":999,"topic_id":999}"#.to_string()
     };
@@ -247,10 +249,24 @@ fn mutating(log: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
         .expect("mock log poisoned")
         .iter()
         .filter(|entry| {
-            entry.starts_with("POST ") || entry.starts_with("PUT ") || entry.starts_with("DELETE ")
+            (entry.starts_with("POST ") && !is_read_only_post(entry))
+                || entry.starts_with("PUT ")
+                || entry.starts_with("DELETE ")
         })
         .cloned()
         .collect()
+}
+
+/// The one POST a dry run may send, because Discourse serves it read-only:
+/// the Boards scope preview, a POST only because it takes a JSON body.
+/// `board edit` sends it to count the topic cards an update would remove.
+fn is_read_only_post(entry: &str) -> bool {
+    entry
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("POST /boards/api/boards/"))
+        .and_then(|rest| rest.strip_suffix("/constraint-preview.json"))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn run_dsc(args: &[&str], config: &Path) -> (String, bool) {
@@ -389,6 +405,23 @@ const CASES: &[Case] = &[
     ),
     ("board delete", &["board", "delete", "mock", "3"], true),
     ("board archive", &["board", "archive", "mock", "3"], true),
+    // Sends the read-only scope preview POST that `is_read_only_post` allows.
+    (
+        "board edit",
+        &[
+            "board",
+            "edit",
+            "mock",
+            "3",
+            "--name",
+            "Renamed",
+            "--category",
+            "4",
+            "--tag",
+            "alpha",
+        ],
+        true,
+    ),
     // The fixture board is open, so an unarchive is a no-op; its planned
     // request is covered in `tests/board-admin-test.rs`.
     (
@@ -890,6 +923,22 @@ fn dry_run_never_issues_a_mutating_request() {
         "explorer run --csv wrote {} during a dry run",
         csvout.display()
     );
+}
+
+#[test]
+fn only_the_board_scope_preview_is_a_read_only_post() {
+    assert!(is_read_only_post(
+        "POST /boards/api/boards/3/constraint-preview.json\n{}"
+    ));
+    for entry in [
+        "POST /boards/api/boards/3/archive.json\n{}",
+        "POST /boards/api/boards/3/constraint-preview.json.bak\n{}",
+        "POST /boards/api/boards//constraint-preview.json\n{}",
+        "POST /boards/api/boards/3/columns/constraint-preview.json\n{}",
+        "PUT /boards/api/boards/3/constraint-preview.json\n{}",
+    ] {
+        assert!(!is_read_only_post(entry), "{entry}");
+    }
 }
 
 #[test]

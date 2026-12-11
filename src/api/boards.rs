@@ -303,6 +303,21 @@ pub(crate) fn board_unarchive_path(board_id: i64) -> String {
     format!("/boards/api/boards/{board_id}/unarchive.json")
 }
 
+/// Path for previewing a board scope change.
+pub(crate) fn board_constraint_preview_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/constraint-preview.json")
+}
+
+/// Exact payload for a scope-change preview: the complete category and tag
+/// scope the board would have, at the top level and with tag names as
+/// strings. An omitted list means no constraint, not "unchanged".
+pub(crate) fn board_constraint_preview_payload(
+    category_ids: &[i64],
+    tag_names: &[String],
+) -> Value {
+    serde_json::json!({ "category_ids": category_ids, "tag_names": tag_names })
+}
+
 /// Path for moving one column a step along a board.
 pub(crate) fn board_move_column_path(board_id: i64) -> String {
     format!("/boards/api/boards/{board_id}/move-column.json")
@@ -421,7 +436,65 @@ impl DiscourseClient {
     }
 }
 
+/// A board update's response: the updated board, and how many topic cards
+/// Discourse removed because they fell outside the board's scope.
+#[derive(Debug, Clone)]
+pub struct BoardUpdate {
+    pub board: Board,
+    pub cards_removed: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct BoardUpdateEnvelope {
+    board: Board,
+    #[serde(default)]
+    cards_removed_count: u64,
+}
+
 impl DiscourseClient {
+    /// Change a board's settings. Discourse assigns only the keys sent under
+    /// `board`, then removes every topic card visible to the API user that
+    /// falls outside the board's scope, even when the scope did not change.
+    pub fn update_board(&self, board_id: i64, payload: &Value) -> Result<BoardUpdate> {
+        let path = board_path(board_id);
+        let response = self.send_retrying(|| Ok(self.put(&path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading board update response")?;
+        if !status.is_success() {
+            return Err(boards_http_error("update board", status, &text));
+        }
+        let envelope: BoardUpdateEnvelope =
+            serde_json::from_str(&text).context("parsing board update response")?;
+        Ok(BoardUpdate {
+            board: envelope.board,
+            cards_removed: envelope.cards_removed_count,
+        })
+    }
+
+    /// Count the topic cards visible to the API user that a board would lose
+    /// with the scope in `payload`. Discourse computes this with a read-only
+    /// query and writes nothing, although the endpoint is a POST.
+    pub fn preview_board_constraints(&self, board_id: i64, payload: &Value) -> Result<u64> {
+        let path = board_constraint_preview_path(board_id);
+        let response = self.send_retrying(|| Ok(self.post(&path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading board scope preview response")?;
+        if !status.is_success() {
+            return Err(boards_http_error("preview board scope", status, &text));
+        }
+        let body: Value =
+            serde_json::from_str(&text).context("parsing board scope preview response")?;
+        body.get("cards_to_remove")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                anyhow::anyhow!("board scope preview response has no cards_to_remove count")
+            })
+    }
+
     /// Archive one board. Discourse makes it read-only for everyone and adds an
     /// `-archived-YYYYMMDD` suffix to its slug; nothing is deleted.
     pub fn archive_board(&self, board_id: i64) -> Result<Board> {

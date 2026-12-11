@@ -1166,6 +1166,64 @@ pub enum BoardCommand {
         #[arg(long)]
         force: bool,
     },
+    /// Change a board's name, slug, scope or display settings, keeping the
+    /// rest. Discourse removes topic cards outside a board's scope on every
+    /// update: the plan previews how many, and removing any needs --yes.
+    #[command(after_help = "Examples:
+  dsc --dry-run board edit myforum 3 --category 12 --category 14
+  dsc board edit myforum 3 --name \"Roadmap 2027\" --card-style simple
+  dsc board edit myforum 3 --tag needs-review --show-tags true --yes
+  dsc board edit myforum 3 --clear-tags")]
+    Edit {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// New board name. The slug does not follow a rename.
+        #[arg(long)]
+        name: Option<String>,
+        /// New slug: lowercase letters, digits and hyphens.
+        #[arg(long)]
+        slug: Option<String>,
+        /// Category scope by ID; repeat for each. Replaces the current scope.
+        #[arg(
+            long = "category",
+            value_name = "CATEGORY_ID",
+            value_parser = clap::value_parser!(i64).range(1..),
+            conflicts_with = "clear_categories"
+        )]
+        categories: Vec<i64>,
+        /// Remove the category scope.
+        #[arg(long)]
+        clear_categories: bool,
+        /// Tag scope by exact, existing tag name; repeat for each. Replaces the
+        /// current scope.
+        #[arg(long = "tag", value_name = "TAG", conflicts_with = "clear_tags")]
+        tags: Vec<String>,
+        /// Remove the tag scope.
+        #[arg(long)]
+        clear_tags: bool,
+        /// How the board shows its cards.
+        #[arg(long, value_enum)]
+        card_style: Option<BoardCardStyle>,
+        /// Show tags on cards.
+        #[arg(long, value_name = "BOOL")]
+        show_tags: Option<bool>,
+        /// Show topic thumbnails on cards.
+        #[arg(long, value_name = "BOOL")]
+        show_thumbnails: Option<bool>,
+        /// Ask for confirmation before a card move changes its topic.
+        #[arg(long, value_name = "BOOL")]
+        require_confirmation: Option<bool>,
+        /// Confirm an update that removes topic cards, after reviewing the
+        /// --dry-run plan.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// Archive a board: it becomes read-only for everyone until unarchived,
     /// and its slug gains an -archived-YYYYMMDD suffix. Nothing is deleted.
     #[command(after_help = "Examples:
@@ -1348,6 +1406,24 @@ impl BoardColumnSort {
         match self {
             Self::Priority => "priority",
             Self::Recency => "recency",
+        }
+    }
+}
+
+/// How a board shows its cards.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardCardStyle {
+    /// Title, tags, assignee and activity.
+    Detailed,
+    /// Title only.
+    Simple,
+}
+
+impl BoardCardStyle {
+    pub fn as_api_value(self) -> &'static str {
+        match self {
+            Self::Detailed => "detailed",
+            Self::Simple => "simple",
         }
     }
 }
@@ -5029,10 +5105,25 @@ mod tests {
 
     #[test]
     fn board_ids_must_be_positive() {
-        for command in ["show", "pull"] {
+        for command in ["show", "pull", "edit", "archive", "unarchive", "delete"] {
             assert!(Cli::try_parse_from(["dsc", "board", command, "forum", "0"]).is_err());
             assert!(Cli::try_parse_from(["dsc", "board", command, "forum", "1"]).is_ok());
         }
+    }
+
+    #[test]
+    fn board_edit_cannot_both_set_and_clear_a_scope() {
+        for args in [
+            ["--category", "4", "--clear-categories"],
+            ["--tag", "alpha", "--clear-tags"],
+        ] {
+            let mut argv = vec!["dsc", "board", "edit", "forum", "3"];
+            argv.extend(args);
+            assert!(Cli::try_parse_from(argv).is_err(), "{args:?}");
+        }
+        assert!(
+            Cli::try_parse_from(["dsc", "board", "edit", "forum", "3", "--category", "0"]).is_err()
+        );
     }
 
     fn command_from(args: &[&str]) -> Commands {
@@ -5204,6 +5295,7 @@ mod tests {
             &["dsc", "board", "list", "forum"],
             &["dsc", "board", "delete", "forum", "3"],
             &["dsc", "board", "archive", "forum", "3"],
+            &["dsc", "board", "edit", "forum", "3", "--name", "Roadmap"],
             &["dsc", "board", "unarchive", "forum", "3"],
             &["dsc", "board", "column", "move", "forum", "3", "1", "left"],
             &["dsc", "board", "column", "delete", "forum", "3", "1"],

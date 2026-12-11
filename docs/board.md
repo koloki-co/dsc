@@ -43,6 +43,28 @@ dsc board scaffold myforum to-do
 dsc board scaffold myforum to-do --name "Sysadmin tasks"
 ```
 
+## Edit a board
+
+```text
+dsc board edit <discourse> <board-id> [--name <name>] [--slug <slug>]
+               [--category <id>]... [--clear-categories] [--tag <name>]... [--clear-tags]
+               [--card-style detailed|simple] [--show-tags <bool>] [--show-thumbnails <bool>]
+               [--require-confirmation <bool>] [--yes] [--format text|json|yaml] [--dry-run]
+```
+
+Changes a board's name, slug, scope or display settings and keeps everything else. `--category` and `--tag` are repeatable, and together they replace that part of the board's scope; `--clear-categories` and `--clear-tags` remove it. Renaming a board does not change its slug.
+
+Discourse removes every topic card that falls outside a board's scope whenever the board is updated, even when the scope did not change. So every plan asks Discourse's scope preview how many topic cards the update would remove, and a real run that would remove any needs `--yes`. Floater cards and the topics themselves are not changed. The preview is a POST that Discourse serves read-only, and the only request `--dry-run` sends that is not a GET.
+
+The plan reads the side-effect-free board index, shows each changed setting before and after, and sends only the changed keys. A setting the index does not report is refused rather than guessed. Tag names must match an existing tag exactly, because Discourse creates a tag it does not know. Categories must be visible to the API user, and a new slug must be lowercase letters, digits and single hyphens, not used by another board. The API user must be staff, because the board index hides tags a non-staff user cannot see. Success is reported only once a fresh index read shows every planned setting.
+
+```bash
+dsc --dry-run board edit myforum 3 --category 12 --category 14
+dsc board edit myforum 3 --name "Roadmap 2027" --card-style simple
+dsc board edit myforum 3 --tag needs-review --yes
+dsc board edit myforum 3 --clear-tags
+```
+
 ## Add a column
 
 ```text
