@@ -8,7 +8,8 @@ use crate::api::PostEditOptions;
 use crate::api::TopicResponse;
 use crate::cli::ListFormat;
 use crate::commands::common::{
-    emit_result, emit_with, ensure_api_credentials, not_found, read_path_or_stdin, select_discourse,
+    emit_result, emit_with, ensure_api_credentials, not_found, read_path_or_stdin,
+    render_form_fields, select_discourse,
 };
 use crate::config::Config;
 use crate::utils::{
@@ -866,10 +867,6 @@ pub fn topic_tags(
     let current = client.fetch_topic_tags(topic_id)?;
 
     if dry_run {
-        let form: Vec<String> = crate::api::topic_tags_payload(tags)
-            .iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect();
         println!(
             "[dry-run] {}: would set tags on topic {}: [{}] → [{}] (PUT /t/{}.json {})",
             discourse.name,
@@ -877,7 +874,7 @@ pub fn topic_tags(
             current.join(", "),
             tags.join(", "),
             topic_id,
-            form.join(" ")
+            render_form_fields(&crate::api::topic_tags_payload(tags))
         );
         return Ok(());
     }
