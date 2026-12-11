@@ -682,11 +682,19 @@ fn describe_access(grants: &[ResolvedGrant], api_username: Option<&str>) -> Stri
         ),
     ];
     parts.extend(grants.iter().map(|grant| {
+        // Discourse drops a direct grant to an owner, who has every permission.
+        let owner = grant.kind == "user"
+            && api_username.is_some_and(|name| name.eq_ignore_ascii_case(&grant.name));
         format!(
-            "{} ({}) {}",
+            "{} ({}) {}{}",
             grant.name,
             grant.kind,
-            grant.permission.as_str()
+            grant.permission.as_str(),
+            if owner {
+                " (Discourse drops this grant: the owner has every permission)"
+            } else {
+                ""
+            }
         )
     }));
     parts.join("; ")
@@ -929,6 +937,24 @@ columns:
             .expect_err("owner is not a grant permission")
             .to_string();
         assert!(error.contains("unknown variant `owner`"), "{error}");
+    }
+
+    #[test]
+    fn a_grant_to_the_api_user_is_marked_as_dropped() {
+        let grants = [ResolvedGrant {
+            kind: "user",
+            name: "Marcus".to_string(),
+            id: 1,
+            permission: BoardGrantPermission::View,
+        }];
+        let access = describe_access(&grants, Some("marcus"));
+        assert!(
+            access.contains(
+                "Marcus (user) view (Discourse drops this grant: the owner has every permission)"
+            ),
+            "{access}"
+        );
+        assert!(!describe_access(&grants, Some("system")).contains("drops"));
     }
 
     #[test]
