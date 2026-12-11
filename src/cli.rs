@@ -920,6 +920,12 @@ impl Commands {
             Commands::Board {
                 command: BoardCommand::Pull { .. },
             } => Some("dsc board pull"),
+            Commands::Board {
+                command:
+                    BoardCommand::Acl {
+                        command: BoardAclCommand::Show { .. },
+                    },
+            } => Some("dsc board acl show"),
             Commands::Completions { command, dir, .. } => match command {
                 Some(CompletionCommand::Install { .. }) => Some("dsc completions install"),
                 None if dir.is_some() => Some("dsc completions --dir"),
@@ -1296,6 +1302,14 @@ pub enum BoardCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
+    /// Read a board's access list.
+    #[command(after_help = "Examples:
+  dsc board acl show myforum 3
+  dsc board acl show myforum 3 --format yaml")]
+    Acl {
+        #[command(subcommand)]
+        command: BoardAclCommand,
+    },
     /// Manage the columns of an existing board.
     #[command(after_help = "Examples:
   dsc --dry-run board column create myforum 3 Review --tag needs-review
@@ -1304,6 +1318,27 @@ pub enum BoardCommand {
     Column {
         #[command(subcommand)]
         command: BoardColumnCommand,
+    },
+}
+
+#[derive(Subcommand)]
+#[command(next_display_order = None)]
+pub enum BoardAclCommand {
+    /// Show who can view, edit and manage a board, by group name and
+    /// username. Discourse reports this only through the board-detail GET,
+    /// which syncs topic cards and records a view, so this refuses --dry-run.
+    #[command(after_help = "Examples:
+  dsc board acl show myforum 3
+  dsc board acl show myforum 3 --format yaml")]
+    Show {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
     },
 }
 
@@ -5246,6 +5281,10 @@ mod tests {
                 "dsc explorer show --export",
             ),
             (&["dsc", "board", "show", "forum", "1"], "dsc board show"),
+            (
+                &["dsc", "board", "acl", "show", "forum", "1"],
+                "dsc board acl show",
+            ),
             (&["dsc", "board", "pull", "forum", "1"], "dsc board pull"),
         ];
 

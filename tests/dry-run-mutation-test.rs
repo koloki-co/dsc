@@ -373,6 +373,11 @@ const CASES: &[Case] = &[
     ("board show", &["board", "show", "mock", "3"], true),
     ("board pull", &["board", "pull", "mock", "3"], true),
     (
+        "board acl show",
+        &["board", "acl", "show", "mock", "3"],
+        true,
+    ),
+    (
         "board scaffold",
         &["board", "scaffold", "mock", "to-do"],
         true,

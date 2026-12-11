@@ -227,6 +227,23 @@ dsc board show myforum 3
 dsc board show myforum 3 --format yaml
 ```
 
+## Read a board's access list
+
+```text
+dsc board acl show <discourse> <board-id> [--format text|json|yaml]
+```
+
+Lists who can view, edit and manage a board, by group name and username: the admins group's `manage` row, which Discourse keeps on every board, the owners, and every grant. Discourse reports a board's access list only through the board-detail GET, which syncs topic cards and records a board view, so like `board show` this refuses `--dry-run`. Discourse reports the list only to a board's managers, and never for an archived board, so `dsc` checks the side-effect-free index first and refuses those cases before the detail GET.
+
+`--format yaml` or `json` also lists the grants under `grants`, in the `board.acl` shape that [`board create`](#create-a-board-from-a-file) reads, so a board's access can be copied into a definition. Owners and the admins row are left out, because Discourse sets them itself, and so is any group the API user cannot see by name.
+
+Changing an existing board's access list stays in the Discourse UI for now. Each change replaces the whole list, and Discourse cannot report the current list without side effects, so `dsc` could not show a complete plan for an edit under `--dry-run`.
+
+```bash
+dsc board acl show myforum 3
+dsc board acl show myforum 3 --format yaml
+```
+
 ## Snapshot a board
 
 ```text

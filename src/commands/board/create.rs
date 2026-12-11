@@ -7,9 +7,9 @@
 use super::column::{ColumnDefinition, board_column_update_payload};
 use super::settings::{BoardSettings, normalised, setting_changes};
 use super::{
-    BoardAction, BoardGrantPermission, BoardSnapshot, BoardSnapshotGrant, category_names,
-    describe_categories, refuse_taken_slug, require_categories, resolve_tag_in, titles_conflict,
-    validate_board_slug,
+    BoardAction, BoardGrantPermission, BoardSnapshot, BoardSnapshotGrant, UNLISTED_AUTO_GROUPS,
+    category_names, describe_categories, refuse_taken_slug, require_categories, resolve_tag_in,
+    titles_conflict, validate_board_slug,
 };
 use crate::api::{BOARDS_PATH, DiscourseClient};
 use crate::cli::ListFormat;
@@ -24,11 +24,6 @@ use std::path::Path;
 
 const CARD_STYLES: [&str; 2] = ["detailed", "simple"];
 const COLUMN_SORTS: [&str; 2] = ["priority", "recency"];
-
-/// Automatic groups that `/groups.json` does not list, by their fixed IDs in
-/// Discourse's `Group::AUTO_GROUPS` (`app/models/group.rb:108-120` at
-/// 567de4f). `everyone` is left out because Boards refuses any grant to it.
-const UNLISTED_AUTO_GROUPS: [(&str, i64); 2] = [("anonymous_users", 4), ("logged_in_users", 5)];
 
 /// One column as the definition asks for it.
 #[derive(Debug, Clone, PartialEq, Serialize)]

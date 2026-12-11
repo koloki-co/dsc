@@ -2027,6 +2027,13 @@ fn main() -> Result<()> {
                 format,
                 dry_run,
             ),
+            BoardCommand::Acl { command } => match command {
+                BoardAclCommand::Show {
+                    discourse,
+                    board_id,
+                    format,
+                } => commands::board::board_acl_show(&config, &discourse, board_id, format),
+            },
             BoardCommand::Column { command } => match command {
                 BoardColumnCommand::Create {
                     discourse,

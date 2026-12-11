@@ -49,6 +49,8 @@ struct Fake {
     /// Board and column keys a create silently ignores, as Discourse ignores
     /// a column colour.
     ignored_create_keys: Vec<&'static str>,
+    /// The access list the detail GET reports; the index never does.
+    acl: Value,
     /// Every request as `METHOD path`, with the body on following lines.
     requests: Vec<String>,
     detail_gets: usize,
@@ -248,11 +250,16 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
         ("GET", true, []) => (200, json!({ "boards": fake.boards }).to_string()),
         ("GET", true, [_]) => {
             fake.detail_gets += 1;
+            let acl = fake.acl.clone();
             match board_id.and_then(|id| fake.board(id)) {
-                Some(board) => (
-                    200,
-                    json!({ "board": board, "columns": board["columns"] }).to_string(),
-                ),
+                Some(board) => {
+                    let mut shown = board.clone();
+                    shown["acl"] = acl;
+                    (
+                        200,
+                        json!({ "board": shown, "columns": board["columns"] }).to_string(),
+                    )
+                }
                 None => (404, r#"{"errors":["not found"]}"#.to_string()),
             }
         }
@@ -1423,5 +1430,95 @@ fn board_create_grants_unlisted_automatic_groups_by_their_fixed_ids() {
             {"type": "group", "id": 5, "permission": "view"},
             {"type": "group", "id": 4, "permission": "view"},
         ])
+    );
+}
+
+fn roadmap_acl() -> Value {
+    json!([
+        {"type": "group", "id": 1, "permission": "manage", "mandatory": true, "display_name": "Admins"},
+        {"type": "user", "id": 1, "permission": "owner", "mandatory": false, "display_name": "Marcus", "username": "marcus"},
+        {"type": "group", "id": 41, "permission": "edit", "mandatory": false, "display_name": "Support Team"},
+        {"type": "group", "id": 5, "permission": "view", "mandatory": false, "display_name": "Logged in users"},
+        {"type": "group", "id": 77, "permission": "view", "mandatory": false, "display_name": "Hidden Group"},
+    ])
+}
+
+#[test]
+fn acl_show_names_each_row_and_lists_the_grants_a_definition_can_carry() {
+    let (url, fake) = start(Fake {
+        acl: roadmap_acl(),
+        ..Fake::with_boards(vec![roadmap()])
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    let (out, stderr, ok) = run(&config, &["board", "acl", "show", "mock", "3"]);
+    assert!(ok, "{stderr}");
+    let rows: Vec<Vec<&str>> = out
+        .lines()
+        .skip(1)
+        .take(5)
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert!(
+        out.starts_with("Access to board 'Roadmap' (id 3) on mock:\n"),
+        "{out}"
+    );
+    assert_eq!(rows[0], ["group", "admins", "manage", "(always)"]);
+    assert_eq!(rows[1], ["user", "marcus", "owner"]);
+    assert_eq!(rows[2], ["group", "support-team", "edit"]);
+    assert_eq!(rows[3], ["group", "logged_in_users", "view"]);
+    assert!(
+        out.contains("Hidden Group (id 77, name not visible)"),
+        "{out}"
+    );
+
+    let (out, stderr, ok) = run(
+        &config,
+        &["board", "acl", "show", "mock", "3", "--format", "json"],
+    );
+    assert!(ok, "{stderr}");
+    let result: Value = serde_json::from_str(&out).expect("json result");
+    assert_eq!(
+        result["grants"],
+        json!([
+            {"type": "Group", "name": "support-team", "permission": "edit"},
+            {"type": "Group", "name": "logged_in_users", "permission": "view"},
+        ]),
+        "owners, the mandatory row and unnamed groups are not grants"
+    );
+    assert_eq!(result["access"][4]["name"], Value::Null);
+    let fake = fake.lock().unwrap();
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    assert_eq!(fake.detail_gets, 2);
+}
+
+#[test]
+fn acl_show_refuses_before_the_detail_get_when_discourse_would_not_report_the_list() {
+    let mut archived = roadmap();
+    archived["archived"] = json!(true);
+    let mut unmanaged = roadmap();
+    unmanaged["id"] = json!(4);
+    unmanaged["slug"] = json!("other");
+    unmanaged["can_manage"] = json!(false);
+    let (url, fake) = start(Fake {
+        acl: roadmap_acl(),
+        ..Fake::with_boards(vec![archived, unmanaged])
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let config = config(&url, &dir);
+
+    for (board, error) in [
+        ("3", "unarchive board 'Roadmap' first"),
+        ("4", "only to its managers"),
+    ] {
+        let (_, stderr, ok) = run(&config, &["board", "acl", "show", "mock", board]);
+        assert!(!ok, "{board}");
+        assert!(stderr.contains(error), "{board}: {stderr}");
+    }
+    assert_eq!(
+        fake.lock().unwrap().detail_gets,
+        0,
+        "a refusal must not cost a card sync and a recorded view"
     );
 }

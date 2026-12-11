@@ -4,6 +4,7 @@
 
 //! `dsc board`: Discourse Boards, through the Boards plugin API.
 
+mod acl;
 mod column;
 mod create;
 mod edit;
@@ -13,6 +14,7 @@ mod scaffold;
 mod settings;
 mod snapshot;
 
+pub use acl::board_acl_show;
 pub use column::{
     ColumnTagEdit, board_column_create, board_column_delete, board_column_edit, board_column_move,
 };
@@ -91,6 +93,11 @@ fn ensure_board_manageable(board: &Board, discourse_name: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Automatic groups that `/groups.json` does not list, by their fixed IDs in
+/// Discourse's `Group::AUTO_GROUPS` (`app/models/group.rb:108-120` at
+/// 567de4f). `everyone` is left out because Boards refuses any grant to it.
+const UNLISTED_AUTO_GROUPS: [(&str, i64); 2] = [("anonymous_users", 4), ("logged_in_users", 5)];
 
 /// What a board command did, or would do under `--dry-run`. Serialized in
 /// lowercase as each result's `action`.
