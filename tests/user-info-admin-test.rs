@@ -141,7 +141,10 @@ fn admin_view_is_allowlisted_and_preserves_unknowns() {
 
     assert_eq!(
         *requests.lock().unwrap(),
-        vec!["GET /u/jane.json", "GET /admin/users/42.json"]
+        vec![
+            "GET /u/jane.json?skip_track_visit=true",
+            "GET /admin/users/42.json"
+        ]
     );
     assert_eq!(view["user_id"], 42);
     assert_eq!(view["username"], "Jane");
@@ -232,7 +235,7 @@ fn include_email_uses_audited_endpoint_and_drops_associated_accounts() {
     assert_eq!(
         *requests.lock().unwrap(),
         vec![
-            "GET /u/jane.json",
+            "GET /u/jane.json?skip_track_visit=true",
             "GET /admin/users/42.json",
             "GET /u/Jane/emails.json"
         ]
@@ -322,7 +325,10 @@ fn without_admin_the_public_contract_is_unchanged() {
         &["user", "info", "mock", "jane", "--format", "json"],
         &config,
     );
-    assert_eq!(*requests.lock().unwrap(), vec!["GET /u/jane.json"]);
+    assert_eq!(
+        *requests.lock().unwrap(),
+        vec!["GET /u/jane.json?skip_track_visit=true"]
+    );
     assert_eq!(view["id"], 42);
     assert!(view.get("account").is_none());
 }

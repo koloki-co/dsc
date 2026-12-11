@@ -112,9 +112,11 @@ impl DiscourseClient {
         Ok(users)
     }
 
-    /// Look up a user by username (public endpoint).
+    /// Look up a user by username (public endpoint). `skip_track_visit` stops
+    /// Discourse recording the lookup as a visit to the user's profile, which
+    /// it otherwise logs with the API user and its IP address.
     pub fn fetch_user_detail(&self, username: &str) -> Result<UserDetail> {
-        let path = format!("/u/{}.json", username);
+        let path = format!("/u/{username}.json?skip_track_visit=true");
         let response = self.get(&path)?;
         let status = response.status();
         let text = response

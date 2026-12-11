@@ -179,7 +179,8 @@ fn user_suspend_sends_the_exact_until_and_reason() {
 
     let seen = requests.lock().expect("request log");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path, "/u/troublemaker.json");
+    // The lookup must not count as a visit to the user's profile.
+    assert_eq!(seen[0].path, "/u/troublemaker.json?skip_track_visit=true");
     assert_eq!(seen[1].method, "PUT");
     assert_eq!(seen[1].path, "/admin/users/42/suspend.json");
     let form = decode_form(&seen[1].body);
