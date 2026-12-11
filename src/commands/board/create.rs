@@ -527,6 +527,15 @@ fn resolve_grants(
                     let user = client.fetch_user_detail(username).with_context(|| {
                         format!("looking up user '{username}' from the board's access list")
                     })?;
+                    // Discourse's access-list contract takes positive IDs only.
+                    if user.id <= 0 {
+                        bail!(
+                            "user '{}' (id {}) is a system or bot account, which a board's access \
+                             list cannot include",
+                            user.username,
+                            user.id
+                        );
+                    }
                     Ok(ResolvedGrant {
                         kind: "user",
                         name: user.username,

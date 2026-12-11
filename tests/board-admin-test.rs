@@ -62,7 +62,7 @@ impl Fake {
             tags: vec!["alpha", "beta"],
             categories: vec![(4, "General"), (9, "Staff")],
             groups: vec![(1, "admins"), (41, "support-team")],
-            users: vec![(7, "jane")],
+            users: vec![(7, "jane"), (-1212, "helper_bot")],
             staff: true,
             ..Self::default()
         }
@@ -1308,6 +1308,11 @@ fn board_create_refuses_what_it_cannot_resolve_exactly_before_any_write() {
             "username: jane",
             "username: ghost",
             "looking up user 'ghost'",
+        ),
+        (
+            "username: jane",
+            "username: helper_bot",
+            "user 'helper_bot' (id -1212) is a system or bot account",
         ),
     ] {
         assert_eq!(SUPPORT_DEFINITION.matches(old).count(), 1, "{old}");
