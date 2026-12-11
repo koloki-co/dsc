@@ -2027,6 +2027,12 @@ fn main() -> Result<()> {
                 format,
                 dry_run,
             ),
+            BoardCommand::Verify {
+                discourse,
+                board_id,
+                sync,
+                format,
+            } => commands::board::board_verify(&config, &discourse, board_id, sync, format),
             BoardCommand::Acl { command } => match command {
                 BoardAclCommand::Show {
                     discourse,

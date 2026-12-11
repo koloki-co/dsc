@@ -51,6 +51,8 @@ struct Fake {
     ignored_create_keys: Vec<&'static str>,
     /// The access list the detail GET reports; the index never does.
     acl: Value,
+    /// Each tag's topic list, served two topics to a page.
+    tag_topics: Vec<(&'static str, Vec<Value>)>,
     /// Every request as `METHOD path`, with the body on following lines.
     requests: Vec<String>,
     detail_gets: usize,
@@ -214,6 +216,23 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
                 .collect();
             return (200, json!({ "groups": groups }).to_string());
         }
+        ("GET", list) if list.starts_with("/tag/") => {
+            let name = list.trim_start_matches("/tag/").trim_end_matches(".json");
+            let page: usize = path
+                .split_once("?page=")
+                .and_then(|(_, page)| page.parse().ok())
+                .unwrap_or(0);
+            let Some((_, topics)) = fake.tag_topics.iter().find(|(tag, _)| *tag == name) else {
+                return (404, r#"{"errors":["not found"]}"#.to_string());
+            };
+            let shown: Vec<&Value> = topics.iter().skip(page * 2).take(2).collect();
+            let more =
+                (topics.len() > (page + 1) * 2).then(|| format!("/tag/{name}?page={}", page + 1));
+            return (
+                200,
+                json!({ "topic_list": { "topics": shown, "more_topics_url": more } }).to_string(),
+            );
+        }
         ("GET", user) if user.starts_with("/u/") => {
             let name = user.trim_start_matches("/u/").trim_end_matches(".json");
             return match fake
@@ -232,7 +251,12 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
             let categories: Vec<Value> = fake
                 .categories
                 .iter()
-                .map(|(id, name)| json!({ "id": id, "name": name, "slug": name.to_lowercase() }))
+                .map(|(id, name)| {
+                    json!({
+                        "id": id, "name": name, "slug": name.to_lowercase(),
+                        "topic_url": format!("/t/about-the-{}-category/{}", name.to_lowercase(), 1000 + id),
+                    })
+                })
                 .collect();
             return (
                 200,
@@ -1521,4 +1545,182 @@ fn acl_show_refuses_before_the_detail_get_when_discourse_would_not_report_the_li
         0,
         "a refusal must not cost a card sync and a recorded view"
     );
+}
+
+fn bound_column(id: i64, title: &str, tag_id: i64, tag_name: &str) -> Value {
+    let mut bound = column(id, title);
+    bound["tag_id"] = json!(tag_id);
+    bound["tag_name"] = json!(tag_name);
+    bound
+}
+
+fn listed(id: i64, category_id: i64, bumped_at: &str, tags: &[(i64, &str)]) -> Value {
+    json!({
+        "id": id, "category_id": category_id, "bumped_at": bumped_at,
+        "visible": true, "archetype": "regular",
+        "tags": tags.iter().map(|(id, name)| json!({"id": id, "name": name, "slug": name})).collect::<Vec<_>>(),
+    })
+}
+
+fn topic_card(id: i64, topic_id: i64) -> Value {
+    json!({ "id": id, "card_type": "topic", "topic_id": topic_id })
+}
+
+/// A board scoped to category 4: New is bound to alpha, Doing to beta, and
+/// Reference has no tag. The tag lists put 105, 101 and 102 in New, 105 and
+/// 104 in Doing; 103 is outside the category, and 1004 is General's About
+/// topic.
+fn workflow_fake(cards: [Vec<Value>; 3]) -> Fake {
+    let [new, doing, reference] = cards;
+    let mut board = roadmap();
+    board["category_ids"] = json!([4]);
+    let mut columns = [
+        bound_column(1, "New", 1, "alpha"),
+        bound_column(2, "Doing", 2, "beta"),
+        column(3, "Reference"),
+    ];
+    for (column, cards) in columns.iter_mut().zip([new, doing, reference]) {
+        column["cards"] = json!(cards);
+    }
+    board["columns"] = json!(columns);
+    Fake {
+        tag_topics: vec![
+            (
+                "alpha",
+                vec![
+                    listed(101, 4, "2026-12-03T10:00:00.000Z", &[(1, "alpha")]),
+                    listed(102, 4, "2026-12-02T10:00:00.000Z", &[(1, "alpha")]),
+                    listed(103, 9, "2026-12-09T10:00:00.000Z", &[(1, "alpha")]),
+                    listed(
+                        105,
+                        4,
+                        "2026-12-05T10:00:00.000Z",
+                        &[(1, "alpha"), (2, "beta")],
+                    ),
+                    listed(1004, 4, "2026-12-10T10:00:00.000Z", &[(1, "alpha")]),
+                ],
+            ),
+            (
+                "beta",
+                vec![
+                    listed(104, 4, "2026-12-04T10:00:00.000Z", &[(2, "beta")]),
+                    listed(
+                        105,
+                        4,
+                        "2026-12-05T10:00:00.000Z",
+                        &[(1, "alpha"), (2, "beta")],
+                    ),
+                ],
+            ),
+        ],
+        ..Fake::with_boards(vec![board])
+    }
+}
+
+#[test]
+fn verify_lists_the_cards_the_tag_lists_put_on_each_column_without_the_detail_get() {
+    let (url, fake) = start(workflow_fake([vec![], vec![], vec![]]));
+    let dir = TempDir::new().expect("tempdir");
+
+    let (out, stderr, ok) = run(&config(&url, &dir), &["board", "verify", "mock", "3"]);
+    assert!(ok, "{stderr}");
+    for line in [
+        "scope: categories General (4); tags none",
+        "  1. New [tag alpha]: 3 topic(s): 105, 101, 102",
+        "  2. Doing [tag beta]: 2 topic(s): 105, 104",
+        "  3. Reference: no tag, so Discourse places no cards here automatically",
+        "note: topic 105 has a card in New and Doing, because it carries each column's tag",
+        "note: --sync compares these with the board's cards",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+    let fake = fake.lock().unwrap();
+    assert_eq!(fake.detail_gets, 0, "the inventory must not sync cards");
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    assert!(
+        fake.requests
+            .iter()
+            .any(|request| request == "GET /tag/alpha.json?page=2"),
+        "every page of a tag list is read: {:?}",
+        fake.requests
+    );
+}
+
+#[test]
+fn verify_sync_passes_when_the_board_holds_exactly_the_expected_cards() {
+    let (url, fake) = start(workflow_fake([
+        vec![topic_card(1, 105), topic_card(2, 101), topic_card(3, 102)],
+        vec![topic_card(4, 105), topic_card(5, 104)],
+        vec![json!({ "id": 6, "card_type": "floater", "title": "Notes" })],
+    ]));
+    let dir = TempDir::new().expect("tempdir");
+
+    let (out, stderr, ok) = run(
+        &config(&url, &dir),
+        &["board", "verify", "mock", "3", "--sync"],
+    );
+    assert!(ok, "{stderr}");
+    for line in [
+        "after Discourse's card sync, against the tag topic lists",
+        "  1. New [tag alpha]: 3 expected, 3 on the board",
+        "  3. Reference: no tag; 0 topic card(s) placed by hand, 1 floater card(s)",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+    assert_eq!(fake.lock().unwrap().detail_gets, 1);
+}
+
+#[test]
+fn verify_sync_reports_missing_and_extra_cards_and_fails() {
+    let (url, _fake) = start(workflow_fake([
+        vec![topic_card(1, 105), topic_card(2, 101), topic_card(9, 999)],
+        vec![topic_card(4, 105), topic_card(5, 104)],
+        vec![topic_card(6, 104), topic_card(7, 555)],
+    ]));
+    let dir = TempDir::new().expect("tempdir");
+
+    let (out, stderr, ok) = run(
+        &config(&url, &dir),
+        &["board", "verify", "mock", "3", "--sync", "--format", "json"],
+    );
+    assert!(!ok);
+    assert!(
+        stderr.contains("board verify found 3 difference(s)"),
+        "{stderr}"
+    );
+    let result: Value = serde_json::from_str(&out).expect("the report prints before the error");
+    assert_eq!(result["columns"][0]["missing"], json!([102]));
+    assert_eq!(result["columns"][0]["extra"], json!([999]));
+    assert_eq!(
+        result["columns"][2]["extra"],
+        json!([104]),
+        "a hand-placed card for a topic that belongs in a tagged column would have been removed"
+    );
+    assert_eq!(result["columns"][2]["actual"], json!([104, 555]));
+}
+
+#[test]
+fn verify_refuses_an_archived_board_or_a_non_staff_api_user() {
+    let mut archived = workflow_fake([vec![], vec![], vec![]]);
+    archived.boards[0]["archived"] = json!(true);
+    let mut not_staff = workflow_fake([vec![], vec![], vec![]]);
+    not_staff.staff = false;
+
+    for (fake, error) in [
+        (
+            archived,
+            "Discourse no longer syncs an archived board's cards",
+        ),
+        (not_staff, "board verify needs a staff API user"),
+    ] {
+        let (url, fake) = start(fake);
+        let dir = TempDir::new().expect("tempdir");
+        let (_, stderr, ok) = run(
+            &config(&url, &dir),
+            &["board", "verify", "mock", "3", "--sync"],
+        );
+        assert!(!ok);
+        assert!(stderr.contains(error), "{error}: {stderr}");
+        assert_eq!(fake.lock().unwrap().detail_gets, 0);
+    }
 }

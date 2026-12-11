@@ -377,6 +377,12 @@ const CASES: &[Case] = &[
         &["board", "acl", "show", "mock", "3"],
         true,
     ),
+    // Without --sync, board verify only reads; --sync is refused.
+    (
+        "board verify",
+        &["board", "verify", "mock", "3", "--sync"],
+        true,
+    ),
     (
         "board scaffold",
         &["board", "scaffold", "mock", "to-do"],

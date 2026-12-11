@@ -13,6 +13,7 @@ mod render;
 mod scaffold;
 mod settings;
 mod snapshot;
+mod verify;
 
 pub use acl::board_acl_show;
 pub use column::{
@@ -26,6 +27,7 @@ pub use snapshot::{
     BoardGrantPermission, BoardSnapshot, BoardSnapshotAssignee, BoardSnapshotCard,
     BoardSnapshotColumn, BoardSnapshotDefinition, BoardSnapshotGrant, board_pull,
 };
+pub use verify::board_verify;
 
 use crate::api::{Board, CategoryInfo, DiscourseClient, TagInfo};
 use crate::cli::ListFormat;

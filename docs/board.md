@@ -244,6 +244,24 @@ dsc board acl show myforum 3
 dsc board acl show myforum 3 --format yaml
 ```
 
+## Verify a board's cards
+
+```text
+dsc board verify <discourse> <board-id> [--sync] [--format text|json|yaml]
+```
+
+Works out which topic cards Discourse places on each tag-bound column, choosing them from the tag topic lists the way Discourse's own card sync does. These are listed topics, other than private messages and categories' About topics, that carry the column's tag. If the board has a category scope, the topic must be in one of those categories exactly, not a subcategory; if it has a tag scope, the topic must carry one of those tags. Discourse places at most the 200 most recently bumped topics in a column, and `verify` says when a column has more. A topic that carries two columns' tags has a card in both. A column without a tag receives no cards automatically: untagged topics never flow into it.
+
+By default `board verify` only reads the side-effect-free board index, the category list and the tag topic lists, so it can check a migration's expected topic IDs before any card exists. `--sync` then opens the board as a person would: the board-detail GET runs Discourse's normal card sync and records a board view, so `--sync` refuses `--dry-run`. It compares the board's topic cards with the expected ones column by column, reports missing and extra topic IDs, and fails if there are any. A topic card placed by hand in a column without a tag is fine, unless its topic belongs in a tag-bound column, because the sync would have removed it. Floater cards are counted, not compared.
+
+The API user must be staff, because Discourse places cards regardless of who can see a topic. Topic lists are built for the API user, so a topic that user has muted, or one in a category or tag they have muted, is not listed; verify with an API user that mutes nothing, such as `system`.
+
+```bash
+dsc board verify myforum 3
+dsc board verify myforum 3 --sync
+dsc board verify myforum 3 --sync --format json
+```
+
 ## Snapshot a board
 
 ```text

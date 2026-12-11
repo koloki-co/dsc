@@ -926,6 +926,9 @@ impl Commands {
                         command: BoardAclCommand::Show { .. },
                     },
             } => Some("dsc board acl show"),
+            Commands::Board {
+                command: BoardCommand::Verify { sync: true, .. },
+            } => Some("dsc board verify --sync"),
             Commands::Completions { command, dir, .. } => match command {
                 Some(CompletionCommand::Install { .. }) => Some("dsc completions install"),
                 None if dir.is_some() => Some("dsc completions --dir"),
@@ -1298,6 +1301,28 @@ pub enum BoardCommand {
         /// Confirm the delete after reviewing the --dry-run plan.
         #[arg(long, short = 'y')]
         yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Check a board's topic cards against the tag topic lists Discourse
+    /// places them from. Read-only by default; --sync also runs Discourse's
+    /// normal card sync, as opening the board does, and compares the cards.
+    #[command(after_help = "Examples:
+  dsc board verify myforum 3
+  dsc board verify myforum 3 --sync
+  dsc board verify myforum 3 --sync --format json")]
+    Verify {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Open the board as a viewer would, which runs Discourse's card sync
+        /// and records a board view, then compare its cards and fail on any
+        /// difference. Refuses --dry-run.
+        #[arg(long)]
+        sync: bool,
         /// Output format.
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
@@ -5285,6 +5310,10 @@ mod tests {
                 &["dsc", "board", "acl", "show", "forum", "1"],
                 "dsc board acl show",
             ),
+            (
+                &["dsc", "board", "verify", "forum", "1", "--sync"],
+                "dsc board verify --sync",
+            ),
             (&["dsc", "board", "pull", "forum", "1"], "dsc board pull"),
         ];
 
@@ -5355,6 +5384,7 @@ mod tests {
             &["dsc", "board", "delete", "forum", "3"],
             &["dsc", "board", "archive", "forum", "3"],
             &["dsc", "board", "create", "forum", "board.yaml"],
+            &["dsc", "board", "verify", "forum", "3"],
             &["dsc", "board", "edit", "forum", "3", "--name", "Roadmap"],
             &["dsc", "board", "unarchive", "forum", "3"],
             &["dsc", "board", "column", "move", "forum", "3", "1", "left"],

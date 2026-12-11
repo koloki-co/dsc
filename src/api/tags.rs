@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use super::client::{DiscourseClient, ResponseBody};
+use super::client::{DiscourseClient, PageCursor, ResponseBody, json_page_path};
 use super::error::http_error;
 use super::models::deserialize_tag_names;
 use anyhow::{Context, Result};
@@ -337,5 +337,77 @@ mod tests {
 
         assert_eq!(missing.tags[0].description, None);
         assert_eq!(null.tags[0].description, Some(None));
+    }
+}
+
+/// One topic in a tag's topic list, with the fields Boards reads when it
+/// places topic cards.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TagListTopic {
+    pub id: i64,
+    #[serde(default)]
+    pub category_id: Option<i64>,
+    #[serde(default)]
+    pub bumped_at: Option<String>,
+    /// `false` for an unlisted topic.
+    #[serde(default)]
+    pub visible: Option<bool>,
+    #[serde(default)]
+    pub archetype: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<TopicListTag>,
+}
+
+/// A tag on a listed topic: `{id, name, slug}` in current Discourse, where
+/// the name can be a translation, or a bare name in older releases.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum TopicListTag {
+    Object { id: i64, name: String },
+    Name(String),
+}
+
+#[derive(Debug, Deserialize)]
+struct TagTopicListResponse {
+    topic_list: TagTopicList,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagTopicList {
+    #[serde(default)]
+    topics: Vec<TagListTopic>,
+    #[serde(default)]
+    more_topics_url: Option<String>,
+}
+
+impl DiscourseClient {
+    /// Every topic in one tag's topic list, following `more_topics_url`.
+    /// Discourse builds the list for the API user, so it leaves out topics
+    /// that user cannot see or has muted.
+    pub fn list_tag_topics(&self, tag_name: &str) -> Result<Vec<TagListTopic>> {
+        let mut cursor = PageCursor::new("tag topic list");
+        let mut next = Some(format!("/tag/{tag_name}.json"));
+        let mut seen = std::collections::HashSet::new();
+        let mut topics = Vec::new();
+        while let Some(raw_path) = next.take() {
+            let path = cursor.advance(&raw_path, json_page_path)?;
+            let response = self.get(&path)?;
+            let status = response.status();
+            let text = response
+                .text_capped()
+                .context("reading tag topic list response")?;
+            if !status.is_success() {
+                return Err(http_error("tag topic list request", status, &text));
+            }
+            let page: TagTopicListResponse =
+                serde_json::from_str(&text).context("parsing tag topic list response")?;
+            next = page.topic_list.more_topics_url;
+            for topic in page.topic_list.topics {
+                if seen.insert(topic.id) {
+                    topics.push(topic);
+                }
+            }
+        }
+        Ok(topics)
     }
 }
