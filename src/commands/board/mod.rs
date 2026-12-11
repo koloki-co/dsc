@@ -139,13 +139,7 @@ fn resolve_scope_tags(client: &DiscourseClient, names: &[String]) -> Result<Vec<
     let tags = client.list_tags()?;
     names
         .iter()
-        .map(|name| {
-            resolve_tag_in(
-                &tags,
-                name,
-                "a board scope that Discourse would complete with a new tag",
-            )
-        })
+        .map(|name| resolve_tag_in(&tags, name, "a new tag through the board's scope"))
         .collect()
 }
 
