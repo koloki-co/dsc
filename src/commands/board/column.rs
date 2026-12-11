@@ -1129,11 +1129,11 @@ fn emit_column_order_result(
             ),
             (BoardAction::Planned, direction) => {
                 let verb = match direction {
-                    Some(direction) => format!("move {column} {direction}"),
-                    None => format!("delete {column}"),
+                    Some(direction) => format!("move {column} {direction} on"),
+                    None => format!("delete {column} from"),
                 };
                 println!(
-                    "[dry-run] {verb} on board '{}' (id {}) on {}",
+                    "[dry-run] {verb} board '{}' (id {}) on {}",
                     result.board_name, result.board_id, result.discourse
                 );
                 println!("columns before: {}", order_titles(&result.columns_before));
