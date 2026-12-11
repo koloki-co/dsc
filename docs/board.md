@@ -1,6 +1,8 @@
 # dsc board
 
-Create standard empty boards, list, show, and snapshot Discourse Boards - the official kanban plugin (core, Business/Enterprise plans, shipped September 2026). `board scaffold` is deliberately create-only: it never adds cards, changes an existing board, or grants access beyond Discourse's normal creator and administrator access. However, Discourse's board-detail GET endpoint performs its own board maintenance: it can create or delete tag-driven topic cards and records one board-view event per user per day. Consequently, `dsc board show` and `dsc board pull` can change server state and refuse to run under global `--dry-run`. A guarded `board push` is a later phase.
+Manage Discourse Boards, the official kanban plugin (core, Business/Enterprise plans, shipped September 2026). `dsc board` creates boards from a bundled template or a definition file, changes their settings, moves, edits and deletes columns, archives and deletes boards, reads access lists, checks topic cards against the tags they come from, and lists, shows and snapshots boards. Every write plans from the side-effect-free board index, refuses what Discourse would reject with a bare error, honours `--dry-run`, and reports success only once a fresh index read shows the planned state.
+
+Discourse's board-detail GET performs its own board maintenance: it can create or delete tag-driven topic cards, and it records one board-view event per user per day. So `board show`, `board pull`, `board acl show` and `board verify --sync`, which need it, can change server state and refuse to run under global `--dry-run`. Card writes and a guarded `board push` are later phases.
 
 Boards live behind `/boards/api/*`, an undocumented plugin API. A 404 from any `dsc board` command can mean Boards is disabled, unlicensed on the current plan, unavailable on this Discourse version, or the board does not exist.
 

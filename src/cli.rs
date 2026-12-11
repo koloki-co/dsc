@@ -610,15 +610,17 @@ pub enum Commands {
         #[command(subcommand)]
         command: ExplorerCommand,
     },
-    /// Create, list, show, and snapshot Discourse Boards (core kanban plugin,
-    /// Business/Enterprise plans). Detail reads may trigger server-side sync.
+    /// Create, edit, archive and verify Discourse Boards (core kanban plugin,
+    /// Business/Enterprise plans), manage their columns, and list, show and
+    /// snapshot them. Detail reads may trigger server-side sync.
     #[command(after_help = "Examples:
   dsc board list myforum
-  dsc board templates
-  dsc --dry-run board scaffold myforum to-do
-  dsc board show myforum 3
-  dsc board pull myforum 3 board.yaml
-  dsc --dry-run board column create myforum 3 Review --tag needs-review")]
+  dsc --dry-run board create myforum support.yaml
+  dsc --dry-run board edit myforum 3 --category 12
+  dsc --dry-run board column move myforum 3 12 left
+  dsc board verify myforum 3
+  dsc board acl show myforum 3
+  dsc board pull myforum 3 board.yaml")]
     Board {
         #[command(subcommand)]
         command: BoardCommand,
