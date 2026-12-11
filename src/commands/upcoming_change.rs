@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::{DiscourseClient, UpcomingChange};
+use crate::api::{
+    DiscourseClient, UPCOMING_CHANGES_TOGGLE_PATH, UpcomingChange, upcoming_change_toggle_payload,
+};
 use crate::cli::ListFormat;
 use crate::commands::common::{emit_result, emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
@@ -114,10 +116,21 @@ pub fn upcoming_change_set(
             action_state(enable),
             before.value
         ),
-        "planned" => format!(
-            "{prefix}{}: would {action} {} (value:{} -> {enable}, enabled_for:{scope}) via PUT /admin/config/upcoming-changes/toggle.json",
-            discourse.name, setting_name, before.value
-        ),
+        "planned" => {
+            // State the exact request the apply path sends, built from the
+            // same payload helper, so the plan cannot drift from the wire.
+            let form: Vec<String> = upcoming_change_toggle_payload(setting_name, enable)
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect();
+            format!(
+                "{prefix}{}: would {action} {} (value:{} -> {enable}, enabled_for:{scope}) via PUT {UPCOMING_CHANGES_TOGGLE_PATH} {}",
+                discourse.name,
+                setting_name,
+                before.value,
+                form.join(" ")
+            )
+        }
         _ => format!(
             "{}: {action}d {} (value:{} -> {}, enabled_for:{scope})",
             discourse.name, setting_name, before.value, after.value

@@ -384,6 +384,35 @@ fn status_topic_json(topic_id: u64, closed: bool) -> String {
     )
 }
 
+/// `upcoming-change enable|disable` fixture: `(setting, starting value,
+/// depends_on_met)`. The list a re-read returns reports the value a real
+/// `PUT /admin/config/upcoming-changes/toggle.json` last set
+/// (`Recorder::upcoming_enabled`), so the real run's post-write verification
+/// can pass, while the dry-run - which sends no PUT - always plans from the
+/// frozen starting values. The third change has unmet dependencies and must be
+/// refused by both phases.
+const UPCOMING_CHANGES: &[(&str, bool, bool)] = &[
+    ("enable_generated_llms_txt", false, true),
+    ("enable_simplified_category_creation", true, true),
+    ("enable_experimental_dependent_widget", false, false),
+];
+
+fn upcoming_changes_json(overrides: &BTreeMap<String, bool>) -> String {
+    let changes: Vec<serde_json::Value> = UPCOMING_CHANGES
+        .iter()
+        .map(|&(setting, start, deps_met)| {
+            serde_json::json!({
+                "setting": setting,
+                "value": overrides.get(setting).copied().unwrap_or(start),
+                "depends_on_met": deps_met,
+                "depends_on": if deps_met { serde_json::json!([]) } else { serde_json::json!(["enable_generated_llms_txt"]) },
+                "upcoming_change": {"status": "beta", "enabled_for": "everyone"},
+            })
+        })
+        .collect();
+    serde_json::json!({ "upcoming_changes": changes }).to_string()
+}
+
 /// Frozen permalinks, as `GET /admin/permalinks.json` always returns them
 /// (newest first, bare array). Permalink 12 redirects to an external URL;
 /// permalink 11 owns `t/kept/35`, the path an update must not move onto.
@@ -426,6 +455,9 @@ struct Recorder {
     topic_closed: BTreeMap<u64, bool>,
     /// The tag list a real `topic tags` run last sent for topic 909.
     topic_tags: Option<Vec<String>>,
+    /// The value a real `upcoming-change enable|disable` run last set, per
+    /// setting name.
+    upcoming_enabled: BTreeMap<String, bool>,
 }
 
 fn start_mock(recorder: Arc<Mutex<Recorder>>) -> String {
@@ -789,6 +821,30 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
                 .topic_closed
                 .insert(topic_id, form_field(&body, "enabled") == "true");
         }
+        recorder
+            .puts
+            .push((format!("PUT {path}"), fields.join("&")));
+        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+    } else if method == "GET" && path == "/admin/config/upcoming-changes.json" {
+        let overrides = recorder
+            .lock()
+            .expect("recorder lock")
+            .upcoming_enabled
+            .clone();
+        ("HTTP/1.1 200 OK", upcoming_changes_json(&overrides))
+    } else if method == "PUT" && path == "/admin/config/upcoming-changes/toggle.json" {
+        // `upcoming-change enable|disable`: recorded as `PUT <path> -> <every
+        // sent form key=value, in wire order>`, so a dropped, extra or
+        // reordered field fails the comparison as well as a wrong value.
+        let fields: Vec<String> = decoded_form_fields(&body)
+            .into_iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
+        let mut recorder = recorder.lock().expect("recorder lock");
+        recorder.upcoming_enabled.insert(
+            form_field(&body, "setting_name"),
+            form_field(&body, "enabled") == "true",
+        );
         recorder
             .puts
             .push((format!("PUT {path}"), fields.join("&")));
@@ -2747,5 +2803,159 @@ fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "no-ops and conflicts must send no mutating request"
+    );
+}
+
+/// Parse `dsc upcoming-change enable|disable`'s `[dry-run] <forum>: would
+/// <enable|disable> <setting> (value:<v> -> <t>, enabled_for:<scope>) via PUT
+/// <path> <k=v> <k=v>` line into `PUT <path> -> <k=v&k=v, in printed order>`,
+/// matching how the mock records the real run's toggle form body.
+fn parse_upcoming_change_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter(|line| line.contains(": would enable ") || line.contains(": would disable "))
+        .filter_map(|line| {
+            let (_, request) = line.trim_end().rsplit_once(" via PUT ")?;
+            let mut parts = request.split(' ');
+            let path = parts.next()?;
+            let fields: Vec<&str> = parts.collect();
+            Some((format!("PUT {path}"), fields.join("&")))
+        })
+        .collect()
+}
+
+#[test]
+fn upcoming_change_enable_and_disable_dry_run_plans_match_the_real_runs_against_the_same_frozen_state()
+ {
+    for (verb, setting, from, to) in [
+        ("enable", "enable_generated_llms_txt", "false", "true"),
+        (
+            "disable",
+            "enable_simplified_category_creation",
+            "true",
+            "false",
+        ),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+
+        let dry_run = run_dsc(
+            &["--dry-run", "upcoming-change", verb, "mock", setting],
+            &config_path,
+        );
+        let dry_stdout = String::from_utf8_lossy(&dry_run.stdout);
+        assert!(
+            dry_stdout.contains(&format!("(value:{from} -> {to}, enabled_for:everyone)")),
+            "the plan must name the frozen current value and the target: {dry_stdout}"
+        );
+
+        // The plan's stated request must be exactly the one PUT the real run
+        // sends: the setting name and the explicit target state, in wire
+        // order, with no relative toggle and no extra field.
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &["--dry-run", "upcoming-change", verb, "mock", setting],
+            &["upcoming-change", verb, "mock", setting],
+            parse_upcoming_change_planned_changes,
+            &BTreeMap::from([(
+                "PUT /admin/config/upcoming-changes/toggle.json".to_string(),
+                format!("setting_name={setting}&enabled={to}"),
+            )]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `upcoming-change {verb}` run must send exactly one PUT"
+        );
+    }
+}
+
+#[test]
+fn upcoming_change_no_op_and_unmet_dependency_refusal_plan_and_send_nothing() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // Already in the target state: a no-op in both phases, with no planned
+    // request line and no PUT.
+    for args in [
+        &[
+            "--dry-run",
+            "upcoming-change",
+            "disable",
+            "mock",
+            "enable_generated_llms_txt",
+        ][..],
+        &[
+            "upcoming-change",
+            "disable",
+            "mock",
+            "enable_generated_llms_txt",
+        ][..],
+        &[
+            "--dry-run",
+            "upcoming-change",
+            "enable",
+            "mock",
+            "enable_simplified_category_creation",
+        ][..],
+        &[
+            "upcoming-change",
+            "enable",
+            "mock",
+            "enable_simplified_category_creation",
+        ][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            parse_upcoming_change_planned_changes(&stdout).is_empty(),
+            "{args:?} must not plan a toggle: {stdout}"
+        );
+        assert!(stdout.contains("no change"), "{args:?}: {stdout}");
+    }
+
+    // Unmet dependencies: refused by the dry-run and the real run alike, so a
+    // reviewed plan never promises a request the real run would not send.
+    for args in [
+        &[
+            "--dry-run",
+            "upcoming-change",
+            "enable",
+            "mock",
+            "enable_experimental_dependent_widget",
+        ][..],
+        &[
+            "upcoming-change",
+            "enable",
+            "mock",
+            "enable_experimental_dependent_widget",
+        ][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(!output.status.success(), "{args:?} must be refused");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("dependencies are not met"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            parse_upcoming_change_planned_changes(&String::from_utf8_lossy(&output.stdout))
+                .is_empty(),
+            "{args:?} must not plan a toggle"
+        );
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "a no-op or refused toggle must receive no request"
     );
 }

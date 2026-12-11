@@ -70,7 +70,10 @@ pub use tags::TagGroupInfo;
 pub use tags::TagInfo;
 pub use tags::{rename_tag_payload, topic_tags_payload};
 pub use topics::{DeletedTopicSummary, PmTopicSummary, PostEditOptions, PostInfo};
-pub use upcoming_changes::{UpcomingChange, UpcomingChangeDetail};
+pub use upcoming_changes::{
+    UPCOMING_CHANGES_TOGGLE_PATH, UpcomingChange, UpcomingChangeDetail,
+    upcoming_change_toggle_payload,
+};
 pub use uploads::UploadInfo;
 pub use user_actions::UserAction;
 pub use users::{UserDetail, UserSummary};
