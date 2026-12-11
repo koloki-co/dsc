@@ -109,6 +109,10 @@ pub struct CategoryInfo {
     pub subcategory_list: Vec<CategoryInfo>,
     #[serde(default)]
     pub parent_category_id: Option<u64>,
+    /// The category's About topic, as `/t/<slug>/<id>`. Read for `board
+    /// verify`, which needs the topic's ID; not part of any command's output.
+    #[serde(default, skip_serializing)]
+    pub topic_url: Option<String>,
 }
 
 /// One group's permission on a category, as returned in `group_permissions`.

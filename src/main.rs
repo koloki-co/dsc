@@ -1940,6 +1940,19 @@ fn main() -> Result<()> {
                 format,
                 dry_run,
             ),
+            BoardCommand::Create {
+                discourse,
+                local_path,
+                skip_cards,
+                format,
+            } => commands::board::board_create(
+                &config,
+                &discourse,
+                &local_path,
+                skip_cards,
+                format,
+                dry_run,
+            ),
             BoardCommand::List { discourse, format } => {
                 commands::board::board_list(&config, &discourse, format)
             }
@@ -1954,6 +1967,79 @@ fn main() -> Result<()> {
                 local_path,
                 force,
             } => commands::board::board_pull(&config, &discourse, board_id, &local_path, force),
+            BoardCommand::Delete {
+                discourse,
+                board_id,
+                yes,
+                format,
+            } => commands::board::board_delete(&config, &discourse, board_id, yes, format, dry_run),
+            BoardCommand::Edit {
+                discourse,
+                board_id,
+                name,
+                slug,
+                categories,
+                clear_categories,
+                tags,
+                clear_tags,
+                card_style,
+                show_tags,
+                show_thumbnails,
+                require_confirmation,
+                yes,
+                format,
+            } => commands::board::board_edit(
+                &config,
+                &discourse,
+                board_id,
+                commands::board::BoardEditRequest {
+                    name,
+                    slug,
+                    category_ids: commands::board::BoardEditRequest::scope(
+                        categories,
+                        clear_categories,
+                    ),
+                    tag_names: commands::board::BoardEditRequest::scope(tags, clear_tags),
+                    card_style,
+                    show_tags,
+                    show_topic_thumbnail: show_thumbnails,
+                    require_confirmation,
+                },
+                yes,
+                format,
+                dry_run,
+            ),
+            BoardCommand::Archive {
+                discourse,
+                board_id,
+                format,
+            } => commands::board::board_archive(&config, &discourse, board_id, format, dry_run),
+            BoardCommand::Unarchive {
+                discourse,
+                board_id,
+                slug,
+                format,
+            } => commands::board::board_unarchive(
+                &config,
+                &discourse,
+                board_id,
+                slug.as_deref(),
+                format,
+                dry_run,
+            ),
+            BoardCommand::Verify {
+                discourse,
+                board_id,
+                sync,
+                format,
+            } => commands::board::board_verify(&config, &discourse, board_id, sync, format),
+            BoardCommand::Acl { command } => match command {
+                BoardAclCommand::Show {
+                    discourse,
+                    board_id,
+                    format,
+                } => commands::board::board_acl_show(&config, &discourse, board_id, format),
+            },
             BoardCommand::Column { command } => match command {
                 BoardColumnCommand::Create {
                     discourse,
@@ -1991,6 +2077,24 @@ fn main() -> Result<()> {
                     sort,
                     format,
                     dry_run,
+                ),
+                BoardColumnCommand::Move {
+                    discourse,
+                    board_id,
+                    column_id,
+                    direction,
+                    format,
+                } => commands::board::board_column_move(
+                    &config, &discourse, board_id, column_id, direction, format, dry_run,
+                ),
+                BoardColumnCommand::Delete {
+                    discourse,
+                    board_id,
+                    column_id,
+                    yes,
+                    format,
+                } => commands::board::board_column_delete(
+                    &config, &discourse, board_id, column_id, yes, format, dry_run,
                 ),
             },
         },

@@ -46,6 +46,14 @@ fn dry_run_unsafe_commands_short_circuit_before_config_resolution() {
             vec!["--dry-run", "board", "pull", "example", "1"],
         ),
         (
+            "board acl show",
+            vec!["--dry-run", "board", "acl", "show", "example", "1"],
+        ),
+        (
+            "board verify --sync",
+            vec!["--dry-run", "board", "verify", "example", "1", "--sync"],
+        ),
+        (
             "theme update",
             vec!["--dry-run", "theme", "update", "example", "1"],
         ),

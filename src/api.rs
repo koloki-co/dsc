@@ -41,12 +41,14 @@ pub use ai::{
     AiSpamConfig, AiToggle,
 };
 pub use api_keys::{ApiKeySummary, CreatedApiKey};
+pub(crate) use boards::{
+    BOARDS_PATH, board_archive_path, board_column_create_payload, board_column_path,
+    board_columns_path, board_constraint_preview_payload, board_create_payload,
+    board_move_column_path, board_move_column_payload, board_path, board_unarchive_path,
+};
 pub use boards::{
     Board, BoardAssignee, BoardCard, BoardCardTag, BoardCardTopic, BoardColumn, BoardDetail,
-    BoardUserRef,
-};
-pub(crate) use boards::{
-    board_column_create_payload, board_column_path, board_columns_path, board_create_payload,
+    BoardOwner, BoardUpdate, BoardUserRef,
 };
 pub use client::{DiscourseClient, VersionInfo};
 pub use explorer::{
@@ -67,7 +69,7 @@ pub use search::SearchHit;
 pub use settings::SiteSettingDetail;
 pub use staff_action_logs::{StaffActionLog, StaffActionLogFilter, StaffLogLinkage, StaffLogUser};
 pub use tags::TagGroupInfo;
-pub use tags::TagInfo;
+pub use tags::{TagInfo, TagListTopic, TopicListTag};
 pub use tags::{rename_tag_payload, topic_tags_payload};
 pub use topics::{DeletedTopicSummary, PmTopicSummary, PostEditOptions, PostInfo};
 pub use upcoming_changes::{

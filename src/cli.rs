@@ -610,15 +610,17 @@ pub enum Commands {
         #[command(subcommand)]
         command: ExplorerCommand,
     },
-    /// Create, list, show, and snapshot Discourse Boards (core kanban plugin,
-    /// Business/Enterprise plans). Detail reads may trigger server-side sync.
+    /// Create, edit, archive and verify Discourse Boards (core kanban plugin,
+    /// Business/Enterprise plans), manage their columns, and list, show and
+    /// snapshot them. Detail reads may trigger server-side sync.
     #[command(after_help = "Examples:
   dsc board list myforum
-  dsc board templates
-  dsc --dry-run board scaffold myforum to-do
-  dsc board show myforum 3
-  dsc board pull myforum 3 board.yaml
-  dsc --dry-run board column create myforum 3 Review --tag needs-review")]
+  dsc --dry-run board create myforum support.yaml
+  dsc --dry-run board edit myforum 3 --category 12
+  dsc --dry-run board column move myforum 3 12 left
+  dsc board verify myforum 3
+  dsc board acl show myforum 3
+  dsc board pull myforum 3 board.yaml")]
     Board {
         #[command(subcommand)]
         command: BoardCommand,
@@ -920,6 +922,15 @@ impl Commands {
             Commands::Board {
                 command: BoardCommand::Pull { .. },
             } => Some("dsc board pull"),
+            Commands::Board {
+                command:
+                    BoardCommand::Acl {
+                        command: BoardAclCommand::Show { .. },
+                    },
+            } => Some("dsc board acl show"),
+            Commands::Board {
+                command: BoardCommand::Verify { sync: true, .. },
+            } => Some("dsc board verify --sync"),
             Commands::Completions { command, dir, .. } => match command {
                 Some(CompletionCommand::Install { .. }) => Some("dsc completions install"),
                 None if dir.is_some() => Some("dsc completions --dir"),
@@ -1118,6 +1129,26 @@ pub enum BoardCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
+    /// Create a board from a definition file: a `board pull` snapshot, or a
+    /// file written to its schema, with named access grants. A taken slug is
+    /// refused, so an existing board is never changed.
+    #[command(after_help = "Examples:
+  dsc --dry-run board create myforum support.yaml
+  dsc board create myforum support.yaml
+  dsc board create myforum roadmap-snapshot.yaml --skip-cards")]
+    Create {
+        /// Discourse name.
+        discourse: String,
+        /// Board definition file: YAML, or JSON by its extension.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
+        local_path: PathBuf,
+        /// Leave out the cards in the file, which create cannot copy.
+        #[arg(long)]
+        skip_cards: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
     /// List boards accessible to the configured API user.
     #[command(visible_alias = "ls")]
     #[command(after_help = "Examples:
@@ -1166,6 +1197,146 @@ pub enum BoardCommand {
         #[arg(long)]
         force: bool,
     },
+    /// Change a board's name, slug, scope or display settings, keeping the
+    /// rest. Discourse removes topic cards outside a board's scope on every
+    /// update: the plan previews how many, and removing any needs --yes.
+    #[command(after_help = "Examples:
+  dsc --dry-run board edit myforum 3 --category 12 --category 14
+  dsc board edit myforum 3 --name \"Roadmap 2027\" --card-style simple
+  dsc board edit myforum 3 --tag needs-review --show-tags true --yes
+  dsc board edit myforum 3 --clear-tags")]
+    Edit {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// New board name. The slug does not follow a rename.
+        #[arg(long)]
+        name: Option<String>,
+        /// New slug: lowercase letters, digits and hyphens.
+        #[arg(long)]
+        slug: Option<String>,
+        /// Category scope by ID; repeat for each. Replaces the current scope.
+        #[arg(
+            long = "category",
+            value_name = "CATEGORY_ID",
+            value_parser = clap::value_parser!(i64).range(1..),
+            conflicts_with = "clear_categories"
+        )]
+        categories: Vec<i64>,
+        /// Remove the category scope.
+        #[arg(long)]
+        clear_categories: bool,
+        /// Tag scope by exact, existing tag name; repeat for each. Replaces the
+        /// current scope.
+        #[arg(long = "tag", value_name = "TAG", conflicts_with = "clear_tags")]
+        tags: Vec<String>,
+        /// Remove the tag scope.
+        #[arg(long)]
+        clear_tags: bool,
+        /// How the board shows its cards.
+        #[arg(long, value_enum)]
+        card_style: Option<BoardCardStyle>,
+        /// Show tags on cards.
+        #[arg(long, value_name = "BOOL")]
+        show_tags: Option<bool>,
+        /// Show topic thumbnails on cards.
+        #[arg(long, value_name = "BOOL")]
+        show_thumbnails: Option<bool>,
+        /// Ask for confirmation before a card move changes its topic.
+        #[arg(long, value_name = "BOOL")]
+        require_confirmation: Option<bool>,
+        /// Confirm an update that removes topic cards, after reviewing the
+        /// --dry-run plan.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Archive a board: it becomes read-only for everyone until unarchived,
+    /// and its slug gains an -archived-YYYYMMDD suffix. Nothing is deleted.
+    #[command(after_help = "Examples:
+  dsc --dry-run board archive myforum 3
+  dsc board archive myforum 3")]
+    Archive {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Unarchive a board, restoring its original slug, or --slug when another
+    /// board has taken the original.
+    #[command(after_help = "Examples:
+  dsc --dry-run board unarchive myforum 3
+  dsc board unarchive myforum 3 --slug roadmap-2027")]
+    Unarchive {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// New slug, needed when another board now uses the original one.
+        #[arg(long)]
+        slug: Option<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Delete a board with every column and card on it. Topics behind topic
+    /// cards are not changed. Needs --yes; plan it with --dry-run first.
+    #[command(visible_alias = "rm")]
+    #[command(after_help = "Examples:
+  dsc --dry-run board delete myforum 3
+  dsc board delete myforum 3 --yes")]
+    Delete {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Confirm the delete after reviewing the --dry-run plan.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Check a board's topic cards against the tag topic lists Discourse
+    /// places them from. Read-only by default; --sync also runs Discourse's
+    /// normal card sync, as opening the board does, and compares the cards.
+    #[command(after_help = "Examples:
+  dsc board verify myforum 3
+  dsc board verify myforum 3 --sync
+  dsc board verify myforum 3 --sync --format json")]
+    Verify {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Open the board as a viewer would, which runs Discourse's card sync
+        /// and records a board view, then compare its cards and fail on any
+        /// difference. Refuses --dry-run.
+        #[arg(long)]
+        sync: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Read a board's access list.
+    #[command(after_help = "Examples:
+  dsc board acl show myforum 3
+  dsc board acl show myforum 3 --format yaml")]
+    Acl {
+        #[command(subcommand)]
+        command: BoardAclCommand,
+    },
     /// Manage the columns of an existing board.
     #[command(after_help = "Examples:
   dsc --dry-run board column create myforum 3 Review --tag needs-review
@@ -1174,6 +1345,27 @@ pub enum BoardCommand {
     Column {
         #[command(subcommand)]
         command: BoardColumnCommand,
+    },
+}
+
+#[derive(Subcommand)]
+#[command(next_display_order = None)]
+pub enum BoardAclCommand {
+    /// Show who can view, edit and manage a board, by group name and
+    /// username. Discourse reports this only through the board-detail GET,
+    /// which syncs topic cards and records a view, so this refuses --dry-run.
+    #[command(after_help = "Examples:
+  dsc board acl show myforum 3
+  dsc board acl show myforum 3 --format yaml")]
+    Show {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
     },
 }
 
@@ -1237,6 +1429,49 @@ pub enum BoardColumnCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
+    /// Move one column a step left or right. Plans from the side-effect-free
+    /// board index and verifies the new order before succeeding.
+    #[command(after_help = "Examples:
+  dsc --dry-run board column move myforum 3 12 left
+  dsc board column move myforum 3 12 right --format json")]
+    Move {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Column ID, from `dsc board list <discourse> --format json`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        column_id: i64,
+        /// Which way to move the column, one place.
+        #[arg(value_enum)]
+        direction: BoardColumnDirection,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+    /// Delete one column and its cards. Topics behind topic cards are not
+    /// changed. Needs --yes; plan it with --dry-run first.
+    #[command(visible_alias = "rm")]
+    #[command(after_help = "Examples:
+  dsc --dry-run board column delete myforum 3 12
+  dsc board column delete myforum 3 12 --yes")]
+    Delete {
+        /// Discourse name.
+        discourse: String,
+        /// Board ID, from `dsc board list`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        board_id: i64,
+        /// Column ID, from `dsc board list <discourse> --format json`.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        column_id: i64,
+        /// Confirm the delete after reviewing the --dry-run plan.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
 }
 
 /// Card sort order for a board column.
@@ -1253,6 +1488,51 @@ impl BoardColumnSort {
         match self {
             Self::Priority => "priority",
             Self::Recency => "recency",
+        }
+    }
+}
+
+/// How a board shows its cards.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardCardStyle {
+    /// Title, tags, assignee and activity.
+    Detailed,
+    /// Title only.
+    Simple,
+}
+
+impl BoardCardStyle {
+    pub fn as_api_value(self) -> &'static str {
+        match self {
+            Self::Detailed => "detailed",
+            Self::Simple => "simple",
+        }
+    }
+}
+
+/// Which way to move a board column, one step at a time.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardColumnDirection {
+    /// One place towards the start of the board.
+    Left,
+    /// One place towards the end of the board.
+    Right,
+}
+
+impl BoardColumnDirection {
+    /// The Boards API's `direction`: `-1` for left, `1` for right.
+    pub fn as_api_value(self) -> i8 {
+        match self {
+            Self::Left => -1,
+            Self::Right => 1,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
         }
     }
 }
@@ -4907,10 +5187,25 @@ mod tests {
 
     #[test]
     fn board_ids_must_be_positive() {
-        for command in ["show", "pull"] {
+        for command in ["show", "pull", "edit", "archive", "unarchive", "delete"] {
             assert!(Cli::try_parse_from(["dsc", "board", command, "forum", "0"]).is_err());
             assert!(Cli::try_parse_from(["dsc", "board", command, "forum", "1"]).is_ok());
         }
+    }
+
+    #[test]
+    fn board_edit_cannot_both_set_and_clear_a_scope() {
+        for args in [
+            ["--category", "4", "--clear-categories"],
+            ["--tag", "alpha", "--clear-tags"],
+        ] {
+            let mut argv = vec!["dsc", "board", "edit", "forum", "3"];
+            argv.extend(args);
+            assert!(Cli::try_parse_from(argv).is_err(), "{args:?}");
+        }
+        assert!(
+            Cli::try_parse_from(["dsc", "board", "edit", "forum", "3", "--category", "0"]).is_err()
+        );
     }
 
     fn command_from(args: &[&str]) -> Commands {
@@ -5013,6 +5308,14 @@ mod tests {
                 "dsc explorer show --export",
             ),
             (&["dsc", "board", "show", "forum", "1"], "dsc board show"),
+            (
+                &["dsc", "board", "acl", "show", "forum", "1"],
+                "dsc board acl show",
+            ),
+            (
+                &["dsc", "board", "verify", "forum", "1", "--sync"],
+                "dsc board verify --sync",
+            ),
             (&["dsc", "board", "pull", "forum", "1"], "dsc board pull"),
         ];
 
@@ -5080,6 +5383,14 @@ mod tests {
             &["dsc", "explorer", "show", "forum", "1"],
             &["dsc", "explorer", "run", "forum", "1"],
             &["dsc", "board", "list", "forum"],
+            &["dsc", "board", "delete", "forum", "3"],
+            &["dsc", "board", "archive", "forum", "3"],
+            &["dsc", "board", "create", "forum", "board.yaml"],
+            &["dsc", "board", "verify", "forum", "3"],
+            &["dsc", "board", "edit", "forum", "3", "--name", "Roadmap"],
+            &["dsc", "board", "unarchive", "forum", "3"],
+            &["dsc", "board", "column", "move", "forum", "3", "1", "left"],
+            &["dsc", "board", "column", "delete", "forum", "3", "1"],
             &[
                 "dsc",
                 "webhook",

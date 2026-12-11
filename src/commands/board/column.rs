@@ -2,247 +2,21 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::{
-    Board, BoardAssignee, BoardCard, BoardColumn, BoardDetail, DiscourseClient,
-    board_column_create_payload, board_column_path, board_columns_path, board_create_payload,
+//! `board column create`, `edit`, `move` and `delete`.
+
+use super::{
+    BoardAction, ResolvedTag, board_column_titles, ensure_board_manageable, find_indexed_board,
+    resolve_tag_exactly, titles_conflict,
 };
-use crate::cli::{BoardColumnSort, ListFormat};
-use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
+use crate::api::{
+    Board, BoardColumn, DiscourseClient, board_column_create_payload, board_column_path,
+    board_columns_path, board_move_column_path, board_move_column_payload,
+};
+use crate::cli::{BoardColumnDirection, BoardColumnSort, ListFormat};
+use crate::commands::common::{emit_with, ensure_api_credentials, require_yes, select_discourse};
 use crate::config::Config;
-use crate::utils::{atomic_write, ensure_output_available, is_json_path, slugify};
 use anyhow::{Context, Result, anyhow, bail};
-use serde::{Deserialize, Serialize};
-use std::path::Path;
-
-/// A bundled, create-only board layout. Templates are deliberately code-owned
-/// in this first phase: no local file is interpreted as a board mutation.
-#[derive(Debug, Clone, Serialize)]
-pub struct BoardTemplate {
-    pub name: &'static str,
-    pub default_name: &'static str,
-    pub columns: &'static [&'static str],
-}
-
-const BOARD_TEMPLATES: &[BoardTemplate] = &[BoardTemplate {
-    name: "to-do",
-    default_name: "To-do",
-    columns: &["Ideas", "Backlog", "In progress", "Completed", "Reference"],
-}];
-
-#[derive(Debug, Serialize)]
-struct BoardScaffoldResult {
-    discourse: String,
-    template: String,
-    name: String,
-    slug: String,
-    columns: Vec<String>,
-    /// `planned`, `created`, or `unchanged`.
-    action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    board_id: Option<i64>,
-    /// The exact JSON body for the sole mutating request, when creating.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    request: Option<serde_json::Value>,
-}
-
-/// List bundled board templates without loading configuration or contacting a
-/// forum.
-pub fn board_templates(format: ListFormat) -> Result<()> {
-    emit_with(format, &BOARD_TEMPLATES, || {
-        for template in BOARD_TEMPLATES {
-            println!(
-                "{} (default board: {})",
-                template.name, template.default_name
-            );
-            for column in template.columns {
-                println!("  - {column}");
-            }
-        }
-        Ok(())
-    })
-}
-
-/// Create one empty board from a bundled template. Existing boards are never
-/// adopted or updated: a matching layout is a no-op and every collision is an
-/// error requiring operator review.
-pub fn board_scaffold(
-    config: &Config,
-    discourse_name: &str,
-    template_name: &str,
-    supplied_name: Option<&str>,
-    format: ListFormat,
-    dry_run: bool,
-) -> Result<()> {
-    let template = find_template(template_name)?;
-    let name = supplied_name.unwrap_or(template.default_name).trim();
-    if name.is_empty() {
-        bail!("board name must not be empty");
-    }
-    let slug = slugify(name);
-    let columns = template
-        .columns
-        .iter()
-        .map(|title| (*title).to_string())
-        .collect::<Vec<_>>();
-
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-    let boards = client.list_boards()?;
-    let matching = boards
-        .iter()
-        .filter(|board| board.slug.as_deref() == Some(slug.as_str()))
-        .collect::<Vec<_>>();
-    if matching.len() > 1 {
-        bail!(
-            "multiple accessible boards use slug '{slug}'; review them manually before scaffolding"
-        );
-    }
-    if let Some(board) = matching.first() {
-        if board.name == name && board_column_titles(board) == columns {
-            return emit_scaffold_result(
-                format,
-                BoardScaffoldResult {
-                    discourse: discourse.name.clone(),
-                    template: template.name.to_string(),
-                    name: name.to_string(),
-                    slug,
-                    columns,
-                    action: "unchanged".to_string(),
-                    board_id: Some(board.id),
-                    request: None,
-                },
-                dry_run,
-            );
-        }
-        bail!(
-            "board slug '{slug}' already belongs to '{}' with a different layout; choose --name or review it manually",
-            board.name
-        );
-    }
-
-    let planned = BoardScaffoldResult {
-        discourse: discourse.name.clone(),
-        template: template.name.to_string(),
-        name: name.to_string(),
-        slug: slug.clone(),
-        columns: columns.clone(),
-        action: "planned".to_string(),
-        board_id: None,
-        request: Some(board_create_payload(name, &slug, &columns)),
-    };
-    if dry_run {
-        return emit_scaffold_result(format, planned, true);
-    }
-
-    let created = client.create_board(name, &slug, &columns)?;
-    verify_created_board(&created, name, &slug, &columns, "create response")?;
-    let verified = client.list_boards()?;
-    let matching = verified
-        .iter()
-        .filter(|board| board.slug.as_deref() == Some(slug.as_str()))
-        .collect::<Vec<_>>();
-    if matching.len() != 1 {
-        bail!(
-            "board scaffold verification failed: expected exactly one board with slug '{slug}' in the board index, found {}",
-            matching.len()
-        );
-    }
-    verify_created_board(matching[0], name, &slug, &columns, "board index")?;
-    emit_scaffold_result(
-        format,
-        BoardScaffoldResult {
-            action: "created".to_string(),
-            board_id: Some(created.id),
-            ..planned
-        },
-        false,
-    )
-}
-
-fn find_template(name: &str) -> Result<&'static BoardTemplate> {
-    BOARD_TEMPLATES
-        .iter()
-        .find(|template| template.name == name)
-        .ok_or_else(|| {
-            anyhow!(
-                "unknown board template '{name}'; available templates: {}",
-                BOARD_TEMPLATES
-                    .iter()
-                    .map(|template| template.name)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })
-}
-
-fn board_column_titles(board: &Board) -> Vec<String> {
-    board
-        .columns
-        .iter()
-        .map(|column| column.title.clone())
-        .collect()
-}
-
-fn verify_created_board(
-    board: &Board,
-    name: &str,
-    slug: &str,
-    columns: &[String],
-    source: &str,
-) -> Result<()> {
-    if board.name != name
-        || board.slug.as_deref() != Some(slug)
-        || board_column_titles(board) != columns
-    {
-        bail!(
-            "board scaffold verification failed in {source}: expected '{}' ({slug}) with columns [{}]",
-            name,
-            columns.join(", ")
-        );
-    }
-    Ok(())
-}
-
-fn emit_scaffold_result(
-    format: ListFormat,
-    result: BoardScaffoldResult,
-    dry_run: bool,
-) -> Result<()> {
-    emit_with(format, &result, || {
-        if dry_run && result.action == "planned" {
-            println!(
-                "[dry-run] scaffold board '{}' on {}",
-                result.name, result.discourse
-            );
-            println!("template: {}", result.template);
-            println!("slug: {}", result.slug);
-            println!("access: restricted (creator and mandatory administrators only)");
-            println!("columns: {}", result.columns.join(" -> "));
-            let request = serde_json::to_string(
-                result
-                    .request
-                    .as_ref()
-                    .expect("planned scaffold must include its request"),
-            )
-            .context("serializing board scaffold plan")?;
-            println!("+ POST /boards/api/boards.json {request}");
-        } else if result.action == "unchanged" {
-            println!(
-                "Board '{}' already matches the {} template; no changes made.",
-                result.name, result.template
-            );
-        } else {
-            println!(
-                "Created board '{}' from the {} template (id {}).",
-                result.name,
-                result.template,
-                result.board_id.unwrap_or_default()
-            );
-        }
-        Ok(())
-    })
-}
+use serde::Serialize;
 
 // ─── Column create ──────────────────────────────────────────────────────────
 
@@ -260,8 +34,7 @@ struct BoardColumnCreateResult {
     /// `None` leaves the sort order to the server default.
     #[serde(skip_serializing_if = "Option::is_none")]
     default_sort: Option<String>,
-    /// `planned`, `created`, or `unchanged`.
-    action: String,
+    action: BoardAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     column_id: Option<i64>,
     /// Column titles in board order before the write.
@@ -273,12 +46,6 @@ struct BoardColumnCreateResult {
     request_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<serde_json::Value>,
-}
-
-/// A tag resolved exactly against the tags visible to the API user.
-struct ResolvedTag {
-    id: u64,
-    name: String,
 }
 
 /// Append one column to an existing board.
@@ -314,13 +81,14 @@ pub fn board_column_create(
     let client = DiscourseClient::new(discourse)?;
 
     let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    ensure_board_manageable(&board, &discourse.name)?;
     let resolved = match tag {
         Some(name) => Some(resolve_tag_exactly(&client, name)?),
         None => None,
     };
     let columns_before = board_column_titles(&board);
 
-    let result = |action: &str, column_id: Option<i64>, columns_after: Vec<String>| {
+    let result = |action: BoardAction, column_id: Option<i64>, columns_after: Vec<String>| {
         BoardColumnCreateResult {
             discourse: discourse.name.clone(),
             board_id,
@@ -329,7 +97,7 @@ pub fn board_column_create(
             tag_name: resolved.as_ref().map(|tag| tag.name.clone()),
             tag_id: resolved.as_ref().map(|tag| tag.id),
             default_sort: default_sort.map(str::to_string),
-            action: action.to_string(),
+            action,
             column_id,
             columns_before: columns_before.clone(),
             columns_after,
@@ -343,7 +111,12 @@ pub fn board_column_create(
     {
         return emit_column_create_result(
             format,
-            result("unchanged", Some(existing.id), columns_before.clone()),
+            result(
+                BoardAction::Unchanged,
+                Some(existing.id),
+                columns_before.clone(),
+            ),
+            dry_run,
         );
     }
     if let Some(tag) = &resolved {
@@ -361,10 +134,10 @@ pub fn board_column_create(
     let planned = BoardColumnCreateResult {
         request_path: Some(path.clone()),
         request: Some(payload.clone()),
-        ..result("planned", None, planned_order)
+        ..result(BoardAction::Planned, None, planned_order)
     };
     if dry_run {
-        return emit_column_create_result(format, planned);
+        return emit_column_create_result(format, planned, dry_run);
     }
 
     let created = client
@@ -418,64 +191,13 @@ pub fn board_column_create(
     emit_column_create_result(
         format,
         BoardColumnCreateResult {
-            action: "created".to_string(),
+            action: BoardAction::Created,
             column_id: Some(created.id),
             columns_after: board_column_titles(&refreshed),
             ..planned
         },
+        false,
     )
-}
-
-fn find_indexed_board(boards: &[Board], board_id: i64) -> Result<Board> {
-    boards
-        .iter()
-        .find(|board| board.id == board_id)
-        .cloned()
-        .ok_or_else(|| {
-            anyhow!("board {board_id} is not in the board index visible to the API user; check `dsc board list`")
-        })
-}
-
-/// Resolve a tag name to exactly one tag visible to the API user. A missing,
-/// case-variant or ambiguous match is refused: it must never degrade into an
-/// unbound column or a newly created tag.
-fn resolve_tag_exactly(client: &DiscourseClient, name: &str) -> Result<ResolvedTag> {
-    let tags = client.list_tags()?;
-    let exact = tags
-        .iter()
-        .filter(|tag| tag.text == name)
-        .collect::<Vec<_>>();
-    match exact.as_slice() {
-        [tag] => Ok(ResolvedTag {
-            id: tag.id,
-            name: tag.text.clone(),
-        }),
-        [] => {
-            let near = tags
-                .iter()
-                .filter(|tag| tag.text.eq_ignore_ascii_case(name))
-                .map(|tag| tag.text.as_str())
-                .collect::<Vec<_>>();
-            let hint = if near.is_empty() {
-                String::new()
-            } else {
-                format!(" (case-different matches: {})", near.join(", "))
-            };
-            bail!(
-                "tag '{name}' is not in the tag list visible to the API user{hint}; refusing to \
-                 create an unbound column or a replacement tag. Check the tag exists and the API \
-                 user can see it"
-            )
-        }
-        _ => bail!(
-            "tag name '{name}' matches {} tags; refusing an ambiguous binding",
-            exact.len()
-        ),
-    }
-}
-
-fn titles_conflict(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 /// Whether an indexed column's binding is exactly the requested one. `None`
@@ -582,15 +304,20 @@ fn verify_created_column(
     Ok(())
 }
 
-fn emit_column_create_result(format: ListFormat, result: BoardColumnCreateResult) -> Result<()> {
+fn emit_column_create_result(
+    format: ListFormat,
+    result: BoardColumnCreateResult,
+    dry_run: bool,
+) -> Result<()> {
+    let prefix = if dry_run { "[dry-run] " } else { "" };
     emit_with(format, &result, || {
         let tag = match (&result.tag_name, result.tag_id) {
             (Some(name), Some(id)) => format!("{name} (id {id})"),
             _ => "none".to_string(),
         };
         let sort = result.default_sort.as_deref().unwrap_or("server default");
-        match result.action.as_str() {
-            "planned" => {
+        match result.action {
+            BoardAction::Planned => {
                 println!(
                     "[dry-run] create column '{}' on board '{}' (id {}) on {}",
                     result.title, result.board_name, result.board_id, result.discourse
@@ -616,8 +343,8 @@ fn emit_column_create_result(format: ListFormat, result: BoardColumnCreateResult
                     );
                 }
             }
-            "unchanged" => println!(
-                "Column '{}' (id {}) already exists on board '{}' with this definition; no changes made.",
+            BoardAction::Unchanged => println!(
+                "{prefix}Column '{}' (id {}) already exists on board '{}' with this definition; no changes made.",
                 result.title,
                 result.column_id.unwrap_or_default(),
                 result.board_name
@@ -656,22 +383,22 @@ const COLUMN_MUTABLE_KEYS: &[&str] = &[
 /// The complete mutable definition of one column. Fields `dsc` does not edit
 /// are kept as the index reported them, so they round-trip unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-struct ColumnDefinition {
-    title: String,
-    icon: serde_json::Value,
-    default_sort: String,
-    tag_name: Option<String>,
-    tag_id: Option<i64>,
-    move_to_category_id: serde_json::Value,
-    move_to_assigned: serde_json::Value,
-    move_to_status: serde_json::Value,
-    color: serde_json::Value,
+pub(super) struct ColumnDefinition {
+    pub(super) title: String,
+    pub(super) icon: serde_json::Value,
+    pub(super) default_sort: String,
+    pub(super) tag_name: Option<String>,
+    pub(super) tag_id: Option<i64>,
+    pub(super) move_to_category_id: serde_json::Value,
+    pub(super) move_to_assigned: serde_json::Value,
+    pub(super) move_to_status: serde_json::Value,
+    pub(super) color: serde_json::Value,
 }
 
 impl ColumnDefinition {
     /// Read a definition from one raw index column, refusing anything the
     /// index does not report reliably.
-    fn from_index(column: &serde_json::Value) -> Result<Self> {
+    pub(super) fn from_index(column: &serde_json::Value) -> Result<Self> {
         let id = column.get("id").and_then(serde_json::Value::as_i64);
         let label = id.map_or_else(|| "?".to_string(), |id| id.to_string());
         let missing = COLUMN_MUTABLE_KEYS
@@ -820,7 +547,7 @@ impl Serialize for ColumnField {
 /// Exact whole-object payload for a column update. Shared by planning and
 /// application so dry-run cannot describe a different request from the live
 /// path.
-fn board_column_update_payload(column: &ColumnDefinition) -> serde_json::Value {
+pub(super) fn board_column_update_payload(column: &ColumnDefinition) -> serde_json::Value {
     serde_json::json!({
         "column": {
             "title": column.title,
@@ -861,8 +588,7 @@ struct BoardColumnEditResult {
     board_id: i64,
     board_name: String,
     column_id: i64,
-    /// `planned`, `updated`, or `unchanged`.
-    action: String,
+    action: BoardAction,
     /// Mutable fields whose value changes.
     changed: Vec<ColumnField>,
     before: ColumnDefinition,
@@ -921,6 +647,7 @@ pub fn board_column_edit(
             anyhow!("board {board_id} is not in the board index visible to the API user; check `dsc board list`")
         })?;
     let board: Board = serde_json::from_value(raw_board.clone()).context("parsing board index")?;
+    ensure_board_manageable(&board, &discourse.name)?;
     let raw_column = raw_board
         .get("columns")
         .and_then(serde_json::Value::as_array)
@@ -987,7 +714,7 @@ pub fn board_column_edit(
         board_id,
         board_name: board.name.clone(),
         column_id,
-        action: "unchanged".to_string(),
+        action: BoardAction::Unchanged,
         changed: changed.clone(),
         before: before.clone(),
         after: after.clone(),
@@ -995,19 +722,19 @@ pub fn board_column_edit(
         request: None,
     };
     if changed.is_empty() {
-        return emit_column_edit_result(format, result);
+        return emit_column_edit_result(format, result, dry_run);
     }
 
     let path = board_column_path(board_id, column_id);
     let payload = board_column_update_payload(&after);
     let planned = BoardColumnEditResult {
-        action: "planned".to_string(),
+        action: BoardAction::Planned,
         request_path: Some(path),
         request: Some(payload.clone()),
         ..result
     };
     if dry_run {
-        return emit_column_edit_result(format, planned);
+        return emit_column_edit_result(format, planned, dry_run);
     }
 
     let updated = client
@@ -1063,10 +790,11 @@ pub fn board_column_edit(
     emit_column_edit_result(
         format,
         BoardColumnEditResult {
-            action: "updated".to_string(),
+            action: BoardAction::Updated,
             after: actual,
             ..planned
         },
+        false,
     )
 }
 
@@ -1085,16 +813,21 @@ fn display_tag(column: &ColumnDefinition) -> String {
     }
 }
 
-fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) -> Result<()> {
+fn emit_column_edit_result(
+    format: ListFormat,
+    result: BoardColumnEditResult,
+    dry_run: bool,
+) -> Result<()> {
+    let prefix = if dry_run { "[dry-run] " } else { "" };
     emit_with(format, &result, || {
         let tag_changed = result.changed.contains(&ColumnField::Tag);
-        match result.action.as_str() {
-            "unchanged" => println!(
-                "Column '{}' (id {}) on board '{}' already has this definition; no changes made.",
+        match result.action {
+            BoardAction::Unchanged => println!(
+                "{prefix}Column '{}' (id {}) on board '{}' already has this definition; no changes made.",
                 result.before.title, result.column_id, result.board_name
             ),
             action => {
-                if action == "planned" {
+                if action == BoardAction::Planned {
                     println!(
                         "[dry-run] edit column '{}' (id {}) on board '{}' (id {}) on {}",
                         result.before.title,
@@ -1117,7 +850,7 @@ fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) ->
                         field.display(&result.after)
                     );
                 }
-                if action == "planned" {
+                if action == BoardAction::Planned {
                     let request = serde_json::to_string(
                         result
                             .request
@@ -1142,359 +875,307 @@ fn emit_column_edit_result(format: ListFormat, result: BoardColumnEditResult) ->
     })
 }
 
-/// List every board accessible to the configured API user.
-pub fn board_list(config: &Config, discourse_name: &str, format: ListFormat) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
+// ─── Column move and delete ─────────────────────────────────────────────────
 
-    let mut boards = client.list_boards()?;
-    boards.sort_by(|a, b| a.name.cmp(&b.name));
-
-    emit_with(format, &boards, || {
-        print_board_list(&boards);
-        Ok(())
-    })
+/// One column in board order, as a plan shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ColumnRef {
+    id: i64,
+    title: String,
 }
 
-/// Show one board's full definition: metadata, columns, and cards.
-pub fn board_show(
-    config: &Config,
-    discourse_name: &str,
-    board_id: i64,
-    format: ListFormat,
-) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    let detail = client.show_board(board_id)?;
-    emit_with(format, &detail, || {
-        print_board_detail(&detail);
-        Ok(())
-    })
-}
-
-// ─── Pull (snapshot) ────────────────────────────────────────────────────────
-
-/// On-disk board snapshot (schema version 1). API response models are kept out
-/// of this schema so response-only and newly introduced fields cannot silently
-/// become future `push` input.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct BoardSnapshot {
-    pub version: u32,
-    /// Informational origin of the snapshot. It is deliberately not a guard:
-    /// later board sync may intentionally copy reviewed snapshots cross-site.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<crate::utils::SnapshotProvenance>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub board_id: Option<i64>,
-    pub board_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discourse_version: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pulled_at: Option<String>,
-    pub board: BoardSnapshotDefinition,
-    #[serde(default)]
-    pub columns: Vec<BoardSnapshotColumn>,
-}
-
-/// Mutable board fields retained in a snapshot. ACL-derived and runtime-only
-/// fields are intentionally excluded until ACL management has a defined schema.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct BoardSnapshotDefinition {
-    pub name: String,
-    pub slug: Option<String>,
-    #[serde(default)]
-    pub category_ids: Vec<i64>,
-    #[serde(default)]
-    pub tag_names: Vec<String>,
-    pub require_confirmation: bool,
-    pub show_tags: bool,
-    pub card_style: Option<String>,
-    pub show_topic_thumbnail: bool,
-}
-
-/// One column in snapshot list order. The server's opaque `position` is not
-/// persisted; a future push must express reordering through relative moves.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct BoardSnapshotColumn {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<i64>,
-    pub title: String,
-    pub icon: Option<String>,
-    pub default_sort: Option<String>,
-    pub tag_name: Option<String>,
-    pub move_to_category_id: Option<i64>,
-    pub move_to_assigned: Option<String>,
-    pub move_to_status: Option<String>,
-    pub color: Option<String>,
-    #[serde(default)]
-    pub cards: Vec<BoardSnapshotCard>,
-}
-
-/// One card in snapshot list order. Topic response metadata and timestamps are
-/// deliberately excluded; topic cards are represented by `topic_id` only.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct BoardSnapshotCard {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<i64>,
-    pub card_type: String,
-    pub title: Option<String>,
-    pub notes: Option<String>,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    pub topic_id: Option<i64>,
-    pub assigned_to: Option<BoardSnapshotAssignee>,
-}
-
-/// Assignment target retained without conflating users and groups that happen
-/// to have the same name.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(tag = "type", deny_unknown_fields)]
-pub enum BoardSnapshotAssignee {
-    User { username: String },
-    Group { name: String },
-}
-
-/// Snapshot a board to a local YAML/JSON file.
-pub fn board_pull(
-    config: &Config,
-    discourse_name: &str,
-    board_id: i64,
-    local_path: &Path,
-    force: bool,
-) -> Result<()> {
-    // Avoid invoking Discourse's side-effectful detail GET when the local
-    // operation is already known to be invalid.
-    ensure_output_available(local_path, force)?;
-
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    let detail = client.show_board(board_id)?;
-    let discourse_version = client.fetch_version().ok().flatten();
-    let pulled_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-
-    let mut category_ids = detail.board.category_ids.clone();
-    category_ids.sort_unstable();
-    let mut tag_names = detail.board.tag_names.clone();
-    tag_names.sort();
-
-    let board = BoardSnapshotDefinition {
-        name: detail.board.name.clone(),
-        slug: detail.board.slug.clone(),
-        category_ids,
-        tag_names,
-        require_confirmation: detail.board.require_confirmation,
-        show_tags: detail.board.show_tags,
-        card_style: detail.board.card_style.clone(),
-        show_topic_thumbnail: detail.board.show_topic_thumbnail,
-    };
-    let columns = detail
+fn column_order(board: &Board) -> Vec<ColumnRef> {
+    board
         .columns
-        .into_iter()
-        .map(|column| {
-            let mut cards = column.cards;
-            cards.sort_by_key(|card| (card.position.unwrap_or(i64::MAX), card.id));
-            BoardSnapshotColumn {
-                id: Some(column.id),
-                title: column.title,
-                icon: column.icon,
-                default_sort: column.default_sort,
-                tag_name: column.tag_name,
-                move_to_category_id: column.move_to_category_id,
-                move_to_assigned: column.move_to_assigned,
-                move_to_status: column.move_to_status,
-                color: column.color,
-                cards: cards
-                    .into_iter()
-                    .map(|card| {
-                        let mut tags = card
-                            .tags
-                            .into_iter()
-                            .map(|tag| tag.name)
-                            .collect::<Vec<_>>();
-                        tags.sort();
-                        BoardSnapshotCard {
-                            id: Some(card.id),
-                            card_type: card.card_type,
-                            title: card.title,
-                            notes: card.notes,
-                            tags,
-                            topic_id: card.topic_id,
-                            assigned_to: card.assigned_to.map(|assignee| match assignee {
-                                BoardAssignee::User { username, .. } => {
-                                    BoardSnapshotAssignee::User { username }
-                                }
-                                BoardAssignee::Group { name, .. } => {
-                                    BoardSnapshotAssignee::Group { name }
-                                }
-                            }),
-                        }
-                    })
-                    .collect(),
-            }
+        .iter()
+        .map(|column| ColumnRef {
+            id: column.id,
+            title: column.title.clone(),
         })
-        .collect();
-
-    let snapshot = BoardSnapshot {
-        version: 1,
-        provenance: Some(crate::utils::snapshot_provenance(&discourse.baseurl)),
-        board_id: Some(detail.board.id),
-        board_name: detail.board.name,
-        discourse_version,
-        pulled_at: Some(pulled_at),
-        board,
-        columns,
-    };
-
-    let content = if is_json_path(local_path) {
-        serde_json::to_string_pretty(&snapshot).context("serializing board snapshot as JSON")?
-    } else {
-        serde_yaml::to_string(&snapshot).context("serializing board snapshot as YAML")?
-    };
-
-    atomic_write(local_path, &content, force)?;
-
-    let card_count: usize = snapshot.columns.iter().map(|c| c.cards.len()).sum();
-    println!(
-        "Wrote board '{}' ({} column{}, {} card{}) to {}",
-        snapshot.board_name,
-        snapshot.columns.len(),
-        if snapshot.columns.len() == 1 { "" } else { "s" },
-        card_count,
-        if card_count == 1 { "" } else { "s" },
-        local_path.display()
-    );
-    Ok(())
+        .collect()
 }
 
-// ─── Text rendering ─────────────────────────────────────────────────────────
-
-fn print_board_list(boards: &[Board]) {
-    if boards.is_empty() {
-        println!("No boards found.");
-        return;
-    }
-    for board in boards {
-        let slug = board.slug.as_deref().unwrap_or("-");
-        let acl = acl_summary(board);
-        let constraints = constraint_summary(board);
-        println!(
-            "{:>5}  {}  slug:{}  {}  {}",
-            board.id, board.name, slug, acl, constraints
-        );
-    }
+fn order_titles(order: &[ColumnRef]) -> String {
+    order
+        .iter()
+        .map(|column| column.title.as_str())
+        .collect::<Vec<_>>()
+        .join(" -> ")
 }
 
-fn print_board_detail(detail: &BoardDetail) {
-    let board = &detail.board;
-    println!("id:          {}", board.id);
-    println!("name:        {}", board.name);
-    println!("slug:        {}", board.slug.as_deref().unwrap_or("-"));
-    println!(
-        "card style:  {}",
-        board.card_style.as_deref().unwrap_or("-")
-    );
-    println!("acl:         {}", acl_summary(board));
-    println!("constraints: {}", constraint_summary(board));
-    println!(
-        "created by:  {}",
-        board
-            .created_by
-            .as_ref()
-            .and_then(|u| u.username.as_deref())
-            .unwrap_or("-")
-    );
-    println!();
-    for column in &detail.columns {
-        println!(
-            "column {} - {} ({} card{})",
-            column.id,
-            column.title,
-            column.cards.len(),
-            if column.cards.len() == 1 { "" } else { "s" }
-        );
-        for card in &column.cards {
-            println!("  {}", card_summary(card));
-        }
-    }
-}
-
-fn acl_summary(board: &Board) -> String {
-    let mut bits = Vec::new();
-    if board.can_manage {
-        bits.push("manage");
-    } else if board.can_write {
-        bits.push("write");
-    } else {
-        bits.push("read");
-    }
-    if board.anonymous_can_read {
-        bits.push("anon-read");
-    }
-    format!("acl:{}", bits.join(","))
-}
-
-fn constraint_summary(board: &Board) -> String {
-    if board.tag_names.is_empty() && board.category_ids.is_empty() {
-        return "unconstrained".to_string();
-    }
-    let mut parts = Vec::new();
-    if !board.tag_names.is_empty() {
-        parts.push(format!("tags:{}", board.tag_names.join(",")));
-    }
-    if !board.category_ids.is_empty() {
-        parts.push(format!(
-            "categories:{}",
-            board
-                .category_ids
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        ));
-    }
-    parts.join(" ")
-}
-
-fn card_summary(card: &BoardCard) -> String {
-    match card.card_type.as_str() {
-        "topic" => {
-            let title = card
-                .topic
-                .as_ref()
-                .and_then(|t| t.title.as_deref())
-                .unwrap_or("(topic)");
-            format!(
-                "[topic] {} (topic_id:{})",
-                title,
-                card.topic_id.unwrap_or(0)
+/// The position of `column_id` on `board`, or an error naming where to look.
+fn column_position(board: &Board, column_id: i64, discourse_name: &str) -> Result<usize> {
+    board
+        .columns
+        .iter()
+        .position(|column| column.id == column_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "column {column_id} is not on board '{}' (id {}); check `dsc board list {discourse_name} --format json`",
+                board.name,
+                board.id
             )
-        }
-        _ => {
-            let title = card.title.as_deref().unwrap_or("(untitled)");
-            let notes = card
-                .notes
-                .as_deref()
-                .filter(|n| !n.is_empty())
-                .map(|n| format!(" - {n}"))
-                .unwrap_or_default();
-            format!("[{}] {}{}", card.card_type, title, notes)
-        }
+        })
+}
+
+/// Plan or outcome of `board column move` and `board column delete`.
+#[derive(Debug, Serialize)]
+struct BoardColumnOrderResult {
+    discourse: String,
+    board_id: i64,
+    board_name: String,
+    column_id: i64,
+    column_title: String,
+    /// `left` or `right` for a move; absent for a delete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<BoardColumnDirection>,
+    action: BoardAction,
+    columns_before: Vec<ColumnRef>,
+    columns_after: Vec<ColumnRef>,
+    /// The method, path and JSON body (if any) of the sole mutating request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_method: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<serde_json::Value>,
+}
+
+/// Move one column a step left or right.
+///
+/// Plans from the side-effect-free board index; a move off the edge of the
+/// board is a no-op. Success is reported only after a fresh index read shows
+/// the planned column order.
+pub fn board_column_move(
+    config: &Config,
+    discourse_name: &str,
+    board_id: i64,
+    column_id: i64,
+    direction: BoardColumnDirection,
+    format: ListFormat,
+    dry_run: bool,
+) -> Result<()> {
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+
+    let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    ensure_board_manageable(&board, &discourse.name)?;
+    let index = column_position(&board, column_id, &discourse.name)?;
+    let before = column_order(&board);
+    let neighbour = match direction {
+        BoardColumnDirection::Left => index.checked_sub(1),
+        BoardColumnDirection::Right => Some(index + 1).filter(|next| *next < before.len()),
+    };
+    let mut after = before.clone();
+    if let Some(neighbour) = neighbour {
+        after.swap(index, neighbour);
     }
+    let path = board_move_column_path(board_id);
+    let payload = board_move_column_payload(column_id, direction.as_api_value());
+    let planned = BoardColumnOrderResult {
+        discourse: discourse.name.clone(),
+        board_id,
+        board_name: board.name.clone(),
+        column_id,
+        column_title: before[index].title.clone(),
+        direction: Some(direction),
+        action: if neighbour.is_some() {
+            BoardAction::Planned
+        } else {
+            BoardAction::Unchanged
+        },
+        columns_before: before,
+        columns_after: after.clone(),
+        request_method: neighbour.map(|_| "POST"),
+        request_path: neighbour.map(|_| path),
+        request: neighbour.map(|_| payload.clone()),
+    };
+    if neighbour.is_none() || dry_run {
+        return emit_column_order_result(format, planned, dry_run);
+    }
+
+    client
+        .move_board_column(board_id, &payload)
+        .with_context(|| {
+            format!(
+                "moving column {column_id} on board {board_id}; the move may still have been \
+                 applied. Check the column order with `dsc board list {}` before retrying",
+                discourse.name
+            )
+        })?;
+    let refreshed = verify_column_order(&client, board_id, &after, "board column move")?;
+    emit_column_order_result(
+        format,
+        BoardColumnOrderResult {
+            action: BoardAction::Moved,
+            columns_after: refreshed,
+            ..planned
+        },
+        false,
+    )
+}
+
+/// Delete one column from a board.
+///
+/// Plans from the side-effect-free board index. The column's cards go with
+/// it, so a real run needs `--yes`. Success is reported only after a fresh
+/// index read shows the column gone and the others in their planned order.
+#[allow(clippy::too_many_arguments)]
+pub fn board_column_delete(
+    config: &Config,
+    discourse_name: &str,
+    board_id: i64,
+    column_id: i64,
+    yes: bool,
+    format: ListFormat,
+    dry_run: bool,
+) -> Result<()> {
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+
+    let board = find_indexed_board(&client.list_boards()?, board_id)?;
+    ensure_board_manageable(&board, &discourse.name)?;
+    let index = column_position(&board, column_id, &discourse.name)?;
+    let before = column_order(&board);
+    let mut after = before.clone();
+    let removed = after.remove(index);
+    let planned = BoardColumnOrderResult {
+        discourse: discourse.name.clone(),
+        board_id,
+        board_name: board.name.clone(),
+        column_id,
+        column_title: removed.title.clone(),
+        direction: None,
+        action: BoardAction::Planned,
+        columns_before: before,
+        columns_after: after.clone(),
+        request_method: Some("DELETE"),
+        request_path: Some(board_column_path(board_id, column_id)),
+        request: None,
+    };
+    if dry_run {
+        return emit_column_order_result(format, planned, dry_run);
+    }
+    require_yes(
+        yes,
+        format_args!(
+            "delete column '{}' (id {column_id}) and its cards from board '{}'",
+            removed.title, board.name
+        ),
+        true,
+    )?;
+
+    client
+        .delete_board_column(board_id, column_id)
+        .with_context(|| {
+            format!(
+                "deleting column {column_id} from board {board_id}; the column may still have been \
+                 deleted. Check the board's columns with `dsc board list {}` before retrying",
+                discourse.name
+            )
+        })?;
+    let refreshed = verify_column_order(&client, board_id, &after, "board column delete")?;
+    emit_column_order_result(
+        format,
+        BoardColumnOrderResult {
+            action: BoardAction::Deleted,
+            columns_after: refreshed,
+            ..planned
+        },
+        false,
+    )
+}
+
+/// Re-read the board index and require exactly the expected column order,
+/// by ID. Returns the order the index now shows.
+fn verify_column_order(
+    client: &DiscourseClient,
+    board_id: i64,
+    expected: &[ColumnRef],
+    command: &str,
+) -> Result<Vec<ColumnRef>> {
+    let refreshed = find_indexed_board(&client.list_boards()?, board_id)
+        .with_context(|| format!("{command} verification failed"))?;
+    let actual = column_order(&refreshed);
+    let ids = |order: &[ColumnRef]| order.iter().map(|column| column.id).collect::<Vec<_>>();
+    if ids(&actual) != ids(expected) {
+        bail!(
+            "{command} verification failed: expected the column order {}, but the board index shows {}",
+            order_titles(expected),
+            order_titles(&actual)
+        );
+    }
+    Ok(actual)
+}
+
+fn emit_column_order_result(
+    format: ListFormat,
+    result: BoardColumnOrderResult,
+    dry_run: bool,
+) -> Result<()> {
+    let prefix = if dry_run { "[dry-run] " } else { "" };
+    emit_with(format, &result, || {
+        let column = format!("column '{}' (id {})", result.column_title, result.column_id);
+        let direction = result.direction.map(BoardColumnDirection::as_str);
+        match (result.action, direction) {
+            (BoardAction::Unchanged, direction) => println!(
+                "{prefix}Column '{}' (id {}) is already the {} column of board '{}'; no changes made.",
+                result.column_title,
+                result.column_id,
+                if direction == Some("left") {
+                    "leftmost"
+                } else {
+                    "rightmost"
+                },
+                result.board_name
+            ),
+            (BoardAction::Planned, direction) => {
+                let verb = match direction {
+                    Some(direction) => format!("move {column} {direction} on"),
+                    None => format!("delete {column} from"),
+                };
+                println!(
+                    "[dry-run] {verb} board '{}' (id {}) on {}",
+                    result.board_name, result.board_id, result.discourse
+                );
+                println!("columns before: {}", order_titles(&result.columns_before));
+                println!("columns after:  {}", order_titles(&result.columns_after));
+                let method = result.request_method.unwrap_or_default();
+                let path = result.request_path.as_deref().unwrap_or_default();
+                match &result.request {
+                    Some(body) => println!(
+                        "~ {method} {path} {}",
+                        serde_json::to_string(body).context("serializing board column plan")?
+                    ),
+                    None => println!("- {method} {path}"),
+                }
+                if direction.is_none() {
+                    println!(
+                        "note: the column's cards are deleted with it; topics behind topic cards are not changed"
+                    );
+                }
+            }
+            (_, Some(direction)) => {
+                println!(
+                    "Moved {column} {direction} on board '{}'.",
+                    result.board_name
+                );
+                println!("columns: {}", order_titles(&result.columns_after));
+            }
+            (_, None) => {
+                println!("Deleted {column} from board '{}'.", result.board_name);
+                println!("columns: {}", order_titles(&result.columns_after));
+            }
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn column_definition_round_trips_every_mutable_field() {
@@ -1536,110 +1217,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("only part"), "{err}");
-    }
-
-    #[test]
-    fn json_path_detected_by_extension_case_insensitively() {
-        assert!(is_json_path(&PathBuf::from("board.json")));
-        assert!(is_json_path(&PathBuf::from("board.JSON")));
-        assert!(!is_json_path(&PathBuf::from("board.yaml")));
-        assert!(!is_json_path(&PathBuf::from("board")));
-    }
-
-    #[test]
-    fn acl_summary_prefers_manage_then_write_then_read() {
-        let mut board = Board {
-            id: 1,
-            name: "b".to_string(),
-            slug: None,
-            category_ids: vec![],
-            tag_ids: vec![],
-            tag_names: vec![],
-            anonymous_can_read: false,
-            require_confirmation: false,
-            show_tags: false,
-            card_style: None,
-            show_topic_thumbnail: false,
-            can_write: false,
-            can_manage: false,
-            created_by: None,
-            columns: vec![],
-            extra: Default::default(),
-        };
-        assert_eq!(acl_summary(&board), "acl:read");
-        board.can_write = true;
-        assert_eq!(acl_summary(&board), "acl:write");
-        board.can_manage = true;
-        assert_eq!(acl_summary(&board), "acl:manage");
-    }
-
-    #[test]
-    fn constraint_summary_reports_unconstrained_when_empty() {
-        let board = Board {
-            id: 1,
-            name: "b".to_string(),
-            slug: None,
-            category_ids: vec![],
-            tag_ids: vec![],
-            tag_names: vec!["discourse".to_string()],
-            anonymous_can_read: false,
-            require_confirmation: false,
-            show_tags: false,
-            card_style: None,
-            show_topic_thumbnail: false,
-            can_write: false,
-            can_manage: false,
-            created_by: None,
-            columns: vec![],
-            extra: Default::default(),
-        };
-        assert_eq!(constraint_summary(&board), "tags:discourse");
-    }
-
-    #[test]
-    fn snapshot_schema_allows_new_objects_and_preserves_group_assignees() {
-        let snapshot: BoardSnapshot = serde_yaml::from_str(
-            r#"
-version: 1
-board_name: New board
-board:
-  name: New board
-  slug: null
-  category_ids: []
-  tag_names: []
-  require_confirmation: false
-  show_tags: false
-  card_style: detailed
-  show_topic_thumbnail: false
-columns:
-  - title: Backlog
-    icon: null
-    default_sort: priority
-    tag_name: null
-    move_to_category_id: null
-    move_to_assigned: null
-    move_to_status: null
-    color: null
-    cards:
-      - card_type: floater
-        title: New work
-        notes: null
-        tags: []
-        topic_id: null
-        assigned_to:
-          type: Group
-          name: staff
-"#,
-        )
-        .expect("valid board snapshot");
-
-        assert!(snapshot.board_id.is_none());
-        assert!(snapshot.provenance.is_none());
-        assert!(snapshot.columns[0].id.is_none());
-        assert!(snapshot.columns[0].cards[0].id.is_none());
-        assert!(matches!(
-            snapshot.columns[0].cards[0].assigned_to,
-            Some(BoardSnapshotAssignee::Group { ref name }) if name == "staff"
-        ));
     }
 }

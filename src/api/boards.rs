@@ -51,10 +51,21 @@ pub enum BoardAssignee {
     },
 }
 
+/// A board owner, as every board response lists them (owners are always
+/// visible to readers, unlike the rest of the ACL).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BoardOwner {
+    pub id: i64,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
 /// One accessible board, as returned by both `boards.json` (list) and the
 /// `board` key of `boards/:id.json` (show). Fields not modelled explicitly
-/// (e.g. `acl`, whose flattened format was not captured) survive in `extra`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// (e.g. `acl`, which only the detail GET fills in) survive in `extra`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Board {
     pub id: i64,
     pub name: String,
@@ -80,6 +91,20 @@ pub struct Board {
     pub can_write: bool,
     #[serde(default)]
     pub can_manage: bool,
+    /// An archived board is read-only for everyone, administrators included,
+    /// until it is unarchived. Its slug carries an `-archived-YYYYMMDD` suffix.
+    #[serde(default)]
+    pub archived: bool,
+    /// Whether another board has taken this archived board's original slug,
+    /// so unarchiving needs a new one.
+    #[serde(default)]
+    pub old_slug_used: bool,
+    #[serde(default)]
+    pub can_archive: bool,
+    #[serde(default)]
+    pub can_unarchive: bool,
+    #[serde(default)]
+    pub owners: Vec<BoardOwner>,
     #[serde(default)]
     pub created_by: Option<BoardUserRef>,
     /// The board index includes ordered column definitions without invoking the
@@ -206,8 +231,9 @@ struct BoardShowEnvelope {
     columns: Vec<BoardColumn>,
 }
 
+/// The `{"board": ...}` envelope of create, archive and unarchive responses.
 #[derive(Debug, Deserialize)]
-struct BoardCreateEnvelope {
+struct BoardEnvelope {
     board: Board,
 }
 
@@ -216,7 +242,8 @@ struct BoardColumnEnvelope {
     column: BoardColumn,
 }
 
-const BOARDS_PATH: &str = "/boards/api/boards.json";
+/// Path for the board index and for creating a board.
+pub(crate) const BOARDS_PATH: &str = "/boards/api/boards.json";
 
 /// Exact payload accepted by Boards' transactional create endpoint. Shared by
 /// scaffold planning and application so dry-run cannot describe a different
@@ -262,6 +289,47 @@ pub(crate) fn board_column_path(board_id: i64, column_id: i64) -> String {
     format!("/boards/api/boards/{board_id}/columns/{column_id}.json")
 }
 
+/// Path for one board, as used by the detail GET, update and delete.
+pub(crate) fn board_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}.json")
+}
+
+/// Path for archiving one board.
+pub(crate) fn board_archive_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/archive.json")
+}
+
+/// Path for unarchiving one board.
+pub(crate) fn board_unarchive_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/unarchive.json")
+}
+
+/// Path for previewing a board scope change.
+pub(crate) fn board_constraint_preview_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/constraint-preview.json")
+}
+
+/// Exact payload for a scope-change preview: the complete category and tag
+/// scope the board would have, at the top level and with tag names as
+/// strings. An omitted list means no constraint, not "unchanged".
+pub(crate) fn board_constraint_preview_payload(
+    category_ids: &[i64],
+    tag_names: &[String],
+) -> Value {
+    serde_json::json!({ "category_ids": category_ids, "tag_names": tag_names })
+}
+
+/// Path for moving one column a step along a board.
+pub(crate) fn board_move_column_path(board_id: i64) -> String {
+    format!("/boards/api/boards/{board_id}/move-column.json")
+}
+
+/// Exact payload for moving one column one step: `direction` is `-1` for
+/// left and `1` for right. Shared by planning and application.
+pub(crate) fn board_move_column_payload(column_id: i64, direction: i8) -> Value {
+    serde_json::json!({ "column_id": column_id, "direction": direction })
+}
+
 impl DiscourseClient {
     /// List every board accessible to the configured API user.
     pub fn list_boards(&self) -> Result<Vec<Board>> {
@@ -290,8 +358,7 @@ impl DiscourseClient {
     /// Fetch one board's full definition: metadata plus every column and its
     /// cards (including floater cards, which have no topic behind them).
     pub fn show_board(&self, board_id: i64) -> Result<BoardDetail> {
-        let path = format!("/boards/api/boards/{board_id}.json");
-        let response = self.get(&path)?;
+        let response = self.get(&board_path(board_id))?;
         let status = response.status();
         let text = response.text_capped().context("reading board response")?;
         if !status.is_success() {
@@ -309,8 +376,14 @@ impl DiscourseClient {
     /// Boards-plugin request. The caller deliberately supplies no cards,
     /// constraints, or ACL grants.
     pub fn create_board(&self, name: &str, slug: &str, columns: &[String]) -> Result<Board> {
-        let payload = board_create_payload(name, slug, columns);
-        let response = self.send_retrying(|| Ok(self.post(BOARDS_PATH)?.json(&payload)))?;
+        self.create_board_with(&board_create_payload(name, slug, columns))
+    }
+
+    /// Create a board from a complete `{"board": ...}` payload. Discourse
+    /// creates the board, its columns and its access list in one transaction
+    /// and answers 201 with the new board.
+    pub fn create_board_with(&self, payload: &Value) -> Result<Board> {
+        let response = self.send_retrying(|| Ok(self.post(BOARDS_PATH)?.json(payload)))?;
         let status = response.status();
         let text = response
             .text_capped()
@@ -318,7 +391,7 @@ impl DiscourseClient {
         if status != reqwest::StatusCode::CREATED {
             return Err(boards_http_error("create board", status, &text));
         }
-        let envelope: BoardCreateEnvelope =
+        let envelope: BoardEnvelope =
             serde_json::from_str(&text).context("parsing board create response")?;
         Ok(envelope.board)
     }
@@ -367,6 +440,140 @@ impl DiscourseClient {
         let envelope: BoardColumnEnvelope =
             serde_json::from_str(&text).context("parsing board column update response")?;
         Ok(envelope.column)
+    }
+}
+
+/// A board update's response: the updated board, and how many topic cards
+/// Discourse removed because they fell outside the board's scope.
+#[derive(Debug, Clone)]
+pub struct BoardUpdate {
+    pub board: Board,
+    pub cards_removed: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct BoardUpdateEnvelope {
+    board: Board,
+    #[serde(default)]
+    cards_removed_count: u64,
+}
+
+impl DiscourseClient {
+    /// Change a board's settings. Discourse assigns only the keys sent under
+    /// `board`, then removes every topic card visible to the API user that
+    /// falls outside the board's scope, even when the scope did not change.
+    pub fn update_board(&self, board_id: i64, payload: &Value) -> Result<BoardUpdate> {
+        let path = board_path(board_id);
+        let response = self.send_retrying(|| Ok(self.put(&path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading board update response")?;
+        if !status.is_success() {
+            return Err(boards_http_error("update board", status, &text));
+        }
+        let envelope: BoardUpdateEnvelope =
+            serde_json::from_str(&text).context("parsing board update response")?;
+        Ok(BoardUpdate {
+            board: envelope.board,
+            cards_removed: envelope.cards_removed_count,
+        })
+    }
+
+    /// Count the topic cards visible to the API user that a board would lose
+    /// with the scope in `payload`. Discourse computes this with a read-only
+    /// query and writes nothing, although the endpoint is a POST.
+    pub fn preview_board_constraints(&self, board_id: i64, payload: &Value) -> Result<u64> {
+        let path = board_constraint_preview_path(board_id);
+        let response = self.send_retrying(|| Ok(self.post(&path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading board scope preview response")?;
+        if !status.is_success() {
+            return Err(boards_http_error("preview board scope", status, &text));
+        }
+        let body: Value =
+            serde_json::from_str(&text).context("parsing board scope preview response")?;
+        body.get("cards_to_remove")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                anyhow::anyhow!("board scope preview response has no cards_to_remove count")
+            })
+    }
+
+    /// Archive one board. Discourse makes it read-only for everyone and adds an
+    /// `-archived-YYYYMMDD` suffix to its slug; nothing is deleted.
+    pub fn archive_board(&self, board_id: i64) -> Result<Board> {
+        self.post_board_action(
+            &board_archive_path(board_id),
+            &serde_json::json!({}),
+            "archive board",
+        )
+    }
+
+    /// Unarchive one board. `payload` is `{}` to restore the original slug, or
+    /// `{"slug": ...}` for a new one when the original has been taken.
+    pub fn unarchive_board(&self, board_id: i64, payload: &Value) -> Result<Board> {
+        self.post_board_action(&board_unarchive_path(board_id), payload, "unarchive board")
+    }
+
+    fn post_board_action(&self, path: &str, payload: &Value, action: &str) -> Result<Board> {
+        let response = self.send_retrying(|| Ok(self.post(path)?.json(payload)))?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .with_context(|| format!("reading {action} response"))?;
+        if !status.is_success() {
+            return Err(boards_http_error(action, status, &text));
+        }
+        let envelope: BoardEnvelope =
+            serde_json::from_str(&text).with_context(|| format!("parsing {action} response"))?;
+        Ok(envelope.board)
+    }
+
+    /// Delete one board. Discourse cascades the delete to every column and
+    /// card on it; topics behind topic cards are not changed.
+    pub fn delete_board(&self, board_id: i64) -> Result<()> {
+        let path = board_path(board_id);
+        let response = self.send_retrying(|| self.delete_builder(&path))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text_capped()
+                .unwrap_or_else(|_| "<failed to read response body>".to_string());
+            return Err(boards_http_error("delete board", status, &text));
+        }
+        Ok(())
+    }
+
+    /// Delete one column of a board.
+    pub fn delete_board_column(&self, board_id: i64, column_id: i64) -> Result<()> {
+        let path = board_column_path(board_id, column_id);
+        let response = self.send_retrying(|| self.delete_builder(&path))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text_capped()
+                .unwrap_or_else(|_| "<failed to read response body>".to_string());
+            return Err(boards_http_error("delete board column", status, &text));
+        }
+        Ok(())
+    }
+
+    /// Move one column a step left or right. The response's column order is
+    /// not trusted: callers verify the result with a fresh index read.
+    pub fn move_board_column(&self, board_id: i64, payload: &Value) -> Result<()> {
+        let path = board_move_column_path(board_id);
+        let response = self.send_retrying(|| Ok(self.post(&path)?.json(payload)))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text_capped()
+                .unwrap_or_else(|_| "<failed to read response body>".to_string());
+            return Err(boards_http_error("move board column", status, &text));
+        }
+        Ok(())
     }
 }
 
