@@ -429,6 +429,15 @@ fn server_permalink(id: u64) -> Option<serde_json::Value> {
         .find(|row| row["id"] == id)
 }
 
+/// Frozen `GET /admin/api/web_hooks.json?offset=0`, the page `webhook create`
+/// reads its default event types from. The defaults are unsorted, mix the
+/// bare-ID and object shapes, repeat one ID and include a non-positive ID, so
+/// both phases must apply the same sort, dedup and filter: the plan must name
+/// `1,3,5` and the real run must send exactly those IDs in that order.
+const SERVER_WEBHOOKS_JSON: &str = r#"{"web_hooks":[],
+"extras":{"default_event_types":[5,{"id":1,"name":"topic_event"},3,5,0]},
+"total_rows_web_hooks":0}"#;
+
 #[derive(Default)]
 struct Recorder {
     /// Overrides the `GET /tag_groups.json` body when set; the default is
@@ -458,6 +467,10 @@ struct Recorder {
     /// The value a real `upcoming-change enable|disable` run last set, per
     /// setting name.
     upcoming_enabled: BTreeMap<String, bool>,
+    /// The `web_hook[secret]` each real `webhook create` POST carried (or
+    /// `None`), one entry per POST. The plan only says whether a secret is
+    /// provided, so the value itself is checked here, not in `puts`.
+    webhook_secrets: Vec<Option<String>>,
 }
 
 fn start_mock(recorder: Arc<Mutex<Recorder>>) -> String {
@@ -825,6 +838,58 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .puts
             .push((format!("PUT {path}"), fields.join("&")));
         ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+    } else if method == "GET" && path == "/admin/api/web_hooks.json?offset=0" {
+        ("HTTP/1.1 200 OK", SERVER_WEBHOOKS_JSON.to_string())
+    } else if method == "POST" && path == "/admin/api/web_hooks.json" {
+        // `webhook create`: each sent form field is recorded under the name
+        // the plan uses for it, in the plan's vocabulary (`content_type` as
+        // `json`/`form`, the secret as `provided`, the repeated event-type
+        // IDs joined in wire order). A field the plan has no name for is
+        // recorded under its raw wire key, so an unplanned field fails the
+        // comparison as well as a wrong value.
+        let mut recorder = recorder.lock().expect("recorder lock");
+        let mut event_types: Vec<String> = Vec::new();
+        let mut secret = None;
+        for (key, value) in decoded_form_fields(&body) {
+            let planned = match key.as_str() {
+                "web_hook[payload_url]" => ("payload_url".to_string(), value),
+                "web_hook[content_type]" => (
+                    "content_type".to_string(),
+                    match value.as_str() {
+                        "1" => "json".to_string(),
+                        "2" => "form".to_string(),
+                        other => format!("unknown({other})"),
+                    },
+                ),
+                "web_hook[wildcard_web_hook]" => ("wildcard".to_string(), value),
+                "web_hook[active]" => ("active".to_string(), value),
+                "web_hook[verify_certificate]" => ("verify_certificate".to_string(), value),
+                "web_hook[secret]" => {
+                    secret = Some(value);
+                    ("secret".to_string(), "provided".to_string())
+                }
+                "web_hook[web_hook_event_type_ids][]" => {
+                    event_types.push(value);
+                    continue;
+                }
+                _ => (key, value),
+            };
+            recorder.puts.push(planned);
+        }
+        recorder
+            .puts
+            .push(("event_types".to_string(), event_types.join(",")));
+        if secret.is_none() {
+            recorder
+                .puts
+                .push(("secret".to_string(), "omitted".to_string()));
+        }
+        recorder.webhook_secrets.push(secret);
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"web_hook":{"id":77,"payload_url":"https://hooks.example.test/in","active":true,"wildcard_web_hook":true,"verify_certificate":true}}"#
+                .to_string(),
+        )
     } else if method == "GET" && path == "/admin/config/upcoming-changes.json" {
         let overrides = recorder
             .lock()
@@ -1193,9 +1258,37 @@ fn assert_dry_run_plan_matches_real_run(
     parse_plan: impl Fn(&str) -> BTreeMap<String, String>,
     expected_plan: &BTreeMap<String, String>,
 ) {
+    assert_dry_run_plan_matches_real_run_with_stdin(
+        config_path,
+        recorder,
+        dry_run_args,
+        real_args,
+        None,
+        parse_plan,
+        expected_plan,
+    );
+}
+
+/// `assert_dry_run_plan_matches_real_run`, feeding the same `stdin` to both
+/// phases (for commands such as `webhook create --secret-stdin` that read an
+/// input from stdin rather than a file).
+fn assert_dry_run_plan_matches_real_run_with_stdin(
+    config_path: &Path,
+    recorder: &Mutex<Recorder>,
+    dry_run_args: &[&str],
+    real_args: &[&str],
+    stdin: Option<&str>,
+    parse_plan: impl Fn(&str) -> BTreeMap<String, String>,
+    expected_plan: &BTreeMap<String, String>,
+) {
+    let run = |args: &[&str]| match stdin {
+        Some(input) => run_dsc_with_stdin(args, config_path, input),
+        None => run_dsc(args, config_path),
+    };
+
     // Phase 1: dry-run. Capture the plan; the mock's GET response is frozen
     // (constant regardless of PUT traffic), so phase 2 sees identical state.
-    let dry_run_output = run_dsc(dry_run_args, config_path);
+    let dry_run_output = run(dry_run_args);
     assert!(
         dry_run_output.status.success(),
         "{}",
@@ -1209,7 +1302,7 @@ fn assert_dry_run_plan_matches_real_run(
     assert_eq!(&planned, expected_plan, "unexpected dry-run plan");
 
     // Phase 2: the real run, against the identical frozen GET response.
-    let real_output = run_dsc(real_args, config_path);
+    let real_output = run(real_args);
     assert!(
         real_output.status.success(),
         "{}",
@@ -2958,4 +3051,96 @@ fn upcoming_change_no_op_and_unmet_dependency_refusal_plan_and_send_nothing() {
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "a no-op or refused toggle must receive no request"
     );
+}
+
+/// Parse `dsc webhook create`'s plan line, `would create webhook for <url>
+/// (k:v, k:v, ...)`, into `payload_url -> <url>` plus one entry per
+/// parenthesised `k:v` field.
+fn parse_webhook_create_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    let mut changes = BTreeMap::new();
+    for line in stdout.lines() {
+        let Some((_, rest)) = line.split_once("would create webhook for ") else {
+            continue;
+        };
+        let Some((url, fields)) = rest.split_once(" (") else {
+            continue;
+        };
+        changes.insert("payload_url".to_string(), url.to_string());
+        for field in fields.trim_end_matches(')').split(", ") {
+            if let Some((key, value)) = field.split_once(':') {
+                changes.insert(key.to_string(), value.to_string());
+            }
+        }
+    }
+    changes
+}
+
+#[test]
+fn webhook_create_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // (extra flags, stdin, expected content type, active, verify, secret)
+    for (flags, stdin, content_type, active, verify, secret) in [
+        (&[][..], None, "json", "true", "true", "omitted"),
+        (
+            &[
+                "--content-type",
+                "form",
+                "--inactive",
+                "--no-verify-certificate",
+                "--secret-stdin",
+            ][..],
+            Some("a-long-signing-secret\r\n"),
+            "form",
+            "false",
+            "false",
+            "provided",
+        ),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+
+        let payload_url = "https://hooks.example.test/discourse/in";
+        let mut real_args = vec!["webhook", "create", "mock", payload_url];
+        real_args.extend_from_slice(flags);
+        let mut dry_run_args = vec!["--dry-run"];
+        dry_run_args.extend_from_slice(&real_args);
+
+        // The plan's every stated field - including the event types it
+        // derived from the frozen defaults - must be exactly what the one
+        // real POST sends, with no unplanned form field.
+        let expected = BTreeMap::from([
+            ("payload_url".to_string(), payload_url.to_string()),
+            ("content_type".to_string(), content_type.to_string()),
+            ("wildcard".to_string(), "true".to_string()),
+            ("event_types".to_string(), "1,3,5".to_string()),
+            ("active".to_string(), active.to_string()),
+            ("verify_certificate".to_string(), verify.to_string()),
+            ("secret".to_string(), secret.to_string()),
+        ]);
+        assert_dry_run_plan_matches_real_run_with_stdin(
+            &config_path,
+            &recorder,
+            &dry_run_args,
+            &real_args,
+            stdin,
+            parse_webhook_create_planned_changes,
+            &expected,
+        );
+
+        let recorder = recorder.lock().expect("recorder lock");
+        assert_eq!(
+            recorder.puts.len(),
+            expected.len(),
+            "each planned field must be sent exactly once: {:?}",
+            recorder.puts
+        );
+        // The plan only says a secret is provided; the real run must send
+        // the stdin value without its line ending, and none when omitted.
+        assert_eq!(
+            recorder.webhook_secrets,
+            vec![stdin.map(|_| "a-long-signing-secret".to_string())],
+            "the real `webhook create` run must send exactly one POST"
+        );
+    }
 }

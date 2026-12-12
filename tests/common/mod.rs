@@ -12,8 +12,9 @@ use dsc::utils::{atomic_write_private, normalize_baseurl};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -764,6 +765,28 @@ pub fn run_dsc(args: &[&str], config_path: &Path) -> std::process::Output {
         .args(args)
         .output()
         .expect("run dsc")
+}
+
+/// `run_dsc` with `input` piped to the child's standard input, as a shell pipe
+/// such as `pass show key | dsc ...` supplies it.
+pub fn run_dsc_with_stdin(args: &[&str], config_path: &Path, input: &str) -> std::process::Output {
+    vprintln(&format!("running dsc {} with stdin", args.join(" ")));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dsc"))
+        .arg("-c")
+        .arg(config_path)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dsc");
+    child
+        .stdin
+        .take()
+        .expect("dsc stdin")
+        .write_all(input.as_bytes())
+        .expect("write dsc stdin");
+    child.wait_with_output().expect("wait for dsc")
 }
 
 pub fn run_dsc_env(
