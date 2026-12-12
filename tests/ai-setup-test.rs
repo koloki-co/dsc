@@ -13,7 +13,6 @@ use common::*;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
@@ -179,26 +178,6 @@ fn config_for(url: &str, dir: &TempDir) -> std::path::PathBuf {
     )
 }
 
-/// Run dsc with `stdin` piped in, as `pass show key | dsc ...` would.
-fn run_with_stdin(args: &[&str], config: &std::path::Path, stdin: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dsc"))
-        .arg("-c")
-        .arg(config)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn dsc");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(stdin.as_bytes())
-        .expect("write stdin");
-    child.wait_with_output().expect("dsc output")
-}
-
 fn all_output(output: &std::process::Output) -> String {
     format!(
         "{}{}",
@@ -236,13 +215,13 @@ fn secret_create_sends_the_piped_key_once_and_never_prints_it() {
 
     let mut dry_args = vec!["--dry-run"];
     dry_args.extend_from_slice(&args);
-    let dry = run_with_stdin(&dry_args, &config, &format!("{KEY}\n"));
+    let dry = run_dsc_with_stdin(&dry_args, &config, &format!("{KEY}\n"));
     assert!(dry.status.success(), "{}", all_output(&dry));
     assert_no_canaries(&all_output(&dry));
     assert!(String::from_utf8_lossy(&dry.stdout).contains("<read from stdin>"));
     assert!(state.lock().expect("state").writes.is_empty());
 
-    let output = run_with_stdin(&args, &config, &format!("{KEY}\n"));
+    let output = run_dsc_with_stdin(&args, &config, &format!("{KEY}\n"));
     assert!(output.status.success(), "{}", all_output(&output));
     assert_no_canaries(&all_output(&output));
     let result: Value = serde_json::from_slice(&output.stdout).expect("JSON");
@@ -273,7 +252,7 @@ fn secret_create_refuses_an_existing_name_and_empty_input() {
     let dir = TempDir::new().expect("tempdir");
     let config = config_for(&url, &dir);
 
-    let existing = run_with_stdin(
+    let existing = run_dsc_with_stdin(
         &[
             "ai",
             "secret",
@@ -288,7 +267,7 @@ fn secret_create_refuses_an_existing_name_and_empty_input() {
     assert!(!existing.status.success());
     assert!(all_output(&existing).contains("never overwrites a secret"));
 
-    let empty = run_with_stdin(
+    let empty = run_dsc_with_stdin(
         &["ai", "secret", "create", "alpha", "fresh", "--secret-stdin"],
         &config,
         "\n",

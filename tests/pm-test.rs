@@ -192,27 +192,3 @@ fn pm_send_rejects_an_empty_title() {
         "an invalid title must not reach the server"
     );
 }
-
-fn run_dsc_with_stdin(
-    args: &[&str],
-    config_path: &std::path::Path,
-    stdin: &str,
-) -> std::process::Output {
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dsc"))
-        .arg("-c")
-        .arg(config_path)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn dsc");
-    child
-        .stdin
-        .take()
-        .expect("child stdin")
-        .write_all(stdin.as_bytes())
-        .expect("write stdin");
-    child.wait_with_output().expect("dsc output")
-}

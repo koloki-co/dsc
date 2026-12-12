@@ -1243,33 +1243,6 @@ fn write_file(dir: &TempDir, name: &str, content: &str) -> PathBuf {
     path
 }
 
-/// `run_dsc`, optionally writing `stdin` to the child's standard input.
-fn run_dsc_with_stdin(
-    args: &[&str],
-    config_path: &Path,
-    stdin: Option<&str>,
-) -> std::process::Output {
-    let Some(input) = stdin else {
-        return run_dsc(args, config_path);
-    };
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dsc"))
-        .arg("-c")
-        .arg(config_path)
-        .args(args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn dsc");
-    child
-        .stdin
-        .take()
-        .expect("dsc stdin")
-        .write_all(input.as_bytes())
-        .expect("write dsc stdin");
-    child.wait_with_output().expect("wait for dsc")
-}
-
 /// Run a declarative-push command twice against the same frozen mock state -
 /// once under `--dry-run`, once for real - and assert the dry-run plan's
 /// parsed `(name, value)` pairs exactly match the real run's PUT requests.
@@ -1308,9 +1281,14 @@ fn assert_dry_run_plan_matches_real_run_with_stdin(
     parse_plan: impl Fn(&str) -> BTreeMap<String, String>,
     expected_plan: &BTreeMap<String, String>,
 ) {
+    let run = |args: &[&str]| match stdin {
+        Some(input) => run_dsc_with_stdin(args, config_path, input),
+        None => run_dsc(args, config_path),
+    };
+
     // Phase 1: dry-run. Capture the plan; the mock's GET response is frozen
     // (constant regardless of PUT traffic), so phase 2 sees identical state.
-    let dry_run_output = run_dsc_with_stdin(dry_run_args, config_path, stdin);
+    let dry_run_output = run(dry_run_args);
     assert!(
         dry_run_output.status.success(),
         "{}",
@@ -1324,7 +1302,7 @@ fn assert_dry_run_plan_matches_real_run_with_stdin(
     assert_eq!(&planned, expected_plan, "unexpected dry-run plan");
 
     // Phase 2: the real run, against the identical frozen GET response.
-    let real_output = run_dsc_with_stdin(real_args, config_path, stdin);
+    let real_output = run(real_args);
     assert!(
         real_output.status.success(),
         "{}",
