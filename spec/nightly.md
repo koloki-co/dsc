@@ -56,4 +56,6 @@ The run may merge eligible Dependabot PRs as [Dependabot](#dependabot) describes
 
 Follow the house-style [PR description](https://github.com/pacharanero/house-style/blob/main/commits.md#pull-request-descriptions) shape. The visible opener is two or three lines: what the PR does and why, its roadmap code, and any decision the maintainer must make. Everything else, including the [PR template](../.github/pull_request_template.md) checklist and the verification, goes inside `<details><summary>`, with the model name and effort level as the summary. End the body with `<!-- dsc-nightly -->`.
 
+Commits and the PR carry no attribution lines: no `Co-Authored-By` or `Claude-Session` trailer in a commit message, and no "Generated with Claude Code" line or session link in the PR description. The repository's `.claude/settings.json` turns these off; this rule covers a session that does not read it.
+
 End the run with a short report: the Dependabot PRs merged and those left with the reason, the PR link or why there is none, the queue item, the checks that passed, failed or did not run, and anything that needs a decision. A night with no eligible work needs one line.
