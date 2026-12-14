@@ -54,11 +54,11 @@ Permanently deletes a group via `DELETE /admin/groups/:id.json`. Refuses automat
 dsc group add <discourse> <group-id> [<local-path>] [--notify]
 ```
 
-Bulk-add members to a group by email. The input is one email per line; blank lines, lines without an `@` and `#` comments are ignored; duplicates and case differences are collapsed. A line holding a comma is refused, because Discourse would read it as more than one address. Reads stdin when `<local-path>` is omitted or `-`. With `--notify`, Discourse sends each added user a notification.
+Bulk-add members to a group by email. The input is one email per line; blank lines, lines without an `@` and `#` comments are ignored; duplicates and case differences are collapsed. A line holding a comma is refused, because Discourse would read it as more than one address. Reads stdin when `<local-path>` is omitted or `-`. With `--notify`, Discourse notifies each added user.
 
-Emails must resolve to existing users on the Discourse — the endpoint does not auto-invite unknown addresses. To invite new people, use Discourse's invites UI (or Phase 2's planned `dsc invite`).
+Discourse adds each address that belongs to an account. An address with no account is not added: Discourse creates an invitation to the group instead, and emails it only with `--notify`. The plan notes this but cannot yet say which addresses have no account (roadmap R103). To invite people deliberately, use [`dsc invite`](invite.md).
 
-Honours `--dry-run` (`-n`), which prints the cleaned email list without sending.
+Honours `--dry-run` (`-n`), which prints the cleaned email list and that note without sending.
 
 ```bash
 # From a file

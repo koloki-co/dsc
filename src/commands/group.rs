@@ -255,6 +255,10 @@ pub fn group_add(
         for email in &emails {
             println!("  {}", email);
         }
+        println!(
+            "note: an address with no account on the forum is invited rather than added; Discourse \
+             emails that invitation only with --notify"
+        );
         return Ok(());
     }
 

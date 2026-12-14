@@ -3244,6 +3244,13 @@ fn group_add_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
                 ),
             ]),
         );
+        // Discourse invites an address that has no account, so the plan must
+        // not present every address as a plain addition.
+        let plan = run_dsc(&dry_run_args, &config_path);
+        assert!(
+            String::from_utf8_lossy(&plan.stdout).contains("is invited rather than added"),
+            "the plan must say that an address with no account is invited"
+        );
         // One request: the group key is recorded once per PUT.
         let recorder = recorder.lock().expect("recorder lock");
         assert_eq!(
