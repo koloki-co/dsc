@@ -542,13 +542,16 @@ fn browser_command(url: &str) -> Result<Command> {
 }
 
 /// Parse one-email-per-line input. Ignores blank lines, `#` comments
-/// (full-line and inline), and leading/trailing whitespace. De-duplicates
-/// while preserving the first-seen order, lowercasing as it goes.
-pub fn parse_emails(input: &str) -> Vec<String> {
+/// (full-line and inline), leading/trailing whitespace and lines without an
+/// `@`. De-duplicates while preserving the first-seen order, lowercasing as it
+/// goes. An address line holding a comma is refused: Discourse splits a
+/// group's `emails` value at commas, so the line would stand for more than one
+/// address and the plan would understate what a real run sends.
+pub fn parse_emails(input: &str) -> Result<Vec<String>> {
     use std::collections::BTreeSet;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for line in input.lines() {
+    for (index, line) in input.lines().enumerate() {
         let stripped = match line.find('#') {
             Some(idx) => &line[..idx],
             None => line,
@@ -560,12 +563,18 @@ pub fn parse_emails(input: &str) -> Vec<String> {
         if !trimmed.contains('@') {
             continue;
         }
+        if trimmed.contains(',') {
+            bail!(
+                "line {} holds a comma ({trimmed}); put one address per line",
+                index + 1
+            );
+        }
         let lower = trimmed.to_ascii_lowercase();
         if seen.insert(lower.clone()) {
             out.push(lower);
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -754,7 +763,7 @@ mod tests {
 
     #[test]
     fn parses_one_per_line() {
-        let got = parse_emails("alice@example.com\nbob@example.com\n");
+        let got = parse_emails("alice@example.com\nbob@example.com\n").expect("valid input");
         assert_eq!(got, vec!["alice@example.com", "bob@example.com"]);
     }
 
@@ -768,31 +777,47 @@ alice@example.com
 # new hires below
 bob@example.com # bob in marketing
 ",
-        );
+        )
+        .expect("valid input");
         assert_eq!(got, vec!["alice@example.com", "bob@example.com"]);
     }
 
     #[test]
     fn dedupes_preserving_first_seen_order() {
-        let got = parse_emails("alice@example.com\nbob@example.com\nALICE@example.com");
+        let got = parse_emails("alice@example.com\nbob@example.com\nALICE@example.com")
+            .expect("valid input");
         assert_eq!(got, vec!["alice@example.com", "bob@example.com"]);
     }
 
     #[test]
     fn rejects_lines_without_at() {
-        let got = parse_emails("not_an_email\nalice@example.com");
+        let got = parse_emails("not_an_email\nalice@example.com").expect("valid input");
         assert_eq!(got, vec!["alice@example.com"]);
     }
 
     #[test]
     fn lowercases_emails() {
-        let got = parse_emails("Alice@Example.com");
+        let got = parse_emails("Alice@Example.com").expect("valid input");
         assert_eq!(got, vec!["alice@example.com"]);
     }
 
     #[test]
+    fn refuses_a_line_holding_more_than_one_address() {
+        let error =
+            parse_emails("alice@example.com\n# team, round two\nbob@x.test, carol@x.test\n")
+                .expect_err("a comma line is refused")
+                .to_string();
+        assert!(error.contains("line 3 holds a comma"), "{error}");
+        assert_eq!(
+            parse_emails("Volunteers, round two\nalice@example.com")
+                .expect("no address on that line"),
+            vec!["alice@example.com"]
+        );
+    }
+
+    #[test]
     fn handles_crlf_line_endings() {
-        let got = parse_emails("alice@example.com\r\nbob@example.com\r\n");
+        let got = parse_emails("alice@example.com\r\nbob@example.com\r\n").expect("valid input");
         assert_eq!(got, vec!["alice@example.com", "bob@example.com"]);
     }
 }

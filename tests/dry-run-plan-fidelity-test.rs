@@ -629,6 +629,29 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .puts
             .push((format!("DELETE {path}"), name.to_string()));
         ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+    } else if method == "PUT"
+        && let Some(id) = path
+            .strip_prefix("/groups/")
+            .and_then(|rest| rest.strip_suffix("/members.json"))
+    {
+        // `group add`: recorded in the plan's vocabulary - the target group
+        // from the path, every decoded form field under its wire key (so an
+        // unplanned field fails the comparison), and the number of addresses
+        // Discourse will see once it splits `emails` on commas.
+        let mut recorder = recorder.lock().expect("recorder lock");
+        recorder.puts.push(("group".to_string(), id.to_string()));
+        for (key, value) in decoded_form_fields(&body) {
+            if key == "emails" {
+                recorder
+                    .puts
+                    .push(("count".to_string(), value.split(',').count().to_string()));
+            }
+            recorder.puts.push((key, value));
+        }
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"success":"OK","usernames":["alice"],"emails":["alice@example.test"]}"#.to_string(),
+        )
     } else if method == "GET" && path == "/admin/themes/42.json" {
         ("HTTP/1.1 200 OK", SERVER_THEME_JSON.to_string())
     } else if method == "GET" && path == "/admin/themes/44.json" {
@@ -3143,4 +3166,139 @@ fn webhook_create_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
             "the real `webhook create` run must send exactly one POST"
         );
     }
+}
+
+/// Parse `dsc group add`'s plan - a `would add <N> email(s) to group <G>
+/// (notify=<bool>)` line followed by one indented address per line - into
+/// `group`, `count`, `notify_users` and `emails` (the listed addresses
+/// joined with commas in printed order), the shape the mock records the
+/// real `PUT /groups/:id/members.json` in.
+fn parse_group_add_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    let mut changes = BTreeMap::new();
+    let mut lines = stdout.lines();
+    while let Some(line) = lines.next() {
+        let Some((_, rest)) = line.split_once(": would add ") else {
+            continue;
+        };
+        let Some((count, rest)) = rest.split_once(" email(s) to group ") else {
+            continue;
+        };
+        let Some((group, notify)) = rest.split_once(" (notify=") else {
+            continue;
+        };
+        changes.insert("count".to_string(), count.to_string());
+        changes.insert("group".to_string(), group.to_string());
+        changes.insert(
+            "notify_users".to_string(),
+            notify.trim_end_matches(')').to_string(),
+        );
+        let emails: Vec<&str> = lines
+            .by_ref()
+            .map_while(|line| line.strip_prefix("  "))
+            .collect();
+        changes.insert("emails".to_string(), emails.join(","));
+    }
+    changes
+}
+
+#[test]
+fn group_add_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // Comments, blank lines, a non-address line, CRLF endings, mixed case, a
+    // case-only duplicate and a multi-byte local part: the plan must list
+    // exactly the normalised, deduplicated addresses the real run sends, in
+    // the same order, with the same count and notify flag.
+    const EMAILS_FILE: &str = "# volunteers to add\r\n\
+        Alice@Example.test\r\n\
+        \r\n\
+        bob@example.test  # from the sign-up sheet\r\n\
+        not an address\r\n\
+        ALICE@example.TEST\r\n\
+        Jürgen@Example.test\r\n";
+
+    for (flags, notify) in [(&[][..], "false"), (&["--notify"][..], "true")] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+        let file = write_file(&dir, "emails.txt", EMAILS_FILE);
+        let file = file.to_str().expect("utf-8 temp path");
+
+        let mut real_args = vec!["group", "add", "mock", "41", file];
+        real_args.extend_from_slice(flags);
+        let mut dry_run_args = vec!["--dry-run"];
+        dry_run_args.extend_from_slice(&real_args);
+
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &dry_run_args,
+            &real_args,
+            parse_group_add_planned_changes,
+            &BTreeMap::from([
+                ("group".to_string(), "41".to_string()),
+                ("count".to_string(), "3".to_string()),
+                ("notify_users".to_string(), notify.to_string()),
+                (
+                    "emails".to_string(),
+                    "alice@example.test,bob@example.test,jürgen@example.test".to_string(),
+                ),
+            ]),
+        );
+        // Discourse invites an address that has no account, so the plan must
+        // not present every address as a plain addition.
+        let plan = run_dsc(&dry_run_args, &config_path);
+        assert!(
+            String::from_utf8_lossy(&plan.stdout).contains("is invited rather than added"),
+            "the plan must say that an address with no account is invited"
+        );
+        // One request: the group key is recorded once per PUT.
+        let recorder = recorder.lock().expect("recorder lock");
+        assert_eq!(
+            recorder
+                .puts
+                .iter()
+                .filter(|(key, _)| key == "group")
+                .count(),
+            1,
+            "the real `group add` run must send exactly one PUT: {:?}",
+            recorder.puts
+        );
+    }
+}
+
+#[test]
+fn group_add_and_invite_bulk_refuse_a_line_holding_more_than_one_address() {
+    // Discourse splits a group's `emails` value at commas, so a line such as
+    // `bob@example.test, carol@example.test` would be planned as one address
+    // and added as two. Both commands that read an address list refuse it,
+    // under --dry-run and for real, before any request.
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+    let file = write_file(
+        &dir,
+        "emails.txt",
+        "alice@example.test\nbob@example.test, carol@example.test\n",
+    );
+    let file = file.to_str().expect("utf-8 temp path");
+
+    for args in [
+        &["--dry-run", "group", "add", "mock", "41", file][..],
+        &["group", "add", "mock", "41", file][..],
+        &["--dry-run", "invite", "bulk", "mock", file][..],
+        &["invite", "bulk", "mock", file][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} must refuse");
+        assert!(
+            stderr.contains("line 2 holds a comma"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "a refused address list must send nothing"
+    );
 }
