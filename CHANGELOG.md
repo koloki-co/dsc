@@ -5,6 +5,152 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
+## [0.27.0] - 2026-12-13
+
+### Bug fixes
+
+- **board**: Say when Discourse will drop a grant to the board's owner ([10a5dbc](https://github.com/koloki-co/dsc/commit/10a5dbc59b7f2812c6ac4655b4e9b1b742c8b3ab))
+
+- **board**: Refuse a system or bot account in a board grant ([fd78dab](https://github.com/koloki-co/dsc/commit/fd78dabed4df1400cbe5bbe031c509928e7ac4c5))
+
+- **user**: Look users up without recording a profile visit ([dbc3a77](https://github.com/koloki-co/dsc/commit/dbc3a77dbaa409c0bad0e2ab5d926880562960b5))
+
+- **board**: Say plainly that board edit will not create a tag ([b62b4cd](https://github.com/koloki-co/dsc/commit/b62b4cd9383cac318b603fe7d8f29a77e3d0ee0f))
+
+- **board**: Say a column delete plan removes the column from its board ([0fff89a](https://github.com/koloki-co/dsc/commit/0fff89a9226dda289cba56c05bc3b937d11d0b0f))
+
+- **permalink**: Refuse only scheme-prefixed URLs as permalink paths (R99) ([877c67b](https://github.com/koloki-co/dsc/commit/877c67bfc025533d77349a75f72f1802f36bab05))
+
+- **permalink**: Name only what an update changes in its plan (R99) ([7f958d8](https://github.com/koloki-co/dsc/commit/7f958d82669b01deccf913a38258ddf0d99f25d1))
+
+- **completions**: Never install completions into the working directory (R72) ([4900c94](https://github.com/koloki-co/dsc/commit/4900c94459f7f829963b77524353160b8768208c))
+
+- **update**: Keep the update log out of the working directory (R72) ([982f8e5](https://github.com/koloki-co/dsc/commit/982f8e5d58109e196e0d49bbd9d941816253051b))
+
+- **config**: Ignore an empty or relative HOME in discovery (R72) ([3f8cac5](https://github.com/koloki-co/dsc/commit/3f8cac556269c2b30924c1bc5fab4fb6770db504))
+
+- **config**: Treat empty and relative XDG values as unset in discovery (R72) ([efd4b6b](https://github.com/koloki-co/dsc/commit/efd4b6b45a862718c57b1c3245565f4d1ceab62a))
+
+- **ai**: Give the real reason llm update refuses another provider (R98) ([e9914fa](https://github.com/koloki-co/dsc/commit/e9914fa36fccf11fb630514701aa9409b4dbd868))
+
+- **board**: Name a column listing in the lost-response hint (R96) ([d719b7f](https://github.com/koloki-co/dsc/commit/d719b7fd33d335242b9ff3318bc48b44fe644e56))
+
+- **docs**: Outline the > prompt in the dsc logos ([44e6b6a](https://github.com/koloki-co/dsc/commit/44e6b6a07c05d2e5a2cb085421b6d6e0c5a03c49))
+
+- **user-field**: Keep URL credentials out of snapshot source (R71) ([437d519](https://github.com/koloki-co/dsc/commit/437d5198d51a45e583062c20d6bf5b620e3f364d))
+
+### CI / dependencies
+
+- **deps**: Bump zensical ([6c027da](https://github.com/koloki-co/dsc/commit/6c027da5e083ec39061fc603c3be4e7414c93902))
+
+- **deps**: Bump taiki-e/install-action ([e3e80e3](https://github.com/koloki-co/dsc/commit/e3e80e38c017f133f9362c168f7a8e947d9f8015))
+
+- **deps**: Bump sha2 ([6f49c4f](https://github.com/koloki-co/dsc/commit/6f49c4fe1f0400917f10b0d8462e57e09ca5de22))
+
+- **deps**: Bump serde_json to 1.0.157 for two RustSec advisories ([8839b8f](https://github.com/koloki-co/dsc/commit/8839b8f9895ba85d52b29c7cb3c85bb8bb917c3b))
+
+- **deps**: Bump zensical ([#240](https://github.com/koloki-co/dsc/issues/240)) ([6b42d8b](https://github.com/koloki-co/dsc/commit/6b42d8bffa59a690b9f4f235c5ab54d04de8129b))
+
+- **deps**: Bump the routine-minor-and-patch group with 3 updates ([#239](https://github.com/koloki-co/dsc/issues/239)) ([21edf6f](https://github.com/koloki-co/dsc/commit/21edf6f19c9346a339fd6510f124f6f7d3ef194f))
+
+- **deps**: Bump taiki-e/install-action ([#238](https://github.com/koloki-co/dsc/issues/238)) ([1ddef07](https://github.com/koloki-co/dsc/commit/1ddef07d65bdccd33dc99128357c0e3c0575a494))
+
+### Chores
+
+- Stop agent commits and PRs carrying attribution lines ([d9b0067](https://github.com/koloki-co/dsc/commit/d9b00675c2676d10658de64375d4efb0fadb8968))
+
+### Documentation
+
+- **board**: Describe the full board command family and record the API facts ([4001150](https://github.com/koloki-co/dsc/commit/40011507bc338b64490345b9b5ff4242457dc9bb))
+
+- **board**: Document board delete, column move and column delete ([09de63c](https://github.com/koloki-co/dsc/commit/09de63cec28a83f2457ada899012d4b5b930270a))
+
+- **boards**: Record migration operation requests ([2b7fe24](https://github.com/koloki-co/dsc/commit/2b7fe243a4e61cc305aee43b738d4153bf8db904))
+
+- **roadmap**: Mark eleven merged deliveries as implemented on main ([6420dff](https://github.com/koloki-co/dsc/commit/6420dffaf32fc38dca9569e7b994af4dcc7411d9))
+
+- **roadmap**: Mark merged R73 deliveries as implemented on main ([f11eb93](https://github.com/koloki-co/dsc/commit/f11eb93847fcf302645d69bc4ae5b9911ca7d66a))
+
+- **nightly**: Drop the finished issue #212 spec draft from the queue ([a7eea4c](https://github.com/koloki-co/dsc/commit/a7eea4cad2895c0dc30696ee94c768232b5f667b))
+
+- **spec**: Correct skip-recent and config facts in the run-record draft (R100) ([65fcd7f](https://github.com/koloki-co/dsc/commit/65fcd7fe682d9e0d52350995941d785d422c1fca))
+
+- **roadmap**: Record strict dsc.toml loading as a house-style gap (R101) ([aab1a7f](https://github.com/koloki-co/dsc/commit/aab1a7f4838cfc1bfa6ea3c7ea2bf88d29a3517b))
+
+- **spec**: Draft Markdown maintenance run records for dsc update (R100) ([7f18e25](https://github.com/koloki-co/dsc/commit/7f18e2553c7a6e3f21c03decf37204638b3c85aa))
+
+- **permalink**: Record the koloki-demo round trip and close R99 ([c9b1963](https://github.com/koloki-co/dsc/commit/c9b19638b8e19ef9d691fdc0012e2e8de6120a56))
+
+- Document the shared HOME and XDG rules and close R72 ([ee6da70](https://github.com/koloki-co/dsc/commit/ee6da7042c3d601c46bc34783086e54d3a064bc4))
+
+- **nightly**: Let the nightly merge green patch and minor Dependabot PRs ([7c06ade](https://github.com/koloki-co/dsc/commit/7c06ade0be9da75c896cc447662a850bc467eca4))
+
+- **boards**: Record the live column edit check on koloki-demo (R96) ([f15f50c](https://github.com/koloki-co/dsc/commit/f15f50cbe8f7089dbe6c72f75a05576ec4f75bdc))
+
+- **ai**: Specify feature status and guided setup (R98) ([1ddca78](https://github.com/koloki-co/dsc/commit/1ddca78146fd94996979088dfb64c0b413bfeeca))
+
+- Add the nightly agent runbook ([d19516d](https://github.com/koloki-co/dsc/commit/d19516d9261fa422634c685fe0e6a9bc0ed744b4))
+
+- **roadmap**: Record empty and relative XDG path handling (R72) ([d33beb8](https://github.com/koloki-co/dsc/commit/d33beb887a61a8ec62578254252638178b0006ae))
+
+- **theme**: Put build_push_payload's doc comment back on it ([8c14143](https://github.com/koloki-co/dsc/commit/8c14143710b7c6c22a0e498885dba03a684eb450))
+
+### Features
+
+- **board**: Add board verify for migration reconciliation ([e91e5ba](https://github.com/koloki-co/dsc/commit/e91e5ba79b2bca97a1b9ae0b31362965c7a42361))
+
+- **board**: Add board acl show ([fa7a098](https://github.com/koloki-co/dsc/commit/fa7a09899cb3172460d023d7087fd7d43a49f5f5))
+
+- **board**: Add board create from a definition file ([f72ad42](https://github.com/koloki-co/dsc/commit/f72ad426ce14aab98cabf557b25c7d27d25c8564))
+
+- **board**: Add board edit with a scope preview ([d50926b](https://github.com/koloki-co/dsc/commit/d50926b83bcb8dc618592169fc202b0fd5237380))
+
+- **board**: Add board archive and unarchive, and refuse writes Discourse would reject ([160ddab](https://github.com/koloki-co/dsc/commit/160ddab2f488735e46066b2198165a63eb739937))
+
+- **board**: Add board delete, column move and column delete ([ddab7fe](https://github.com/koloki-co/dsc/commit/ddab7feb54ecf5e59fdf01aee03e3bbeaced97d0))
+
+- **permalink**: Add permalink list, show, create, update and delete (R99) ([81f27b3](https://github.com/koloki-co/dsc/commit/81f27b3871bfa652ee413d40e431948851d29dec))
+
+- **board**: Add `board column edit` (R96) ([e2a36c9](https://github.com/koloki-co/dsc/commit/e2a36c9766291c18dcbd05e021744ed45007e8f0))
+
+- **ai**: Switch AI modules and features on and off (R98) ([5e5c22c](https://github.com/koloki-co/dsc/commit/5e5c22c62459fba1f46afaab97a568ea87e2199f))
+
+- **ai**: Connect providers and switch models from presets (R98) ([34732c6](https://github.com/koloki-co/dsc/commit/34732c6be786a30540e0c7d27a6d0cf55b00d30b))
+
+- **ai**: Add ai status (R98) ([586ae27](https://github.com/koloki-co/dsc/commit/586ae278cf648da29ff918e96277854274c930ff))
+
+- **board**: Add `board column create` (R96) ([9f3a1db](https://github.com/koloki-co/dsc/commit/9f3a1db3ea0a63424d4bcc1c4acbb089cebdf602))
+
+- **theme**: Write snapshot provenance header on pull (R71) ([00d08cd](https://github.com/koloki-co/dsc/commit/00d08cd07b85cfff97b78abdaacea0894146962c))
+
+### Refactor
+
+- **board**: Split board.rs into one module per area ([e1b0bc0](https://github.com/koloki-co/dsc/commit/e1b0bc022eb83cd37cb8e6876f1043c5f21d781c))
+
+- **upcoming-change**: Type the toggle outcome and reuse the form renderer (R73) ([2df894f](https://github.com/koloki-co/dsc/commit/2df894fc214dbace0e7509f73e8dd87950d0be3d))
+
+- **commands**: Share one renderer for dry-run form fields ([9ac3020](https://github.com/koloki-co/dsc/commit/9ac3020dee257cc5ac8b836a13f87ef5dddcd9d8))
+
+- **permalink**: Report mutation actions with an enum (R99) ([613a885](https://github.com/koloki-co/dsc/commit/613a885d5ad82e17779a4f998d1f0b7e63ecf4c3))
+
+- **board**: Type column edit fields and simplify its helpers (R96) ([bc1d2f2](https://github.com/koloki-co/dsc/commit/bc1d2f259b8f995b9990fb4795ee4c97fac8f56e))
+
+- **user-field**: Name the same-site check target as such ([e3d9e54](https://github.com/koloki-co/dsc/commit/e3d9e54652e6e9d98da79622fabaf7ce7a47f992))
+
+### Tests
+
+- Share one stdin runner across the integration tests ([16309ff](https://github.com/koloki-co/dsc/commit/16309fffa0a9ba7c457249c19e9d2fba03916d74))
+
+- Cover webhook create in the R73 plan-fidelity harness ([0cb1f51](https://github.com/koloki-co/dsc/commit/0cb1f513cf81491e5a0deb314b36eb0521ad2242))
+
+- **fidelity**: Check upcoming-change enable/disable dry-run plans against real runs (R73) ([fd60544](https://github.com/koloki-co/dsc/commit/fd605444fdc701c7af7e50c2f71e26eda19787aa))
+
+- **fidelity**: Share the permalink invocations and document Recorder.puts (R73) ([2111f3e](https://github.com/koloki-co/dsc/commit/2111f3ea9cb8828a86c62644cd6b7c1e4251ae92))
+
+- **fidelity**: Check permalink create/update dry-run plans against real runs (R73) ([00b2486](https://github.com/koloki-co/dsc/commit/00b2486ad011c5271caeb93f70d7aea02994ef94))
+
+- **board**: Prove a column create with a lost response is not replayed (R96) ([a5736fe](https://github.com/koloki-co/dsc/commit/a5736fe1734ad905efbb6e5a25723f57e39cbc28))
+
 ## [0.26.0] - 2026-12-01
 
 ### Bug fixes
