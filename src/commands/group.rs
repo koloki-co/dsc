@@ -239,7 +239,7 @@ pub fn group_add(
     let client = DiscourseClient::new(discourse)?;
 
     let raw = read_email_source(local_path)?;
-    let emails = parse_emails(&raw);
+    let emails = parse_emails(&raw)?;
     if emails.is_empty() {
         return Err(anyhow!("no email addresses found in input"));
     }

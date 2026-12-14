@@ -22,7 +22,7 @@ dsc -n invite send myforum charlie@example.com   # dry run, no API call
 dsc invite bulk <discourse> [<local-path>] [--group <id>] [--topic <id>] [--message <text>]
 ```
 
-Iterates the same single-invite endpoint per email. Input is one email per line; blank lines and `#` comments (full-line and inline) are ignored; duplicates collapse. Reads stdin when path is omitted or `-`. Group / topic / message flags apply to every invite. Shows a progress bar.
+Iterates the same single-invite endpoint per email. Input is one email per line; blank lines and `#` comments (full-line and inline) are ignored; duplicates collapse. A line holding a comma is refused; put one address per line. Reads stdin when path is omitted or `-`. Group / topic / message flags apply to every invite. Shows a progress bar.
 
 Honours `--dry-run`, which prints the cleaned email list without sending.
 

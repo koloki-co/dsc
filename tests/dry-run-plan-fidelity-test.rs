@@ -3258,3 +3258,40 @@ fn group_add_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
         );
     }
 }
+
+#[test]
+fn group_add_and_invite_bulk_refuse_a_line_holding_more_than_one_address() {
+    // Discourse splits a group's `emails` value at commas, so a line such as
+    // `bob@example.test, carol@example.test` would be planned as one address
+    // and added as two. Both commands that read an address list refuse it,
+    // under --dry-run and for real, before any request.
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+    let file = write_file(
+        &dir,
+        "emails.txt",
+        "alice@example.test\nbob@example.test, carol@example.test\n",
+    );
+    let file = file.to_str().expect("utf-8 temp path");
+
+    for args in [
+        &["--dry-run", "group", "add", "mock", "41", file][..],
+        &["group", "add", "mock", "41", file][..],
+        &["--dry-run", "invite", "bulk", "mock", file][..],
+        &["invite", "bulk", "mock", file][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} must refuse");
+        assert!(
+            stderr.contains("line 2 holds a comma"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "a refused address list must send nothing"
+    );
+}
