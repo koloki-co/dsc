@@ -4,8 +4,13 @@ Inspect and validate your `dsc.toml` configuration.
 
 Running `dsc config` without a subcommand prints the env-var overrides (if any), the active config file, the source it came from, and (when discovery selected it) the full search order with markers:
 
-```text
-$ dsc config
+```bash
+dsc config
+```
+
+Example output:
+
+``` { .text .no-copy }
 $DSC_CONFIG: (unset)
 $DSC_CONFIG_HOME: (unset)
 

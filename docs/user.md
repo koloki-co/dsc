@@ -49,9 +49,16 @@ GDPR "which forum has this person" lookup: searches every configured forum for a
 
 ```bash
 dsc user find jane@example.com
-# alpha  jane_d  id:42
-# beta   jane    id:7
+```
 
+Example output:
+
+``` { .text .no-copy }
+alpha  jane_d  id:42
+beta   jane    id:7
+```
+
+```bash
 dsc user find jane@example.com --format json
 dsc user find jane@example.com --tags production
 ```
@@ -204,9 +211,16 @@ Lists the groups the given user belongs to, sorted by group name. Default text o
 
 ```bash
 dsc user groups list myforum alice
-# moderators  id:42
-# staff       id:3
+```
 
+Example output:
+
+``` { .text .no-copy }
+moderators  id:42
+staff       id:3
+```
+
+```bash
 dsc user groups list myforum alice --format json
 ```
 

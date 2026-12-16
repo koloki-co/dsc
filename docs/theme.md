@@ -71,7 +71,7 @@ Pushes a local JSON theme file to a Discourse instance.
 
 With `--dry-run`, the plan names the target and then lists each request a real run would send, with every top-level key it carries. Text fields are shown as byte counts rather than inline bodies. Read-only keys from a pulled file (`id`, `default`, `settings`, timestamps) are never sent, so they never appear. When a created theme has a dark palette, the plan also shows the follow-up `PUT` that assigns it:
 
-```text
+``` { .text .no-copy }
 [dry-run] forum: would create theme "Fresh theme" from fresh.json
   POST /admin/themes.json
     color_scheme_id: 3
