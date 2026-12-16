@@ -73,7 +73,12 @@ Reassigns the visible author of a single post by ID, without needing its topic I
 
 ```bash
 dsc post change-owner myforum 61695 janedoe
-# post 61695 in topic 723 reassigned: opsadmin → janedoe
+```
+
+Example output:
+
+``` { .text .no-copy }
+post 61695 in topic 723 reassigned: opsadmin → janedoe
 ```
 
 ## dsc post revision

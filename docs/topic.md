@@ -239,8 +239,13 @@ Useful after a `dsc category push` that created topics with slug-derived titles 
 
 ```bash
 dsc topic title myforum 723 "Get Git: an overview of our workflow"
-# renamed topic 723: "git-overview" → "Get Git: an overview of our workflow"
-# note: topic URL changed from /t/git-overview/723 to /t/get-git-an-overview-of-our-workflow/723
+```
+
+Example output:
+
+``` { .text .no-copy }
+renamed topic 723: "git-overview" → "Get Git: an overview of our workflow"
+note: topic URL changed from /t/git-overview/723 to /t/get-git-an-overview-of-our-workflow/723
 ```
 
 Discourse reserves some slugs (`contact`, `about`, …) as system routes; renaming a topic with a reserved slug returns a clear error instead of failing silently.
@@ -272,8 +277,15 @@ Reassigns the visible author of one or more posts in a topic (`POST /t/{id}/chan
 ```bash
 # Reassign a topic compiled on someone's behalf back to its actual author
 dsc topic change-owner myforum 723 janedoe
-# post 1001 in topic 723 reassigned: opsadmin → janedoe
+```
 
+Example output:
+
+``` { .text .no-copy }
+post 1001 in topic 723 reassigned: opsadmin → janedoe
+```
+
+```bash
 # Reassign specific replies rather than the OP
 dsc topic change-owner myforum 723 janedoe --post 1002 --post 1005
 ```

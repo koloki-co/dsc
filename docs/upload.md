@@ -43,8 +43,15 @@ upload://a1B2c3D4e5F6.jpeg
 ```bash
 # Get the short URL for a screenshot
 dsc upload myforum ./screenshot.png
-# upload://a1B2c3D4e5F6.png
+```
 
+Example output:
+
+``` { .text .no-copy }
+upload://a1B2c3D4e5F6.png
+```
+
+```bash
 # Upload and open the resulting URL in the browser
 dsc upload myforum ./diagram.png --format json | jq -r .url | xargs xdg-open
 

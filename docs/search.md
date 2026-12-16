@@ -13,9 +13,16 @@ Default text output is one topic per line, ID first — easy to pipe into `awk` 
 
 ```bash
 dsc search myforum "release notes"
-# 1525  Daily bookmarks
-#  789  Release notes — March 2026
+```
 
+Example output:
+
+``` { .text .no-copy }
+1525  Daily bookmarks
+ 789  Release notes — March 2026
+```
+
+```bash
 dsc search myforum "release notes" | awk '{print $1}'   # IDs only
 dsc search myforum "release notes" --format json        # full structured output
 ```

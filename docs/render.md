@@ -31,7 +31,12 @@ Turns an unknown variable into a hard error instead of an empty substitution. No
 
 ```bash
 dsc render myforum welcome.md --strict
-# Error: unknown template variable(s): community, support_email
+```
+
+Example output:
+
+``` { .text .no-copy }
+Error: unknown template variable(s): community, support_email
 ```
 
 Use `--strict` when a rendered file is about to be pushed to a live forum - a silently blank substitution is easy to miss in review, and a failed render is not.

@@ -111,11 +111,18 @@ Text output is an aligned table plus an agreement summary; `--format json` (or `
 
 ```bash
 dsc setting audit title
-# forum-a    Alpha Community
-# forum-b    Alpha Community
-# forum-c    <error: api auth failed>
-#
-# 1 distinct values for 'title' across 2 forum(s)
+```
 
+Example output:
+
+``` { .text .no-copy }
+forum-a    Alpha Community
+forum-b    Alpha Community
+forum-c    <error: api auth failed>
+
+1 distinct values for 'title' across 2 forum(s)
+```
+
+```bash
 dsc setting audit login_required --tags production --format json
 ```
