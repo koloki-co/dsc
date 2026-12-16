@@ -642,7 +642,7 @@ pub fn user_groups_add(
 
     let usernames = vec![username.to_string()];
     let outcome = client.add_group_members_by_username(group_id, &usernames, notify)?;
-    if outcome.added_usernames.is_empty() {
+    if outcome.usernames.is_empty() {
         println!(
             "{} was already a member of group {} (or Discourse reported no change)",
             username, group_id

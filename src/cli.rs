@@ -2168,8 +2168,13 @@ pub enum GroupCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
-    /// Bulk add members to a group from a file (or stdin) of email addresses.
+    /// Add accounts to a group by email address, inviting addresses that
+    /// have no account. The plan and the report list which addresses already
+    /// belong to members, which accounts are added and which are invited.
     #[command(visible_alias = "a")]
+    #[command(after_help = "Examples:
+  dsc --dry-run group add myforum 42 new-members.txt
+  dsc group add myforum 42 new-members.txt --notify")]
     Add {
         /// Discourse name.
         discourse: String,
@@ -2180,7 +2185,7 @@ pub enum GroupCommand {
         /// omitted or `-`.
         #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
         local_path: Option<PathBuf>,
-        /// Send Discourse notifications to added users.
+        /// Notify each added account. Invitations are emailed either way.
         #[arg(long)]
         notify: bool,
     },

@@ -629,6 +629,30 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .puts
             .push((format!("DELETE {path}"), name.to_string()));
         ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+    } else if method == "GET" && path.starts_with("/groups/41/members.json?") {
+        // `group add` planning sees no members, in both phases, because each
+        // plans before any PUT. The real run's verification read after its
+        // PUT sees bob, the one account that PUT added.
+        let added = recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .iter()
+            .any(|(key, value)| key == "group" && value == "41");
+        let body = if added {
+            r#"{"members":[{"id":5,"username":"bob"}],"owners":[],"meta":{"total":1}}"#
+        } else {
+            r#"{"members":[],"owners":[],"meta":{"total":0}}"#
+        };
+        ("HTTP/1.1 200 OK", body.to_string())
+    } else if method == "GET" && path.starts_with("/admin/users/list/all.json?email=") {
+        // `group add` planning: only bob has an account.
+        let users = if path.ends_with("email=bob%40example.test") {
+            r#"[{"id":5,"username":"bob"}]"#
+        } else {
+            "[]"
+        };
+        ("HTTP/1.1 200 OK", users.to_string())
     } else if method == "PUT"
         && let Some(id) = path
             .strip_prefix("/groups/")
@@ -648,9 +672,12 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             }
             recorder.puts.push((key, value));
         }
+        // Discourse's reply for this mock's accounts: bob matched, the rest
+        // invited.
         (
             "HTTP/1.1 200 OK",
-            r#"{"success":"OK","usernames":["alice"],"emails":["alice@example.test"]}"#.to_string(),
+            r#"{"success":"OK","usernames":["bob"],"emails":["alice@example.test","jürgen@example.test"]}"#
+                .to_string(),
         )
     } else if method == "GET" && path == "/admin/themes/42.json" {
         ("HTTP/1.1 200 OK", SERVER_THEME_JSON.to_string())
@@ -3168,35 +3195,39 @@ fn webhook_create_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
     }
 }
 
-/// Parse `dsc group add`'s plan - a `would add <N> email(s) to group <G>
-/// (notify=<bool>)` line followed by one indented address per line - into
-/// `group`, `count`, `notify_users` and `emails` (the listed addresses
-/// joined with commas in printed order), the shape the mock records the
-/// real `PUT /groups/:id/members.json` in.
+/// Parse `dsc group add`'s plan into the shape the mock records the real
+/// `PUT /groups/:id/members.json` in: `group` and every form field from the
+/// plan's `~ PUT` line, and `count`, the accounts to add plus the addresses
+/// to invite from its first line, which must equal the number of addresses
+/// Discourse reads from `emails`.
 fn parse_group_add_planned_changes(stdout: &str) -> BTreeMap<String, String> {
     let mut changes = BTreeMap::new();
-    let mut lines = stdout.lines();
-    while let Some(line) = lines.next() {
-        let Some((_, rest)) = line.split_once(": would add ") else {
+    for line in stdout.lines() {
+        if let Some((_, counts)) = line.split_once(": add ") {
+            let number = |text: &str| -> usize {
+                text.split_whitespace()
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0)
+            };
+            let adding = number(counts);
+            let inviting = counts
+                .split_once(", invite ")
+                .map_or(0, |(_, rest)| number(rest));
+            changes.insert("count".to_string(), (adding + inviting).to_string());
+        }
+        let Some(request) = line.strip_prefix("~ PUT /groups/") else {
             continue;
         };
-        let Some((count, rest)) = rest.split_once(" email(s) to group ") else {
+        let Some((group, fields)) = request.split_once("/members.json ") else {
             continue;
         };
-        let Some((group, notify)) = rest.split_once(" (notify=") else {
-            continue;
-        };
-        changes.insert("count".to_string(), count.to_string());
         changes.insert("group".to_string(), group.to_string());
-        changes.insert(
-            "notify_users".to_string(),
-            notify.trim_end_matches(')').to_string(),
-        );
-        let emails: Vec<&str> = lines
-            .by_ref()
-            .map_while(|line| line.strip_prefix("  "))
-            .collect();
-        changes.insert("emails".to_string(), emails.join(","));
+        for field in fields.split(' ') {
+            if let Some((key, value)) = field.split_once('=') {
+                changes.insert(key.to_string(), value.to_string());
+            }
+        }
     }
     changes
 }
@@ -3215,7 +3246,9 @@ fn group_add_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
         ALICE@example.TEST\r\n\
         Jürgen@Example.test\r\n";
 
-    for (flags, notify) in [(&[][..], "false"), (&["--notify"][..], "true")] {
+    // `notify_users` is sent only with --notify: Discourse reads an explicit
+    // false as "send no invitation email" too.
+    for (flags, notify) in [(&[][..], None), (&["--notify"][..], Some("true"))] {
         let recorder = Arc::new(Mutex::new(Recorder::default()));
         let url = start_mock(Arc::clone(&recorder));
         let dir = TempDir::new().expect("tempdir");
@@ -3228,28 +3261,36 @@ fn group_add_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
         let mut dry_run_args = vec!["--dry-run"];
         dry_run_args.extend_from_slice(&real_args);
 
+        let mut expected = BTreeMap::from([
+            ("group".to_string(), "41".to_string()),
+            ("count".to_string(), "3".to_string()),
+            (
+                "emails".to_string(),
+                "alice@example.test,bob@example.test,jürgen@example.test".to_string(),
+            ),
+        ]);
+        if let Some(notify) = notify {
+            expected.insert("notify_users".to_string(), notify.to_string());
+        }
+        // Discourse invites an address that has no account, so the plan must
+        // say which addresses it will invite rather than add. Checked before
+        // the real run, after which the mock reports bob as a member.
+        let plan =
+            String::from_utf8_lossy(&run_dsc(&dry_run_args, &config_path).stdout).into_owned();
+        assert!(
+            plan.contains("add to the group:\n  bob@example.test (bob)")
+                && plan.contains(
+                    "invite by email (no account):\n  alice@example.test\n  jürgen@example.test"
+                ),
+            "the plan must say who is added and who is invited: {plan}"
+        );
         assert_dry_run_plan_matches_real_run(
             &config_path,
             &recorder,
             &dry_run_args,
             &real_args,
             parse_group_add_planned_changes,
-            &BTreeMap::from([
-                ("group".to_string(), "41".to_string()),
-                ("count".to_string(), "3".to_string()),
-                ("notify_users".to_string(), notify.to_string()),
-                (
-                    "emails".to_string(),
-                    "alice@example.test,bob@example.test,jürgen@example.test".to_string(),
-                ),
-            ]),
-        );
-        // Discourse invites an address that has no account, so the plan must
-        // not present every address as a plain addition.
-        let plan = run_dsc(&dry_run_args, &config_path);
-        assert!(
-            String::from_utf8_lossy(&plan.stdout).contains("is invited rather than added"),
-            "the plan must say that an address with no account is invited"
+            &expected,
         );
         // One request: the group key is recorded once per PUT.
         let recorder = recorder.lock().expect("recorder lock");

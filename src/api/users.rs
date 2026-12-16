@@ -190,6 +190,33 @@ impl DiscourseClient {
         serde_json::from_str(&text).context("parsing user search response")
     }
 
+    /// The account whose primary email address is exactly `email`, from the
+    /// admin user list, or `None`. The list is not asked for email addresses,
+    /// so Discourse logs no staff action; an address that is only an
+    /// account's secondary email is not found.
+    pub fn find_user_by_primary_email(&self, email: &str) -> Result<Option<UserSummary>> {
+        let path = format!(
+            "/admin/users/list/all.json?email={}",
+            encode_query_value(email)
+        );
+        let response = self.get(&path)?;
+        let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading user lookup response")?;
+        if !status.is_success() {
+            return Err(http_error("user lookup by email", status, &text));
+        }
+        let mut users: Vec<UserSummary> =
+            serde_json::from_str(&text).context("parsing user lookup response")?;
+        match users.len() {
+            0 | 1 => Ok(users.pop()),
+            count => Err(anyhow!(
+                "{count} accounts have the primary email {email}; expected at most one"
+            )),
+        }
+    }
+
     /// Suspend a user by ID. `until` is an ISO-8601 timestamp (or any string
     /// Discourse accepts, like "forever"); `reason` is mandatory from the UI
     /// but Discourse accepts empty via the API.

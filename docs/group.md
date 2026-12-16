@@ -54,11 +54,58 @@ Permanently deletes a group via `DELETE /admin/groups/:id.json`. Refuses automat
 dsc group add <discourse> <group-id> [<local-path>] [--notify]
 ```
 
-Bulk-add members to a group by email. The input is one email per line; blank lines, lines without an `@` and `#` comments are ignored; duplicates and case differences are collapsed. A line holding a comma is refused, because Discourse would read it as more than one address. Reads stdin when `<local-path>` is omitted or `-`. With `--notify`, Discourse notifies each added user.
+Puts people in a group by email address. An address that belongs to an account adds that account; an address with no account gets an emailed invitation, and accepting it joins the forum and the group. Neither needs a flag.
 
-Discourse adds each address that belongs to an account. An address with no account is not added: Discourse creates an invitation to the group instead, and emails it only with `--notify`. The plan notes this but cannot yet say which addresses have no account (roadmap R103). To invite people deliberately, use [`dsc invite`](invite.md).
+The input is one email per line; blank lines, lines without an `@` and `#` comments are ignored; duplicates and case differences are collapsed. A line holding a comma is refused, because Discourse would read it as more than one address. Reads stdin when `<local-path>` is omitted or `-`.
 
-Honours `--dry-run` (`-n`), which prints the cleaned email list and that note without sending.
+Before sending anything, `dsc` reads the group's members and looks up each address, then sorts the addresses into three lists:
+
+- **already in the group**: the address belongs to a member, so it is left out of the request.
+- **add to the group**: the address belongs to an account that is not a member yet.
+- **invite by email (no account)**: no account has this address, so Discourse emails an invitation to it.
+
+The addresses that need action go in one request, and nothing is sent when every address already belongs to a member. The run reports success only once a fresh read of the group's members shows every added account, and then prints the same lists in the past tense.
+
+`--notify` asks Discourse to notify each added account as well. Invitations are emailed either way.
+
+Honours `--dry-run` (`-n`), which prints the lists and the exact request without sending:
+
+```bash
+dsc -n group add myforum 42 ./new-members.txt
+```
+
+Example output:
+
+``` { .text .no-copy }
+[dry-run] myforum: group 42: add 1 account(s), invite 1 address(es), 1 already member(s)
+already in the group:
+  alice@example.com (alice)
+add to the group:
+  bob@example.com (bob)
+invite by email (no account):
+  carol@example.com
+~ PUT /groups/42/members.json emails=bob@example.com,carol@example.com
+note: added accounts are not notified; pass --notify to notify them
+note: Discourse emails each invitation. An address that is only a secondary address of an account is added to that account instead
+```
+
+The real run reports what it did:
+
+``` { .text .no-copy }
+Group 42 on myforum: added 1 account(s), invited 1 address(es), 1 already member(s).
+already in the group:
+  alice@example.com (alice)
+added to the group:
+  bob@example.com (bob)
+invited by email (no account):
+  carol@example.com
+```
+
+The lookup matches an account's primary email only. Discourse also matches secondary addresses, so an address that is only an account's secondary email appears in the plan as an invitation, but Discourse adds that account instead. The report then lists the address under "added to the group", marked as matched by a secondary address.
+
+Planning makes one lookup per address. Discourse allows an admin API key 60 requests a minute by default, so a long list pauses each time it reaches the limit and then carries on.
+
+More examples:
 
 ```bash
 # From a file
@@ -67,8 +114,8 @@ dsc group add myforum 42 ./new-members.txt
 # From stdin with a pipeline
 printf 'alice@example.com\nbob@example.com\n' | dsc group add myforum 42
 
-# Preview first
-dsc -n group add myforum 42 ./new-members.txt
+# Notify the added accounts as well
+dsc group add myforum 42 ./new-members.txt --notify
 ```
 
-The symmetric per-user view is [`dsc user groups`](user.md).
+To invite people without adding them to a group, use [`dsc invite`](invite.md). The symmetric per-user view is [`dsc user groups`](user.md).

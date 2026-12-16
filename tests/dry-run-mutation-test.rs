@@ -147,6 +147,11 @@ fn get_body(path: &str) -> String {
     if p == "/tag_groups.json" {
         return r#"{"tag_groups":[{"id":1,"name":"G","tag_names":["alpha"],"one_per_topic":false,"parent_tag_name":null,"permissions":{}}]}"#.to_string();
     }
+    if p.starts_with("/groups/") && p.ends_with("/members.json") {
+        // `group add` planning: the group has one other member.
+        return r#"{"members":[{"id":9,"username":"someone"}],"owners":[],"meta":{"total":1}}"#
+            .to_string();
+    }
     if p.starts_with("/groups/") {
         return format!(r#"{{"group":{group}}}"#);
     }

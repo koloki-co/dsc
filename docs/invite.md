@@ -36,4 +36,4 @@ dsc -n invite bulk myforum ./onboarding.txt
 
 - Requires an admin API key; non-admin keys can only invite themselves.
 - The bulk command iterates client-side (one HTTP call per email). On large lists the cross-cutting 429 retry handles transient rate limits transparently; if you hit the per-IP nginx limiter you may want to break the file into chunks.
-- The Discourse-side equivalent of bulk-adding *existing* users to a group (no invite, no email) is [`dsc group add`](group.md#dsc-group-add).
+- To put a list of addresses in a group whether or not they have accounts, use [`dsc group add`](group.md#dsc-group-add): it adds the existing accounts, invites the other addresses by email, and leaves out anyone already in the group.
