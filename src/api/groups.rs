@@ -21,6 +21,9 @@ pub struct AddMembersOutcome {
     pub errors: Vec<String>,
 }
 
+/// Discourse serves group members a page at a time, at most 1,000 per page.
+const GROUP_MEMBERS_PAGE_SIZE: usize = 1_000;
+
 impl DiscourseClient {
     /// Fetch all groups.
     pub fn fetch_groups(&self) -> Result<Vec<GroupSummary>> {
@@ -376,21 +379,43 @@ impl DiscourseClient {
         Ok(Some(body.group))
     }
 
+    /// Fetch every member of a group, a page at a time. Returns `None` only
+    /// when the first page is a 404; authentication and server failures remain
+    /// errors.
     fn fetch_group_members_by_path(&self, path: &str) -> Result<Option<Vec<GroupMember>>> {
-        let response = self.get(path)?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading group members body")?;
-        if !status.is_success() {
-            if status == StatusCode::NOT_FOUND {
-                return Ok(None);
+        let mut members: Vec<GroupMember> = Vec::new();
+        let mut cursor = PageCursor::new("group members");
+        loop {
+            let page = cursor.advance(
+                &format!(
+                    "{path}?limit={GROUP_MEMBERS_PAGE_SIZE}&offset={}",
+                    members.len()
+                ),
+                |page| Ok(page.to_string()),
+            )?;
+            let response = self.get(&page)?;
+            let status = response.status();
+            let text = response
+                .text_capped()
+                .context("reading group members body")?;
+            if !status.is_success() {
+                if status == StatusCode::NOT_FOUND && members.is_empty() {
+                    return Ok(None);
+                }
+                return Err(http_error("group members request", status, &text));
             }
-            return Err(http_error("group members request", status, &text));
+            let body: GroupMembersResponse =
+                serde_json::from_str(&text).context("parsing group members json")?;
+            let received = body.members.len();
+            members.extend(body.members);
+            let complete = match body.meta {
+                Some(meta) => members.len() >= meta.total,
+                None => received < GROUP_MEMBERS_PAGE_SIZE,
+            };
+            if received == 0 || complete {
+                return Ok(Some(members));
+            }
         }
-        let body: GroupMembersResponse =
-            serde_json::from_str(&text).context("parsing group members json")?;
-        Ok(Some(body.members))
     }
 
     fn fetch_groups_admin(&self) -> Result<Option<Vec<GroupSummary>>> {

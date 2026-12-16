@@ -24,7 +24,7 @@ Shows details for a specific group. `--with-defaults` additionally includes the 
 dsc group members <discourse> <group-id> [--format text|json|yaml]
 ```
 
-Lists members of the specified group.
+Lists every member of the specified group. Discourse serves members a page at a time, so `dsc` reads the pages in turn, 1,000 members per request.
 
 ## dsc group copy
 
