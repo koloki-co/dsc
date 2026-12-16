@@ -6,7 +6,7 @@ Export the personal data `dsc` can retrieve about one person into a single, revi
 dsc sar <discourse> <user> [--output <dir>] [--messages] [--dry-run]
 ```
 
-- `<user>` is a **username or an email address** (the email is resolved to the account via the admin user search).
+- `<user>` is a **username or an email address**. An address is resolved through the admin user search to the account that has it, as its primary or a secondary address.
 - `--output` / `-o`: destination directory. Defaults to `sar-<username>-<date>/` in the current directory.
 - `--messages`: also collect the subject's private messages. **Off by default** - PMs necessarily contain other people's personal data, so disclosing them is a judgement call for the controller. When included they are written with a prominent REVIEW REQUIRED banner and flagged in the manifest.
 - `-n` / `--dry-run`: resolve the subject and report what would be collected, writing nothing.

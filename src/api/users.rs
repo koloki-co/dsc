@@ -35,6 +35,23 @@ pub struct UserSummary {
     pub last_seen_at: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
+    /// The account's other addresses. Discourse lists them only alongside
+    /// `email` (`show_emails=true`). Used for matching, not shown.
+    #[serde(default, skip_serializing)]
+    pub secondary_emails: Option<Vec<String>>,
+}
+
+impl UserSummary {
+    /// Whether `email` is one of the account's addresses, primary or
+    /// secondary. Discourse matches an email search term against both, so a
+    /// lookup that compares only the primary address drops accounts it found.
+    pub fn has_email(&self, email: &str) -> bool {
+        let wanted = email.to_lowercase();
+        self.email
+            .iter()
+            .chain(self.secondary_emails.iter().flatten())
+            .any(|address| address.to_lowercase() == wanted)
+    }
 }
 
 /// Distilled /users/<username>.json payload.
@@ -431,6 +448,30 @@ mod tests {
         assert_eq!(users[1].id, -2);
         assert_eq!(users[2].id, 42);
         assert_eq!(users[0].username, "system");
+    }
+
+    #[test]
+    fn user_summary_has_email_matches_primary_and_secondary_addresses() {
+        let user: UserSummary = serde_json::from_str(
+            r#"{"id": 7, "username": "jane", "email": "jane@work.example",
+                "secondary_emails": ["Jane@Home.example"]}"#,
+        )
+        .expect("user with secondary emails");
+        assert!(user.has_email("JANE@work.example"));
+        assert!(user.has_email("jane@home.example"));
+        assert!(!user.has_email("jane@example"));
+        assert!(
+            serde_json::to_value(&user)
+                .expect("serialise")
+                .get("secondary_emails")
+                .is_none(),
+            "secondary addresses are for matching, not output"
+        );
+
+        let without: UserSummary =
+            serde_json::from_str(r#"{"id": 8, "username": "sam", "secondary_emails": null}"#)
+                .expect("null secondary emails");
+        assert!(!without.has_email("sam@example"));
     }
 
     #[test]
