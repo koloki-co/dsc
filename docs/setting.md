@@ -68,7 +68,7 @@ Apply a settings snapshot file to a Discourse. Idempotent: only PUTs values that
 
 Example dry-run output:
 
-```text
+``` { .text .no-copy }
 [dry-run] Setting push plan for prod: 2 changes, 11 unchanged, 0 unknown
   = allowed_iframes: (unchanged)
   ~ title: "Old Title" → "New Title"

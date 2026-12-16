@@ -23,8 +23,13 @@ Discourse's `UploadCreator` converts a PNG to JPEG server-side when the image ex
 
 The uploaded file's extension can therefore differ from what you passed in. Text-mode output flags this when it happens:
 
-```text
-$ dsc upload myforum ./logo.png
+```bash
+dsc upload myforum ./logo.png
+```
+
+Example output:
+
+``` { .text .no-copy }
 note: Discourse returned this upload as "logo.jpeg" (.jpeg instead of .png). PNG-to-JPEG conversion loses transparency; use --upload-type custom_emoji to skip conversion, or set png_to_jpg_quality to 100 to disable it site-wide.
 upload://a1B2c3D4e5F6.jpeg
 ```
