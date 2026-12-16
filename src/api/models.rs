@@ -285,6 +285,14 @@ pub struct GroupMember {
 #[derive(Debug, Deserialize)]
 pub struct GroupMembersResponse {
     pub members: Vec<GroupMember>,
+    /// Paging totals: Discourse serves members a page at a time.
+    #[serde(default)]
+    pub meta: Option<GroupMembersMeta>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GroupMembersMeta {
+    pub total: usize,
 }
 
 /// Response payload for group detail.

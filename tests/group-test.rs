@@ -86,6 +86,51 @@ fn config_for(url: &str, dir: &TempDir) -> std::path::PathBuf {
 }
 
 #[test]
+fn group_members_reads_every_page() {
+    // Discourse serves members a page at a time and gives the full count in
+    // `meta.total`; this mock serves two a page.
+    let responses = vec![
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"members":[{"id":1,"username":"ann"},{"id":2,"username":"ben"}],"owners":[],"meta":{"total":3,"limit":1000,"offset":0}}"#,
+        },
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"members":[{"id":3,"username":"cat"}],"owners":[],"meta":{"total":3,"limit":1000,"offset":2}}"#,
+        },
+    ];
+    let (url, requests, handle) = start_mock(responses);
+    let dir = TempDir::new().expect("tempdir");
+    let output = run_dsc(
+        &["group", "members", "mock", "41", "--format", "json"],
+        &config_for(&url, &dir),
+    );
+    handle.join().expect("mock thread");
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let members: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse structured result");
+    let usernames: Vec<&str> = members
+        .as_array()
+        .expect("member list")
+        .iter()
+        .filter_map(|member| member["username"].as_str())
+        .collect();
+    assert_eq!(usernames, ["ann", "ben", "cat"]);
+    assert_eq!(
+        requests.lock().expect("request log").as_slice(),
+        [
+            "GET /groups/41/members.json?limit=1000&offset=0 HTTP/1.1",
+            "GET /groups/41/members.json?limit=1000&offset=2 HTTP/1.1"
+        ]
+    );
+}
+
+#[test]
 fn group_destroy_resolves_then_deletes_nonautomatic_group() {
     let responses = vec![
         MockResponse {

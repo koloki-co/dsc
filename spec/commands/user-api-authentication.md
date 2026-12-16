@@ -321,7 +321,7 @@ This matrix is a Phase 0 hypothesis derived from current `dsc` endpoints and cur
 | `user info/activity`, `user groups list` | `GET` | `read` or `write` | regular user | Private fields remain filtered |
 | visible `group list/info/members` | `GET` | `read` or `write` | regular user | Current admin-first probes need 403 fallback fixes |
 | `post move`, deleted-topic list/restore, broad edits | mixed | `write` | moderator/category moderator/TL4 as applicable | Validate each Guardian path |
-| `user groups add/remove`, `group add` | write | `write` | group owner/manager or staff | Not self-service group joining; there is no group-side remove command |
+| `user groups add/remove`, `group add` | write | `write` | group owner/manager or staff | Not self-service group joining; there is no group-side remove command. `group add` plans by looking each address up in the staff-only admin user list, so a group owner who is not staff would need another lookup |
 | `category def pull/push`, `category show/get/set/diff/rename` | mixed | `read`/`write` | likely admin | Permission fields may be filtered for non-admins |
 | settings, tag groups, API-backed themes and `theme palette` | mixed | `read`/`write` | admin | Admin routes appear role-gated; validate live |
 | `theme remove`, plugin install/remove | SSH | SSH | SSH operator | Separate from API-backed theme/plugin inspection |

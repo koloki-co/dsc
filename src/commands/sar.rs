@@ -267,12 +267,7 @@ fn resolve_subject(client: &DiscourseClient, user: &str) -> Result<Subject> {
         let matches = client.admin_search_users(user)?;
         let found = matches
             .into_iter()
-            .find(|u| {
-                u.email
-                    .as_deref()
-                    .map(|e| e.eq_ignore_ascii_case(user))
-                    .unwrap_or(false)
-            })
+            .find(|u| u.has_email(user))
             .ok_or_else(|| not_found("user with email", user))?;
         Ok(Subject {
             user_id: found.id,

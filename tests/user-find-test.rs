@@ -128,6 +128,44 @@ fn find_matches_by_exact_email_across_every_forum() {
 }
 
 #[test]
+fn find_matches_an_account_by_a_secondary_address() {
+    // Discourse matches an email search term against secondary addresses
+    // too, and returns the account with its primary `email` and its
+    // `secondary_emails`.
+    let alpha_url = start_mock(
+        200,
+        r#"{"id":42,"username":"jane_d","email":"jane@work.example","secondary_emails":["jane@example.com"]}"#
+            .to_string(),
+    );
+
+    let dir = TempDir::new().expect("tempdir");
+    let config = write_temp_config(
+        &dir,
+        &format!(
+            "[[discourse]]\nname = \"alpha\"\nbaseurl = \"{alpha_url}\"\napikey = \"k\"\napi_username = \"tester\"\n"
+        ),
+    );
+
+    let output = run_dsc(
+        &["user", "find", "jane@example.com", "--format", "json"],
+        &config,
+    );
+    assert!(
+        output.status.success(),
+        "user find failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&output.stdout).expect("user find JSON");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["username"], "jane_d");
+    assert!(
+        rows[0].get("secondary_emails").is_none(),
+        "user find must not expose secondary_emails"
+    );
+}
+
+#[test]
 fn find_reports_no_match_when_nobody_has_the_address() {
     let alpha_url = start_mock(200, user(1, "someone", "someone@example.com"));
 

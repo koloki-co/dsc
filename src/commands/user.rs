@@ -380,17 +380,11 @@ fn find_one(discourse: &DiscourseConfig, email: &str) -> Result<Vec<UserSummary>
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
     let hits = client.admin_search_users(email)?;
-    // admin_search_users matches username/name/email loosely; narrow to an
-    // exact (case-insensitive) email match so a GDPR lookup doesn't report
-    // unrelated accounts that merely share a substring.
-    Ok(hits
-        .into_iter()
-        .filter(|u| {
-            u.email
-                .as_deref()
-                .is_some_and(|e| e.eq_ignore_ascii_case(email))
-        })
-        .collect())
+    // admin_search_users also matches substrings of usernames and primary
+    // addresses; keep only accounts that have this exact address, primary or
+    // secondary, so a GDPR lookup neither reports strangers nor misses the
+    // person.
+    Ok(hits.into_iter().filter(|u| u.has_email(email)).collect())
 }
 
 #[derive(Serialize)]
@@ -642,7 +636,7 @@ pub fn user_groups_add(
 
     let usernames = vec![username.to_string()];
     let outcome = client.add_group_members_by_username(group_id, &usernames, notify)?;
-    if outcome.added_usernames.is_empty() {
+    if outcome.usernames.is_empty() {
         println!(
             "{} was already a member of group {} (or Discourse reported no change)",
             username, group_id

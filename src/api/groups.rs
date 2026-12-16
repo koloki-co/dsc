@@ -15,10 +15,30 @@ use serde_json::Value;
 /// Result of a bulk add-members call.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct AddMembersOutcome {
-    /// Usernames Discourse reported as added by the call.
-    pub added_usernames: Vec<String>,
-    /// Error strings Discourse returned (unknown emails, etc.).
+    /// Every account Discourse matched, including any already in the group.
+    pub usernames: Vec<String>,
+    /// Addresses with no account, which Discourse invited to the group.
+    pub invited_emails: Vec<String>,
+    /// Error strings Discourse returned.
     pub errors: Vec<String>,
+}
+
+/// Discourse serves group members a page at a time, at most 1,000 per page.
+const GROUP_MEMBERS_PAGE_SIZE: usize = 1_000;
+
+/// Exact form body for adding members by email, shared by planning and
+/// application. `notify_users` is sent only when true: Discourse reads an
+/// explicit `false` as "send no invitation email" as well, which would leave
+/// invited people unaware of their invitation.
+pub(crate) fn group_add_by_email_payload(
+    emails: &[String],
+    notify_users: bool,
+) -> Vec<(&'static str, String)> {
+    let mut payload = vec![("emails", emails.join(","))];
+    if notify_users {
+        payload.push(("notify_users", "true".to_string()));
+    }
+    payload
 }
 
 impl DiscourseClient {
@@ -331,10 +351,9 @@ impl DiscourseClient {
     }
 
     /// Add members to a group by email (PUT /groups/:id/members.json).
-    ///
-    /// Returns a tuple of (added_usernames, not_found_emails) parsed loosely
-    /// from the response; both lists may be empty on success if the response
-    /// doesn't surface them.
+    /// Discourse adds each address that belongs to an account and invites the
+    /// rest to the group; the outcome lists the accounts it matched and the
+    /// addresses it invited.
     pub fn add_group_members_by_email(
         &self,
         group_id: u64,
@@ -345,9 +364,7 @@ impl DiscourseClient {
             return Ok(AddMembersOutcome::default());
         }
         let path = format!("/groups/{}/members.json", group_id);
-        let joined = emails.join(",");
-        let notify = if notify_users { "true" } else { "false" };
-        let payload = [("emails", joined.as_str()), ("notify_users", notify)];
+        let payload = group_add_by_email_payload(emails, notify_users);
         let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
         let status = response.status();
         let text = response
@@ -376,21 +393,43 @@ impl DiscourseClient {
         Ok(Some(body.group))
     }
 
+    /// Fetch every member of a group, a page at a time. Returns `None` only
+    /// when the first page is a 404; authentication and server failures remain
+    /// errors.
     fn fetch_group_members_by_path(&self, path: &str) -> Result<Option<Vec<GroupMember>>> {
-        let response = self.get(path)?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading group members body")?;
-        if !status.is_success() {
-            if status == StatusCode::NOT_FOUND {
-                return Ok(None);
+        let mut members: Vec<GroupMember> = Vec::new();
+        let mut cursor = PageCursor::new("group members");
+        loop {
+            let page = cursor.advance(
+                &format!(
+                    "{path}?limit={GROUP_MEMBERS_PAGE_SIZE}&offset={}",
+                    members.len()
+                ),
+                |page| Ok(page.to_string()),
+            )?;
+            let response = self.get(&page)?;
+            let status = response.status();
+            let text = response
+                .text_capped()
+                .context("reading group members body")?;
+            if !status.is_success() {
+                if status == StatusCode::NOT_FOUND && members.is_empty() {
+                    return Ok(None);
+                }
+                return Err(http_error("group members request", status, &text));
             }
-            return Err(http_error("group members request", status, &text));
+            let body: GroupMembersResponse =
+                serde_json::from_str(&text).context("parsing group members json")?;
+            let received = body.members.len();
+            members.extend(body.members);
+            let complete = match body.meta {
+                Some(meta) => members.len() >= meta.total,
+                None => received < GROUP_MEMBERS_PAGE_SIZE,
+            };
+            if received == 0 || complete {
+                return Ok(Some(members));
+            }
         }
-        let body: GroupMembersResponse =
-            serde_json::from_str(&text).context("parsing group members json")?;
-        Ok(Some(body.members))
     }
 
     fn fetch_groups_admin(&self) -> Result<Option<Vec<GroupSummary>>> {
@@ -511,27 +550,22 @@ fn extract_next_groups_path(value: &Value) -> Option<String> {
 
 fn parse_add_members_outcome(body: &str) -> Result<AddMembersOutcome> {
     let value: Value = serde_json::from_str(body).context("parsing add-members response json")?;
-    let added_usernames = value
-        .get("usernames")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let errors = value
-        .get("errors")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let strings = |key: &str| -> Vec<String> {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     Ok(AddMembersOutcome {
-        added_usernames,
-        errors,
+        usernames: strings("usernames"),
+        invited_emails: strings("emails"),
+        errors: strings("errors"),
     })
 }
 
