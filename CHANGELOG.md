@@ -5,7 +5,45 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
-## [0.27.0] - 2026-12-13
+## [0.28.0] - 2026-12-17
+
+### Bug fixes
+
+- **user**: Find an account by any of its addresses in user find and sar ([742e105](https://github.com/koloki-co/dsc/commit/742e1056fb3362a8e1dbd1beb764b07a71e918ba))
+
+- **group**: Read every page of group members ([56ddf6c](https://github.com/koloki-co/dsc/commit/56ddf6c33e4fa94887c23f59cc8f5c9a0e540a42))
+
+- **group**: Say that group add invites addresses with no account ([5427f18](https://github.com/koloki-co/dsc/commit/5427f18f75ce20771e935fd005a01bc788fe2250))
+
+- Refuse an address line holding a comma in group add and invite ([5f89ea0](https://github.com/koloki-co/dsc/commit/5f89ea0195395089120cf3b6aa5c5c0649b4f3a4))
+
+### CI / dependencies
+
+- **deps**: Bump zensical ([3816f33](https://github.com/koloki-co/dsc/commit/3816f33ede8403745e3a0d3e5713a63c7096ab3b))
+
+- **deps**: Bump taiki-e/install-action ([653745d](https://github.com/koloki-co/dsc/commit/653745dfb5981910d0836e778580e2f2aa9e884d))
+
+- **deps**: Bump serde ([4337b39](https://github.com/koloki-co/dsc/commit/4337b39dbf8d628f9be2a80a4e0c84e8f510dc00))
+
+### Documentation
+
+- **nightly**: Strip the footer Claude Code on the web adds to PRs ([6f5edad](https://github.com/koloki-co/dsc/commit/6f5edaddd9fdbd5c36685af777977513d409959e))
+
+- Move example output out of shell blocks ([032c2c9](https://github.com/koloki-co/dsc/commit/032c2c91d1d2e525ca5460f7bf8166569ba27b57))
+
+- **theme**: Mark the dry-run plan sample as output ([ebc7793](https://github.com/koloki-co/dsc/commit/ebc7793f4103bcc106795a0b5e8e358ded7db1b0))
+
+- Separate shell commands from example output ([e854ea3](https://github.com/koloki-co/dsc/commit/e854ea315b57fee3fc155aff23d8c89e0ce633f9))
+
+### Features
+
+- **group**: Say which addresses group add adds, invites or skips ([02d7938](https://github.com/koloki-co/dsc/commit/02d7938167163997a720f7a36a11af11ea244952))
+
+### Tests
+
+- **R73**: Check group add dry-run plan against the real run ([22322ca](https://github.com/koloki-co/dsc/commit/22322ca5dd4c4aee9771d37ceccc052f7f003719))
+
+## [0.27.0] - 2026-12-14
 
 ### Bug fixes
 
