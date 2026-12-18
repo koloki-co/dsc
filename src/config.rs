@@ -223,11 +223,51 @@ pub fn load_config(path: &Path) -> Result<Config> {
         return Ok(Config::default());
     }
     let raw = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let config: Config = toml::from_str(&raw).with_context(|| "parsing config")?;
+    let config = parse_config(path, &raw)?;
     warn_on_discourse_names(&config);
     warn_on_invalid_update_colour(&config);
     warn_on_reserved_template_vars(&config);
     Ok(config)
+}
+
+/// Parse `raw`, the contents of the config file at `path`. A failure names
+/// the file, line and column and gives the parser's reason, but never
+/// quotes the line: `toml`'s own error display repeats the source line,
+/// which in `dsc.toml` can hold an API key. The error carries no source, so
+/// printing its cause chain cannot bring that display back.
+fn parse_config(path: &Path, raw: &str) -> Result<Config> {
+    toml::from_str(raw).map_err(|error| {
+        let reason = error.message().trim().replace('\n', "; ");
+        match error.span() {
+            Some(span) => {
+                let (line, column) = line_and_column(raw, span.start);
+                anyhow!(
+                    "parsing config {} at line {line}, column {column}: {reason}",
+                    path.display()
+                )
+            }
+            None => anyhow!("parsing config {}: {reason}", path.display()),
+        }
+    })
+}
+
+/// The 1-based line and column of byte `offset` in `text`, counting the
+/// column in characters.
+fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut line = 1;
+    let mut column = 1;
+    for (index, character) in text.char_indices() {
+        if index >= offset {
+            break;
+        }
+        if character == '\n' {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
 }
 
 /// User-defined template values can intentionally override built-ins, but
@@ -492,6 +532,55 @@ mod tests {
         let debug = format!("{discourse:?}");
         assert!(debug.contains("#####REDACTED#####"));
         assert!(!debug.contains("never-print-this-secret"));
+    }
+
+    const SECRET: &str = "never-print-this-secret";
+
+    fn refused(raw: &str) -> anyhow::Error {
+        parse_config(Path::new("/configs/dsc.toml"), raw).expect_err("config should be refused")
+    }
+
+    /// `main` prints an error with `{:?}`, which includes every cause.
+    fn assert_secret_not_printed(error: &anyhow::Error) {
+        let printed = format!("{error:?}");
+        assert!(!printed.contains(SECRET), "{printed}");
+        assert_eq!(
+            error.chain().count(),
+            1,
+            "no cause may carry toml's quoted line"
+        );
+    }
+
+    #[test]
+    fn malformed_config_error_names_the_file_and_position_without_quoting_the_line() {
+        let error = refused(&format!(
+            "[[discourse]]\nname = \"myforum\"\nbaseurl = \"https://forum.example.com\"\napikey = \"{SECRET}\n"
+        ));
+        let message = error.to_string();
+        assert!(
+            message.starts_with("parsing config /configs/dsc.toml at line 4, column "),
+            "{message}"
+        );
+        assert_secret_not_printed(&error);
+    }
+
+    #[test]
+    fn invalid_value_error_names_the_file_and_position() {
+        let error = refused(
+            "[[discourse]]\nname = \"myforum\"\nbaseurl = \"https://forum.example.com\"\nssh_port = \"twenty-two\"\n",
+        );
+        let message = error.to_string();
+        assert!(
+            message.starts_with("parsing config /configs/dsc.toml at line 4, column 12: "),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn line_and_column_counts_characters_not_bytes() {
+        let text = "a = \"ü\"\nbé = 1";
+        let offset = text.find("= 1").expect("offset");
+        assert_eq!(line_and_column(text, offset), (2, 4));
     }
 
     #[test]
