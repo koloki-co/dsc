@@ -57,12 +57,25 @@ tags = ["production", "client-a"]
 | `api_username` | for API commands | User to act as (usually `system`). |
 | `fullname` | no | Display name / site title. Auto-populated by `dsc add` and `dsc import` when fetchable. |
 | `ssh_host` | for `update` | SSH config host name for remote updates. |
+| `ssh_user` | no | SSH username for remote operations, when it differs from what `~/.ssh/config` resolves for `ssh_host`. `dsc install` writes it after provisioning. |
+| `ssh_port` | no | SSH port for remote operations, when it is not 22 and `~/.ssh/config` does not set it. `dsc install` writes it after provisioning. |
+| `app_yml_path` | no | Path to the Discourse container definition on the remote host, read by `dsc app` and `dsc snapshot`. Default: `/var/discourse/containers/app.yml`. |
 | `docker_rootless` | no | Set `true` when the instance uses rootless Docker (e.g. provisioned by `dsc harden`). Drops `sudo` from Docker/launcher commands during `dsc update`. Default: `false`. |
 | `changelog_topic_id` | for changelog | Topic ID for update changelog posts. |
 | `tags` | no | Labels for organising installs; used with `--tags` filtering. |
 | `discourse_branch` | no | Discourse branch to compare against during `dsc update` (default: `latest`). Set to `stable` for sites that track the Discourse stable branch. The `--branch` CLI flag overrides this per-run. |
 | `update_colour` | no | Cached theme-derived key colour for `dsc update` labels, as a strict `#RRGGBB` value (e.g. `"#3f8f77"`). A cache, not an authority refreshed on every update - `dsc update` never writes it back. Unset or invalid values fall back to the deterministic hash-based label colour; an invalid value warns on config load. Respects `NO_COLOR`/`DSC_COLOR` and non-terminal output like any other coloured label. |
-| `enabled` | no | Defaults to `true`. Set `false` to skip in bulk operations. |
+| `template` | no | Per-forum variables for `dsc render`, as a `[discourse.template]` table under the forum's entry. A value overrides the `[template.vars]` global of the same name. See [variable resolution](render.md#variable-resolution). |
+
+## Strict loading
+
+`dsc` reads the whole config before running any command that uses it, and stops at the first thing it cannot use: malformed TOML, a value of the wrong type, or a key or section it does not know. A misspelt setting is an error rather than a setting that silently does nothing. The error names the file, line, column and reason. It does not repeat the line, because the line may hold an API key:
+
+``` { .text .no-copy }
+Error: parsing config /home/me/.config/dsc/dsc.toml at line 7, column 1: unknown field `api_key`, expected one of `name`, `baseurl`, `fullname`, `apikey`, `api_username`, `tags`, `changelog_topic_id`, `ssh_host`, `ssh_user`, `ssh_port`, `app_yml_path`, `docker_rootless`, `discourse_branch`, `update_colour`, `template`
+```
+
+Besides its `[[discourse]]` entries, `dsc.toml` takes three optional sections: [`[harden]`](harden.md#configuration-harden-block), [`[template.vars]`](render.md#variable-resolution) and [`[snapshot]`](snapshot.md#find-local-snapshots). The two template tables, `[template.vars]` and each forum's `[discourse.template]`, take any variable name. `dsc` 0.28 and earlier ignored keys they did not know.
 
 ## Notes
 
