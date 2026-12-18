@@ -42,8 +42,11 @@ where
     Ok(value.filter(|v| *v != 0))
 }
 
-/// Top-level configuration for dsc.
+/// Top-level configuration for dsc. Every section refuses keys it does not
+/// know, so a misspelt or unsupported setting stops the load instead of
+/// being ignored.
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub discourse: Vec<DiscourseConfig>,
@@ -66,6 +69,7 @@ pub struct SnapshotConfig {
 /// `dsc render` across every forum, overridden by a matching
 /// `[discourse.template]` key on the target forum. Flat string map only.
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct TemplateConfig {
     #[serde(default)]
     pub vars: BTreeMap<String, String>,
@@ -82,6 +86,7 @@ impl TemplateConfig {
 /// `commands::harden::resolve_options`. CLI flags override this block on
 /// a per-run basis.
 #[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct HardenConfig {
     /// Username for the new sudo-enabled non-root account. Default: `discourse`.
     #[serde(default, deserialize_with = "deserialize_opt_string_empty_as_none")]
@@ -142,6 +147,7 @@ impl HardenConfig {
 
 /// Configuration for a single Discourse install.
 #[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct DiscourseConfig {
     pub name: String,
     pub baseurl: String,
@@ -581,6 +587,99 @@ mod tests {
         let text = "a = \"ü\"\nbé = 1";
         let offset = text.find("= 1").expect("offset");
         assert_eq!(line_and_column(text, offset), (2, 4));
+    }
+
+    const FORUM: &str =
+        "[[discourse]]\nname = \"myforum\"\nbaseurl = \"https://forum.example.com\"\n";
+
+    #[test]
+    fn every_section_refuses_a_key_it_does_not_know() {
+        for (raw, field, line) in [
+            (
+                format!("update_logging = true\n{FORUM}"),
+                "update_logging",
+                1,
+            ),
+            (
+                format!("{FORUM}[update_logging]\ndirectory = \"runs\"\n"),
+                "update_logging",
+                4,
+            ),
+            (format!("{FORUM}api_key = \"{SECRET}\"\n"), "api_key", 4),
+            (format!("{FORUM}[harden]\nssh_prot = 2227\n"), "ssh_prot", 5),
+            (
+                format!("{FORUM}[template]\norganisation = \"Koloki\"\n"),
+                "organisation",
+                5,
+            ),
+            (
+                format!("{FORUM}[snapshot]\ndirectory = \"snapshots\"\ndir = \"x\"\n"),
+                "dir",
+                6,
+            ),
+        ] {
+            let error = refused(&raw);
+            let message = error.to_string();
+            assert!(
+                message.starts_with(&format!(
+                    "parsing config /configs/dsc.toml at line {line}, column "
+                )),
+                "{message}"
+            );
+            assert!(
+                message.contains(&format!("unknown field `{field}`")),
+                "{message}"
+            );
+            assert_secret_not_printed(&error);
+        }
+    }
+
+    #[test]
+    fn template_variable_tables_take_any_variable_name() {
+        let raw = format!(
+            "[template.vars]\norganisation = \"Koloki\"\nsupport_email = \"help@example.com\"\n\n{FORUM}\n[discourse.template]\ncommunity = \"My Forum\"\n"
+        );
+        let config = parse_config(Path::new("/configs/dsc.toml"), &raw).expect("free-form tables");
+        assert_eq!(config.template.vars.len(), 2);
+        assert_eq!(config.discourse[0].template.len(), 1);
+    }
+
+    #[test]
+    fn the_example_config_loads() {
+        let config = parse_config(
+            Path::new("dsc.example.toml"),
+            include_str!("../dsc.example.toml"),
+        )
+        .expect("dsc.example.toml must load");
+        assert!(!config.discourse.is_empty());
+    }
+
+    #[test]
+    fn the_field_reference_lists_exactly_the_discourse_keys_dsc_accepts() {
+        // serde's unknown-field message lists every field the section takes.
+        let message = refused(&format!("{FORUM}not_a_field = 1\n")).to_string();
+        let accepted: std::collections::BTreeSet<&str> = message
+            .split_once("expected one of ")
+            .expect("serde lists the accepted fields")
+            .1
+            .split(", ")
+            .map(|field| field.trim_matches('`'))
+            .collect();
+        let documented: std::collections::BTreeSet<&str> = include_str!("../docs/configuration.md")
+            .split_once("## Field reference")
+            .expect("field reference section")
+            .1
+            .split("\n## ")
+            .next()
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|row| row.strip_prefix("| `")?.split_once('`'))
+            .map(|(field, _)| field)
+            .collect();
+        assert_eq!(
+            documented, accepted,
+            "docs/configuration.md's field reference must list exactly the [[discourse]] keys dsc accepts"
+        );
     }
 
     #[test]
