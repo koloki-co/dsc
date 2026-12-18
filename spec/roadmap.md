@@ -27,7 +27,6 @@ Work toward `v1.0.0`. The stable `RXX` identifiers below are intentionally non-c
 
 ### Contract, documentation, and launch package
 
-- [ ] **R3 - Record an asciinema** (~30s) of the pull → edit → push → diff loop; embed in README. Not a blocker for the pre-1.0 announcement; the post carries the loop as a shell transcript instead.
 - [ ] **R101 - Strict `dsc.toml` loading** - **House-style gap, found 2026-12-09 while reviewing R100.** Only `[snapshot]` rejects unknown keys. The top level, `[[discourse]]`, `[harden]` and `[template]` silently ignore them, so a misspelt key or section is dropped without a word, and an older `dsc` ignores settings it does not know, such as R100's proposed `[update_logging]`. The house style's configuration rule asks for `#[serde(deny_unknown_fields)]` on the root type and every section, with an error that names the file and the offending field. This breaks any config that carries an unknown key, so first audit existing configs, starting with the maintainer's, and decide whether one release only warns. Settle before R2.
 - [ ] **R2 - Cut `v1.0.0`** from a fresh, clean, synchronised worktree once the contract items above are settled, with a release rehearsal (`s/test-fmt-clippy`, docs build, `cargo audit`, `cargo publish --dry-run`) and generated changelog review. No longer gates the announcement.
 
