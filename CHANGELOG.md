@@ -5,6 +5,24 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
+## [0.29.0] - 2026-12-20
+
+### Bug fixes
+
+- **config**: Name the file in config errors without quoting the line ([6981bb8](https://github.com/koloki-co/dsc/commit/6981bb83ebf336ec1af5106529dba80d0453d953))
+
+### Chores
+
+- **cargo**: Point the package homepage at dsc.koloki.co ([cf901e1](https://github.com/koloki-co/dsc/commit/cf901e11aa12685f434e8a2de37047c3d4b7be29))
+
+### Documentation
+
+- **roadmap**: Drop R3, the asciinema recording ([88c7727](https://github.com/koloki-co/dsc/commit/88c7727722a873f8e7269866f9e263db5b0591eb))
+
+### Features
+
+- **config**: Reject unknown keys and sections in dsc.toml **[breaking]** ([d2fb50d](https://github.com/koloki-co/dsc/commit/d2fb50dbef734ffde0caead531d065e40ef9db15))
+
 ## [0.28.0] - 2026-12-17
 
 ### Bug fixes
