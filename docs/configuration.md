@@ -77,6 +77,38 @@ Error: parsing config /home/me/.config/dsc/dsc.toml at line 7, column 1: unknown
 
 Besides its `[[discourse]]` entries, `dsc.toml` takes three optional sections: [`[harden]`](harden.md#configuration-harden-block), [`[template.vars]`](render.md#variable-resolution) and [`[snapshot]`](snapshot.md#find-local-snapshots). The two template tables, `[template.vars]` and each forum's `[discourse.template]`, take any variable name. `dsc` 0.28 and earlier ignored keys they did not know.
 
+## Comments and commented-out forums
+
+To exclude a forum from `dsc update all`, `--tags` and other commands, comment out its whole entry. Include the `[[discourse]]` header, every setting and any `[discourse.template]` table. Uncomment those lines to bring it back. The API key stays in the file, so keep the file private.
+
+**Version warning:** `dsc` 0.29.0 and earlier discard every comment when saving, including commented-out forums.
+
+```toml
+[[discourse]]
+name = "myforum"
+baseurl = "https://forum.example.com"
+
+# Paused until January
+# [[discourse]]
+# name = "oldforum"
+# baseurl = "https://old.example.com"
+# apikey = "old_forum_api_key"
+
+[[discourse]]
+name = "otherforum"
+baseurl = "https://other.example.com"
+```
+
+Commenting out just the header leaves the keys active. They can end up in the preceding table or cause a duplicate-key error.
+
+[`dsc add`](add.md), [`dsc import`](import.md) and [`dsc install`](install.md) append forums. [`dsc list tidy`](list.md#dsc-list-tidy) sorts them and fills missing fields. [`dsc list rm`](list.md#dsc-list-rm) removes one. These commands preserve commented-out forums, blank lines, key order and the spelling of unchanged values. Empty placeholders such as `apikey = ""` stay until filled in.
+
+A plain label directly above `[[discourse]]` moves with the forum on `list tidy` and goes with it on `list rm`. Leave a blank line after a general note to keep it separate. `dsc` keeps a block containing a commented-out header or assignment even without a blank line.
+
+Before saving, `dsc` checks that the edited text loads with the intended settings. If the check fails, it leaves the file untouched. If you have written forums as positional arrays (`discourse = [["myforum", "https://forum.example.com"]]`), convert them to `[[discourse]]` entries before saving. `dsc` can read positional arrays, but it needs named fields to edit them.
+
+Leave the file alone while one of these commands runs. Each saves the settings it read when it started, so a setting changed by hand in the meantime is undone. This matters most for `dsc install`, which provisions a server for several minutes before it saves.
+
 ## Notes
 
 - `dsc add` without `--interactive` appends a full `[[discourse]]` template containing every supported config key, using placeholders like `""`, `[]`, and `0`.
