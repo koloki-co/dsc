@@ -2771,9 +2771,10 @@ fn parse_topic_title_planned_changes(stdout: &str) -> BTreeMap<String, String> {
 
 #[test]
 fn topic_title_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
-    // Spaces, form-reserved characters (`&`, `=`, `+`, `%`), quotes and a
+    // Spaces, including a leading and a trailing one that neither phase may
+    // trim, form-reserved characters (`&`, `=`, `+`, `%`), quotes and a
     // multi-byte character must all reach the wire exactly as planned.
-    let title = r#"Café & "ops" = 100% + more"#;
+    let title = r#" Café & "ops" = 100% + more "#;
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let url = start_mock(Arc::clone(&recorder));
     let dir = TempDir::new().expect("tempdir");
