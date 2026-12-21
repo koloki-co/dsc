@@ -831,8 +831,13 @@ pub fn topic_title(
 
     if dry_run {
         println!(
-            "[dry-run] {}: would rename topic {}: \"{}\" → \"{}\"",
-            discourse.name, topic_id, old_title, title
+            "[dry-run] {}: would rename topic {}: \"{}\" → \"{}\" (PUT /t/{}.json {})",
+            discourse.name,
+            topic_id,
+            old_title,
+            title,
+            topic_id,
+            render_form_fields(&crate::api::topic_title_payload(title))
         );
         if !url_note.is_empty() {
             println!("{}", url_note);
