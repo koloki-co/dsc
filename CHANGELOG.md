@@ -5,6 +5,28 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
+## [0.29.1] - 2026-12-21
+
+### Bug fixes
+
+- **config**: Refuse to overwrite edits made while a command runs ([a1d260e](https://github.com/koloki-co/dsc/commit/a1d260efb997bca6283ae71ed7d6858ac4368dff))
+
+- **config**: Preserve disabled forums beside active entries ([8878718](https://github.com/koloki-co/dsc/commit/8878718629a2750f01937aefdc37700b31dcd7f0))
+
+- **config**: Keep comments when dsc rewrites dsc.toml ([60c96b2](https://github.com/koloki-co/dsc/commit/60c96b2973401b26280b07c20dc085e4fca217f9))
+
+- **topic**: Make renaming a topic to its current title a no-op ([ddfa18d](https://github.com/koloki-co/dsc/commit/ddfa18df73d93f7802c05fb785808d880a9042fb))
+
+### Documentation
+
+- **roadmap**: Add R106 config comments and R107 release tags ([5445622](https://github.com/koloki-co/dsc/commit/5445622d6c546e39fe1a625a0bd37e0fee07cc15))
+
+### Tests
+
+- **topic**: Catch a trimmed title in the topic title fidelity test ([b386d83](https://github.com/koloki-co/dsc/commit/b386d83026d721c8c8a7e5f0e6fde7aff289043b))
+
+- **topic**: Check the topic title dry-run plan against a real run ([456a2cf](https://github.com/koloki-co/dsc/commit/456a2cf365d473517cfa7ee6ede4b6c843e726c1))
+
 ## [0.29.0] - 2026-12-20
 
 ### Bug fixes
