@@ -10,6 +10,10 @@ On 8 December 2026, installed `dsc` 0.25.0 was checked on another production for
 
 ## First delivery: column create and edit
 
+### Field follow-up - 17 December 2026
+
+An operator requested restoration of legacy Kanban views linked from an administrative Docs index, with columns inferred from commonly used tags. Installed `dsc 0.26.0 board --help` exposes `scaffold`, `list`, `show`, `pull`, `templates` and `column create/edit`, but not `board create`, `board edit`, `board acl show` or `board verify`. The branch delivery described below is therefore not available through the installed binary. Creating a fixed scaffold and binding its columns is not an adequate substitute: the installed commands cannot establish the required category/tag constraints or initial named-group grants. No board was created, source topics were not retagged and existing board settings were left unchanged. Install a build containing the first-class board administration delivery before attempting this migration through `dsc`; do not create an unscoped tag board as a workaround. The target index also links organisational committees whose topics have few workflow tags, so confirm which source lists are intended before inventing task-stage columns for those categories.
+
 ```text
 dsc board column create <discourse> <board-id> <title> [--tag <name>] [--sort priority|recency]
 dsc board column edit <discourse> <board-id> <column-id> [--title <title>] [--tag <name> | --clear-tag] [--sort priority|recency]
