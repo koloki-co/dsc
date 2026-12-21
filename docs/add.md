@@ -1,6 +1,6 @@
 # dsc add
 
-Adds one or more Discourses to `dsc.toml`, creating one entry per name.
+Adds one or more Discourses to `dsc.toml`, creating one entry per name after the last existing entry. The rest of the file, [comments included](configuration.md#comments-and-commented-out-forums), stays as it is.
 
 ```
 dsc add <name>,<name>,... [--interactive]

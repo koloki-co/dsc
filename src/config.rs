@@ -15,6 +15,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod edit;
+
 /// Env var pointing at an explicit config file path. Wins over the discovered
 /// search hierarchy; missing-file is an error, not a silent fall-through.
 pub const ENV_CONFIG: &str = "DSC_CONFIG";
@@ -45,7 +47,7 @@ where
 /// Top-level configuration for dsc. Every section refuses keys it does not
 /// know, so a misspelt or unsupported setting stops the load instead of
 /// being ignored.
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
@@ -59,7 +61,7 @@ pub struct Config {
 }
 
 /// Local installation snapshot settings in `[snapshot]`.
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotConfig {
     pub directory: PathBuf,
@@ -68,7 +70,7 @@ pub struct SnapshotConfig {
 /// `[template]` section of `dsc.toml`: global variables available to
 /// `dsc render` across every forum, overridden by a matching
 /// `[discourse.template]` key on the target forum. Flat string map only.
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TemplateConfig {
     #[serde(default)]
@@ -146,7 +148,7 @@ impl HardenConfig {
 }
 
 /// Configuration for a single Discourse install.
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DiscourseConfig {
     pub name: String,
@@ -311,9 +313,51 @@ fn warn_on_reserved_template_vars(config: &Config) {
 /// alone; the write then fails with the existing, clearer "refusing to
 /// write through symbolic link" error from `reject_symlink` rather than
 /// this function inventing a new failure mode for that case.
+///
+/// An existing file is edited in place rather than replaced, so its
+/// comments and layout survive (see the `edit` module).
 pub fn save_config(path: &Path, config: &Config) -> Result<()> {
-    let raw = toml::to_string_pretty(config).with_context(|| "serializing config")?;
-    write_config_file(&resolve_symlink_target(path), raw.as_bytes())?;
+    let target = resolve_symlink_target(path);
+    let rewritten = toml::to_string_pretty(config).with_context(|| "serializing config")?;
+    let raw = match read_existing(&target)? {
+        Some(current) if !current.trim().is_empty() => {
+            edit_existing(&target, &current, &rewritten)?
+        }
+        _ => rewritten,
+    };
+    write_config_file(&target, raw.as_bytes())?;
+    Ok(())
+}
+
+/// The text of the file at `path`, or `None` when there is no file yet.
+fn read_existing(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// `current`, the config file at `path`, edited to hold `rewritten`'s
+/// settings while keeping its comments and layout.
+fn edit_existing(path: &Path, current: &str, rewritten: &str) -> Result<String> {
+    // The command loaded this file when it started; refuse to edit it if it
+    // has since changed into something dsc cannot load.
+    parse_config(path, current)?;
+    let edited = edit::edit_in_place(current, rewritten)?;
+    ensure_same_settings(path, &edited, rewritten)?;
+    Ok(edited)
+}
+
+/// Refuse an edited file that would not load exactly as a plain rewrite.
+fn ensure_same_settings(path: &Path, edited: &str, rewritten: &str) -> Result<()> {
+    let intended = parse_config(path, rewritten)?;
+    if parse_config(path, edited).ok() != Some(intended) {
+        return Err(anyhow!(
+            "left {} unchanged: dsc could not keep its comments without also changing other settings. This is a bug in dsc; please report it",
+            path.display()
+        ));
+    }
     Ok(())
 }
 
@@ -827,6 +871,66 @@ mod tests {
         assert!(written.contains(r#"region = "EU""#));
         assert!(written.contains("[snapshot]"));
         assert!(written.contains(r#"directory = "snapshots""#));
+    }
+
+    #[test]
+    fn save_config_keeps_the_comments_in_an_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dsc.toml");
+        let original = format!(
+            "# My forums\n{FORUM}apikey = \"key\"  # admin key\n\n# Paused\n# [[discourse]]\n# name = \"old\"\n"
+        );
+        fs::write(&path, &original).unwrap();
+        let mut config = load_config(&path).unwrap();
+        config.discourse.push(DiscourseConfig {
+            name: "another".to_string(),
+            baseurl: "https://another.example".to_string(),
+            ..DiscourseConfig::default()
+        });
+
+        save_config(&path, &config).unwrap();
+
+        let written = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            written,
+            original.replace(
+                "\n# Paused",
+                "\n[[discourse]]\nname = \"another\"\nbaseurl = \"https://another.example\"\n\n# Paused"
+            )
+        );
+        assert_eq!(load_config(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn save_config_refuses_a_file_that_changed_into_one_dsc_cannot_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dsc.toml");
+        let changed = format!("{FORUM}api_key = \"{SECRET}\"\n");
+        fs::write(&path, &changed).unwrap();
+
+        let error = save_config(&path, &Config::default()).unwrap_err();
+
+        assert!(
+            error.to_string().contains("unknown field `api_key`"),
+            "{error}"
+        );
+        assert_secret_not_printed(&error);
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    }
+
+    #[test]
+    fn an_edit_that_would_change_settings_is_refused() {
+        let path = Path::new("/configs/dsc.toml");
+        let rewritten = FORUM.to_string();
+        ensure_same_settings(path, &rewritten, &rewritten).expect("same settings");
+        let error = ensure_same_settings(path, &format!("{FORUM}ssh_port = 2222\n"), &rewritten)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("left /configs/dsc.toml unchanged"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -15,6 +15,10 @@
 #   4. $DSC_CONFIG_HOME/dsc.toml  (defaults to ~/.config/dsc/dsc.toml)
 #   5. system locations ($XDG_CONFIG_DIRS, /etc/dsc/..., /usr/local/etc/...)
 # Run `dsc config` to see which path is active and why.
+#
+# dsc keeps your comments when it changes this file. To take a forum out of
+# service without deleting it, comment out every line of its entry, including
+# [[discourse]], and leave a blank line after it.
 
 [[discourse]]
 name = "myforum"                                   # unique short name; used everywhere in the CLI

@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Commands that change `dsc.toml` edit it in place (R106): comments,
+//! including a commented-out forum, survive `dsc add`, `dsc list tidy` and
+//! `dsc list rm`. `src/config/edit.rs` covers the layout rules in detail.
+
+mod common;
+use common::*;
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+
+const CONFIG: &str = r#"# My forums
+
+[[discourse]]
+name = "zeta"
+fullname = "Zeta"
+baseurl = "https://zeta.example"  # production
+
+# Paused until January
+# [[discourse]]
+# name = "beta"
+# apikey = "beta-key"
+
+# Staging
+[[discourse]]
+name = "alpha"
+fullname = "Alpha"
+baseurl = "https://alpha.example"
+"#;
+
+const PAUSED: &str =
+    "# Paused until January\n# [[discourse]]\n# name = \"beta\"\n# apikey = \"beta-key\"\n";
+
+fn run(args: &[&str], config: &Path) -> String {
+    let output = run_dsc(args, config);
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read_to_string(config).expect("read config")
+}
+
+fn listed(config: &Path) -> String {
+    let output = run_dsc(&["list"], config);
+    assert!(output.status.success(), "the edited config must load");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn add_tidy_and_rm_keep_the_comments_in_dsc_toml() {
+    let dir = TempDir::new().expect("tempdir");
+    let config = write_temp_config(&dir, CONFIG);
+
+    let text = run(&["add", "gamma"], &config);
+    assert!(
+        text.starts_with(CONFIG),
+        "add must append and change nothing else:\n{text}"
+    );
+    assert!(
+        text[CONFIG.len()..].starts_with("\n[[discourse]]\nname = \"gamma\"\n"),
+        "{text}"
+    );
+
+    let text = run(&["list", "tidy"], &config);
+    let position = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} missing after tidy:\n{text}"))
+    };
+    assert!(text.starts_with("# My forums\n\n# Staging\n[[discourse]]\nname = \"alpha\"\n"));
+    assert!(position(PAUSED) < position("name = \"gamma\""));
+    assert!(position("name = \"gamma\"") < position("name = \"zeta\""));
+    assert!(text.contains("baseurl = \"https://zeta.example\"  # production\n"));
+
+    let text = run(&["list", "rm", "alpha", "--yes"], &config);
+    assert!(
+        text.starts_with(&format!(
+            "# My forums\n\n{PAUSED}\n[[discourse]]\nname = \"gamma\"\n"
+        )),
+        "rm must take alpha and the comment directly above it, and nothing else:\n{text}"
+    );
+    assert!(
+        !text.contains("Staging") && !text.contains("alpha"),
+        "{text}"
+    );
+
+    let names = listed(&config);
+    assert!(names.contains("gamma") && names.contains("zeta") && !names.contains("alpha"));
+}
