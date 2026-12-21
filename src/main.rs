@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use clap::{CommandFactory, Parser};
 use dsc::cli::*;
 use dsc::commands;
@@ -18,8 +18,8 @@ fn map_section(s: SectionArg) -> SectionFilter {
     }
 }
 use dsc::config::{
-    ConfigSource, ENV_CONFIG, ENV_CONFIG_HOME, config_search_paths, load_config,
-    resolve_config_source, save_config,
+    ConfigEdit, ConfigSource, ENV_CONFIG, ENV_CONFIG_HOME, config_search_paths, load_config,
+    resolve_config_source,
 };
 
 fn map_role(role: RoleArg) -> Role {
@@ -234,13 +234,17 @@ fn main() -> Result<()> {
         } => commands::list::list_discourses(&config, format, tags.as_deref(), open, verbose),
 
         Commands::Add { names, interactive } => {
+            let edit = ConfigEdit::begin(&config_path, &config)?;
             commands::add::add_discourses(&mut config, &names, interactive)?;
-            save_config(&config_path, &config)
+            edit.save(&config)
+                .context("dsc add: new forums were not saved")
         }
 
         Commands::Import { path } => {
+            let edit = ConfigEdit::begin(&config_path, &config)?;
             commands::import::import_discourses(&mut config, path.as_deref())?;
-            save_config(&config_path, &config)
+            edit.save(&config)
+                .context("dsc import: imported forums were not saved")
         }
 
         Commands::Update {

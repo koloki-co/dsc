@@ -226,7 +226,13 @@ impl AtomicOutput {
         self.file.as_mut().expect("atomic output already committed")
     }
 
-    pub fn commit(mut self) -> Result<()> {
+    pub fn commit(self) -> Result<()> {
+        self.commit_checked(|| Ok(()))
+    }
+
+    /// Run the caller's final precondition after the potentially slow sync.
+    /// On failure Drop removes the staged file and leaves the destination alone.
+    pub(crate) fn commit_checked(mut self, check: impl FnOnce() -> Result<()>) -> Result<()> {
         if let Some(mut file) = self.file.take() {
             file.flush()
                 .with_context(|| format!("flushing {}", self.temporary_path.display()))?;
@@ -234,6 +240,7 @@ impl AtomicOutput {
                 .with_context(|| format!("syncing {}", self.temporary_path.display()))?;
         }
         reject_symlink(&self.destination)?;
+        check()?;
         if self.destination.exists() && !self.overwrite {
             return Err(anyhow!(
                 "refusing to overwrite {}; pass --force to replace it",

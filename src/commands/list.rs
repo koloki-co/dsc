@@ -6,7 +6,7 @@ use crate::cli::OutputFormat;
 use crate::commands::common::{
     emit_output_with, fetch_fullnames, open_url_detached, parse_tags, require_yes,
 };
-use crate::config::{Config, DiscourseConfig, save_config};
+use crate::config::{Config, ConfigEdit, DiscourseConfig};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -43,6 +43,7 @@ impl<'a> From<&'a DiscourseConfig> for DiscourseListEntry<'a> {
 }
 
 pub fn list_tidy(config_path: &Path, config: &mut Config) -> Result<()> {
+    let edit = ConfigEdit::begin(config_path, config)?;
     // Capture missing fields based on the loaded config *before* we insert placeholders.
     // Note: `DiscourseConfig` deserializers treat empty strings/0 as None for some fields.
     let mut missing_report: HashMap<String, Vec<&'static str>> = HashMap::new();
@@ -110,7 +111,8 @@ pub fn list_tidy(config_path: &Path, config: &mut Config) -> Result<()> {
             .then_with(|| a.name.cmp(&b.name))
     });
 
-    save_config(config_path, config)?;
+    edit.save(config)
+        .context("dsc list tidy: sorting and missing fields were not saved")?;
 
     // Print missing fields per discourse.
     for d in &config.discourse {
@@ -148,8 +150,10 @@ pub fn remove_discourse(
         return Ok(());
     }
     require_yes(yes, action, true)?;
+    let edit = ConfigEdit::begin(config_path, config)?;
     let removed = config.discourse.remove(index);
-    save_config(config_path, config)?;
+    edit.save(config)
+        .with_context(|| format!("dsc list rm: did not remove '{}'", removed.name))?;
     println!(
         "Removed configured discourse '{}' ({}) from {}",
         removed.name,
