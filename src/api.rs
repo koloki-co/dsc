@@ -72,7 +72,9 @@ pub use staff_action_logs::{StaffActionLog, StaffActionLogFilter, StaffLogLinkag
 pub use tags::TagGroupInfo;
 pub use tags::{TagInfo, TagListTopic, TopicListTag};
 pub use tags::{rename_tag_payload, topic_tags_payload};
-pub use topics::{DeletedTopicSummary, PmTopicSummary, PostEditOptions, PostInfo};
+pub use topics::{
+    DeletedTopicSummary, PmTopicSummary, PostEditOptions, PostInfo, topic_title_payload,
+};
 pub use upcoming_changes::{
     UPCOMING_CHANGES_TOGGLE_PATH, UpcomingChange, UpcomingChangeDetail,
     upcoming_change_toggle_payload,

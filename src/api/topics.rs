@@ -495,7 +495,7 @@ impl DiscourseClient {
     /// error.
     pub fn set_topic_title(&self, topic_id: u64, title: &str) -> Result<()> {
         let path = format!("/t/{}.json", topic_id);
-        let payload = [("title", title)];
+        let payload = topic_title_payload(title);
         let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
         let status = response.status();
         let text = response
@@ -725,6 +725,12 @@ fn post_edit_payload<'a>(raw: &'a str, opts: PostEditOptions) -> Vec<(&'static s
         payload.push(("post[skip_revision]", "true"));
     }
     payload
+}
+
+/// Form fields for `PUT /t/{id}.json` that rename a topic. Shared with the
+/// `topic title --dry-run` plan, which prints exactly these fields.
+pub fn topic_title_payload(title: &str) -> [(&'static str, &str); 1] {
+    [("title", title)]
 }
 
 #[cfg(test)]

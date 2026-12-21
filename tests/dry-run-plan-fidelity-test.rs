@@ -378,6 +378,12 @@ fn tags_topic_json(tags: &[String]) -> String {
     .to_string()
 }
 
+/// `topic title` fixture: topic 919 is titled `Old title`. The real run reads
+/// it once before its PUT and never re-reads it, so the title stays frozen for
+/// both phases.
+const TITLE_TOPIC_ID: u64 = 919;
+const TITLE_TOPIC_JSON: &str = r#"{"id":919,"title":"Old title","slug":"old-title","category_id":4,"posts_count":1,"post_stream":{"posts":[]}}"#;
+
 fn status_topic_json(topic_id: u64, closed: bool) -> String {
     format!(
         r#"{{"id":{topic_id},"title":"Status topic {topic_id}","slug":"status-topic-{topic_id}","category_id":4,"closed":{closed},"archived":false,"posts_count":2,"post_stream":{{"posts":[]}}}}"#
@@ -1002,6 +1008,25 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
         (
             "HTTP/1.1 200 OK",
             format!(r#"{{"basic_topic":{{"id":{TAGS_TOPIC_ID}}}}}"#),
+        )
+    } else if method == "GET" && path == format!("/t/{TITLE_TOPIC_ID}.json") {
+        ("HTTP/1.1 200 OK", TITLE_TOPIC_JSON.to_string())
+    } else if method == "PUT" && path == format!("/t/{TITLE_TOPIC_ID}.json") {
+        // `topic title`: recorded as `PUT <path> -> <every decoded form
+        // key=value, in wire order>`, so an extra field (category, tags), a
+        // missing title or a differently encoded value fails the comparison.
+        let fields: Vec<String> = decoded_form_fields(&body)
+            .into_iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("PUT {path}"), fields.join("&")));
+        (
+            "HTTP/1.1 200 OK",
+            format!(r#"{{"basic_topic":{{"id":{TITLE_TOPIC_ID}}}}}"#),
         )
     } else if method == "GET" && path == format!("/t/{MOVE_TOPIC_ID}.json") {
         let category = recorder
@@ -2723,6 +2748,67 @@ fn topic_tags_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() 
             "the real `topic tags {tags:?}` run must send exactly one PUT"
         );
     }
+}
+
+/// Parse `dsc topic title`'s `[dry-run] <forum>: would rename topic <id>:
+/// "<old>" → "<new>" (PUT <path> title=<new>)` line into
+/// `PUT <path> -> title=<new>`, matching how the mock records the real run's
+/// decoded `PUT /t/:id.json` form body. The value may hold spaces, so only the
+/// path is split off; a second planned field would appear in the remainder
+/// separated by a space and fail the comparison.
+fn parse_topic_title_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter(|line| line.contains(": would rename topic "))
+        .filter_map(|line| {
+            let (_, request) = line.trim_end().rsplit_once(" (PUT ")?;
+            let request = request.strip_suffix(')')?;
+            let (path, fields) = request.split_once(' ')?;
+            Some((format!("PUT {path}"), fields.to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn topic_title_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // Spaces, including a leading and a trailing one that neither phase may
+    // trim, form-reserved characters (`&`, `=`, `+`, `%`), quotes and a
+    // multi-byte character must all reach the wire exactly as planned.
+    let title = r#" Café & "ops" = 100% + more "#;
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    let dry_args = ["--dry-run", "topic", "title", "mock", "919", title];
+    let real_args = ["topic", "title", "mock", "919", title];
+
+    let dry_run = run_dsc(&dry_args, &config_path);
+    let dry_stdout = String::from_utf8_lossy(&dry_run.stdout);
+    assert!(
+        dry_stdout.contains(&format!(
+            r#"would rename topic 919: "Old title" → "{title}""#
+        )),
+        "the plan must name the frozen current title and the target title: {dry_stdout}"
+    );
+    assert!(
+        dry_stdout.contains("would change from /t/old-title/919 to /t/cafe-ops-100-more/919"),
+        "the plan must disclose the URL change: {dry_stdout}"
+    );
+
+    assert_dry_run_plan_matches_real_run(
+        &config_path,
+        &recorder,
+        &dry_args,
+        &real_args,
+        parse_topic_title_planned_changes,
+        &BTreeMap::from([("PUT /t/919.json".to_string(), format!("title={title}"))]),
+    );
+    assert_eq!(
+        recorder.lock().expect("recorder lock").puts.len(),
+        1,
+        "the real `topic title` run must send exactly one PUT"
+    );
 }
 
 /// Parse `dsc tag rename`'s `[dry-run] would rename tag '<old>' -> '<new>' on
