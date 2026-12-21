@@ -2811,6 +2811,57 @@ fn topic_title_dry_run_plan_matches_the_real_run_against_the_same_frozen_state()
     );
 }
 
+#[test]
+fn topic_title_to_the_exact_current_title_plans_and_sends_nothing() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // Topic 919 is already titled `Old title`, so renaming it to that title is
+    // a no-op in both phases: no planned request line, and no PUT.
+    for args in [
+        &["--dry-run", "topic", "title", "mock", "919", "Old title"][..],
+        &["topic", "title", "mock", "919", "Old title"][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            parse_topic_title_planned_changes(&stdout).is_empty(),
+            "{args:?} must not plan a rename: {stdout}"
+        );
+        assert!(
+            stdout.contains(r#"topic 919 is already titled "Old title"; no change"#),
+            "{args:?}: {stdout}"
+        );
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "a topic that already has the title must receive no request"
+    );
+
+    // Only an exact match is a no-op: changing just the case is a real rename.
+    let output = run_dsc(
+        &["topic", "title", "mock", "919", "Old Title"],
+        &config_path,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        recorder.lock().expect("recorder lock").puts,
+        [("PUT /t/919.json".to_string(), "title=Old Title".to_string())],
+        "a case-only rename must still be sent"
+    );
+}
+
 /// Parse `dsc tag rename`'s `[dry-run] would rename tag '<old>' -> '<new>' on
 /// '<forum>' (PUT <path> <json>)` line into `PUT <path> -> <json>`, matching
 /// how the mock records the real run's `PUT /tag/:old.json` body.

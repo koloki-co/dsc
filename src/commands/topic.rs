@@ -798,7 +798,8 @@ pub fn topic_new(
 }
 
 /// Rename a topic's title (`PUT /t/{id}.json` with `title=`). Renaming
-/// changes the slug, so the topic URL changes too - the user is warned.
+/// changes the slug, so the topic URL changes too - the user is warned. A
+/// topic that already has exactly this title is a no-op with no write.
 pub fn topic_title(
     config: &Config,
     discourse_name: &str,
@@ -813,6 +814,16 @@ pub fn topic_title(
         return Err(anyhow!("new title is empty"));
     }
     let topic = client.fetch_topic(topic_id, false)?;
+    if topic.title.as_deref() == Some(title) {
+        println!(
+            "{}{}: topic {} is already titled \"{}\"; no change",
+            if dry_run { "[dry-run] " } else { "" },
+            discourse.name,
+            topic_id,
+            title
+        );
+        return Ok(());
+    }
     let old_title = topic.title.as_deref().unwrap_or("(unknown)");
     let old_slug = topic.slug.as_deref().unwrap_or("topic");
     let new_slug = slugify(title);

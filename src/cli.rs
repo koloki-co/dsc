@@ -1864,7 +1864,8 @@ pub enum TopicCommand {
         /// Tag to remove.
         tag: String,
     },
-    /// Rename a topic's title (changes its URL slug). Honours `--dry-run`.
+    /// Rename a topic's title (changes its URL slug). No-op if it already
+    /// has that title. Honours `--dry-run`.
     Title {
         /// Discourse name.
         discourse: String,
