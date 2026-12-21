@@ -233,7 +233,7 @@ dsc -n topic untag myforum 1525 archived
 dsc topic title <discourse> <topic-id> <title>
 ```
 
-Renames a topic's title in place (`PUT /t/{id}.json`). Prints the old and new title, and - because the title drives the URL slug - a note when the topic URL changes. Supports `--dry-run`, which reads the topic and prints the current and target titles, the exact request (`PUT /t/{id}.json title=<new title>`) and the URL note without sending anything.
+Renames a topic's title in place (`PUT /t/{id}.json`). Prints the old and new title, and - because the title drives the URL slug - a note when the topic URL changes. Supports `--dry-run`, which reads the topic and prints the current and target titles, the exact request (`PUT /t/{id}.json title=<new title>`) and the URL note without sending anything. If the topic already has exactly that title, `dsc` says so and sends nothing, with or without `--dry-run`.
 
 Useful after a `dsc category push` that created topics with slug-derived titles (e.g. `git-overview`):
 
