@@ -9,6 +9,8 @@
 mod common;
 use common::*;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -48,6 +50,60 @@ fn listed(config: &Path) -> String {
     let output = run_dsc(&["list"], config);
     assert!(output.status.success(), "the edited config must load");
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn tidy_and_import_refuse_to_undo_a_hand_edit_during_site_lookup() {
+    // The request proves the child has loaded its config. Complete the hand
+    // edit before returning the title, without a timing assumption.
+    for tidy in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let site = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", site.local_addr().unwrap());
+        let original = format!(
+            "[[discourse]]\nname = 'alpha'\nbaseurl = '{url}'\napikey = 'old-fixture-key'\n"
+        );
+        let config = write_temp_config(&dir, &original);
+        let edited = original.replace("old-fixture-key", "new-fixture-key")
+            + "\n[[discourse]]\nname = 'new'\nbaseurl = ''\n";
+        let path = config.clone();
+        let expected = edited.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = site.accept().unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            assert!(
+                lines
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .starts_with("GET /site.json ")
+            );
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            fs::write(path, expected).unwrap();
+            let body = r#"{"site":{"title":"Alpha"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let result = if tidy {
+            run_dsc(&["list", "tidy"], &config)
+        } else {
+            run_dsc_with_stdin(&["import"], &config, &format!("name,url\nbeta,{url}\n"))
+        };
+        assert!(!result.status.success(), "stale save succeeded");
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            err.contains("changed") && err.contains(if tidy { "list tidy" } else { "import" }),
+            "{err}"
+        );
+        assert!(!err.contains("fixture-key"));
+        assert!(result.stdout.is_empty());
+        server.join().unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), edited);
+    }
 }
 
 #[test]

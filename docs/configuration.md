@@ -107,7 +107,7 @@ A plain label directly above `[[discourse]]` moves with the forum on `list tidy`
 
 Before saving, `dsc` checks that the edited text loads with the intended settings. If the check fails, it leaves the file untouched. If you have written forums as positional arrays (`discourse = [["myforum", "https://forum.example.com"]]`), convert them to `[[discourse]]` entries before saving. `dsc` can read positional arrays, but it needs named fields to edit them.
 
-Leave the file alone while one of these commands runs. Each saves the settings it read when it started, so a setting changed by hand in the meantime is undone. This matters most for `dsc install`, which provisions a server for several minutes before it saves.
+If you change `dsc.toml` while a command waits for input or a site response, `dsc` refuses to save over your edit. It checks the file contents and symlink target just before replacing the file. Even a comment change counts. Review the latest file, then repeat `add`, `import`, `list tidy` or `list rm` if still needed. If [`install`](install.md#errors-and-re-running) has already started the server, add the local entry by hand.
 
 ## Notes
 

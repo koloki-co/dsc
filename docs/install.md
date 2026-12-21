@@ -39,7 +39,9 @@ dsc install <name> --host <host>
 
 ## Errors and re-running
 
-Every step is written to be safely re-run: cloning is skipped if `/var/discourse` already exists (pulled instead), the `app.yml` write is a plain overwrite (not a diff — this is a from-zero bootstrap, not a declarative sync), and `launcher bootstrap`/`start` are themselves idempotent on the Discourse side. If `dsc install` fails partway through, fix the underlying problem and run the same command again.
+If the server is running and only the local save failed, leave the server alone. For example, `dsc` refuses to overwrite a `dsc.toml` edited during provisioning. Check the latest file for an existing entry. If needed, add `[[discourse]]` with `name`, `baseurl`, `ssh_host`, `ssh_user`, any non-default `ssh_port` and `docker_rootless = true`. Add the API credentials separately.
+
+For a failure during provisioning, fix the underlying problem and run the same command again. An existing `/var/discourse` checkout is updated, `app.yml` is overwritten and the launcher repeats `bootstrap` and `start`.
 
 ## RootlessKit reboot protection
 

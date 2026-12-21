@@ -15,7 +15,7 @@
 
 use crate::commands::common::{oneline_for_dry_run, shell_quote, validate_ssh_target};
 use crate::commands::ssh::build_ssh_command;
-use crate::config::{Config, DiscourseConfig, save_config};
+use crate::config::{Config, ConfigEdit, DiscourseConfig};
 use anyhow::{Context, Result, anyhow};
 use base64::Engine as _;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -73,6 +73,7 @@ pub fn install(
     }
     validate_ssh_target(&opts.ssh_user).context("invalid --ssh-user")?;
     validate_ssh_target(&opts.host).context("invalid --host")?;
+    let edit = ConfigEdit::begin(config_path, config)?;
 
     let target = format!("{}@{}", opts.ssh_user, opts.host);
     let port_arg;
@@ -146,7 +147,10 @@ pub fn install(
         ));
     } else {
         config.discourse.push(entry);
-        save_config(config_path, config)?;
+        edit.save(config).with_context(|| format!(
+            "dsc install: '{}' is running but its local entry was not saved. Add it to {} by hand; do not repeat provisioning",
+            opts.name, config_path.display()
+        ))?;
         if opts.smtp_host.is_none() {
             warn_no_smtp();
         }

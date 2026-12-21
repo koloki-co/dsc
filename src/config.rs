@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use crate::utils::{
-    atomic_write_private, env_path, expand_tilde_or_original, expand_tilde_path, parse_hex_color,
+    create_atomic_output, env_path, expand_tilde_or_original, expand_tilde_path, parse_hex_color,
     xdg_base_dir,
 };
 use anyhow::{Context, Result, anyhow};
@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 mod edit;
@@ -301,7 +302,8 @@ fn warn_on_reserved_template_vars(config: &Config) {
     }
 }
 
-/// Save configuration to a TOML file.
+/// Write a complete configuration. Commands editing loaded settings must
+/// start a [`ConfigEdit`] before changing them so stale saves are refused.
 ///
 /// If `path` is itself a symlink to an existing file — the common
 /// dotfiles-management pattern, e.g. `~/.config/dsc/dsc.toml` symlinked
@@ -317,16 +319,93 @@ fn warn_on_reserved_template_vars(config: &Config) {
 /// An existing file is edited in place rather than replaced, so its
 /// comments and layout survive (see the `edit` module).
 pub fn save_config(path: &Path, config: &Config) -> Result<()> {
-    let target = resolve_symlink_target(path);
-    let rewritten = toml::to_string_pretty(config).with_context(|| "serializing config")?;
-    let raw = match read_existing(&target)? {
-        Some(current) if !current.trim().is_empty() => {
-            edit_existing(&target, &current, &rewritten)?
+    let (edit, _) = ConfigEdit::read(path)?;
+    edit.save(config)
+}
+
+/// One pending edit of a config file. Keep the exact input, including its
+/// absence on first use. Never derive Debug: this text can contain secrets.
+pub struct ConfigEdit<'a> {
+    path: &'a Path,
+    target: PathBuf,
+    original: Option<String>,
+}
+
+impl<'a> ConfigEdit<'a> {
+    fn read(path: &'a Path) -> Result<(Self, Config)> {
+        let target = resolve_symlink_target(path);
+        let original = read_existing(&target)?;
+        let current = parse_config(path, original.as_deref().unwrap_or_default())?;
+        Ok((
+            Self {
+                path,
+                target,
+                original,
+            },
+            current,
+        ))
+    }
+
+    /// Start before prompts, site lookups or provisioning. Check for changes
+    /// since dispatch loaded the config, without repeating load warnings.
+    pub fn begin(path: &'a Path, loaded: &Config) -> Result<Self> {
+        let (edit, current) = Self::read(path)?;
+        if &current != loaded {
+            return Err(edit.conflict());
         }
-        _ => rewritten,
-    };
-    write_config_file(&target, raw.as_bytes())?;
-    Ok(())
+        Ok(edit)
+    }
+
+    fn conflict(&self) -> anyhow::Error {
+        anyhow!(
+            "{} changed while dsc was running; left it untouched. Review the latest file",
+            self.path.display()
+        )
+    }
+
+    /// Commit at most once, checking the target and its contents immediately
+    /// before replacement. No lock is held while waiting for the user or site.
+    pub fn save(self, config: &Config) -> Result<()> {
+        let rewritten = toml::to_string_pretty(config).context("serializing config")?;
+        let raw = match self.original.as_deref() {
+            Some(current) if !current.trim().is_empty() => {
+                edit_existing(&self.target, current, &rewritten)?
+            }
+            _ => rewritten,
+        };
+        let mut output = create_atomic_output(&self.target, true, true)?;
+        output
+            .file_mut()
+            .write_all(raw.as_bytes())
+            .with_context(|| format!("writing {}", self.path.display()))?;
+
+        // Serialise cooperating Unix writers through the final read/rename.
+        // Read by path after locking: a previous writer may have replaced
+        // the inode between open and lock. Windows locks also block reads.
+        #[cfg(unix)]
+        let _lock = if self.original.is_some() {
+            let file = match fs::File::open(&self.target) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(self.conflict()),
+                Err(e) => {
+                    return Err(e).with_context(|| format!("opening {}", self.target.display()));
+                }
+            };
+            file.try_lock()
+                .with_context(|| format!("locking {} for save", self.path.display()))?;
+            Some(file)
+        } else {
+            None
+        };
+        output.commit_checked(|| {
+            if resolve_symlink_target(self.path) != self.target
+                || read_existing(&self.target)? != self.original
+            {
+                return Err(self.conflict());
+            }
+            Ok(())
+        })
+    }
 }
 
 /// The text of the file at `path`, or `None` when there is no file yet.
@@ -341,9 +420,6 @@ fn read_existing(path: &Path) -> Result<Option<String>> {
 /// `current`, the config file at `path`, edited to hold `rewritten`'s
 /// settings while keeping its comments and layout.
 fn edit_existing(path: &Path, current: &str, rewritten: &str) -> Result<String> {
-    // The command loaded this file when it started; refuse to edit it if it
-    // has since changed into something dsc cannot load.
-    parse_config(path, current)?;
     let edited = edit::edit_in_place(current, rewritten)?;
     ensure_same_settings(path, &edited, rewritten)?;
     Ok(edited)
@@ -368,10 +444,6 @@ fn resolve_symlink_target(path: &Path) -> PathBuf {
         }
         _ => path.to_path_buf(),
     }
-}
-
-fn write_config_file(path: &Path, raw: &[u8]) -> Result<()> {
-    atomic_write_private(path, raw, true)
 }
 
 /// Find a discourse by name.
@@ -916,6 +988,80 @@ mod tests {
         );
         assert_secret_not_printed(&error);
         assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    }
+
+    #[test]
+    fn config_edit_rejects_stale_input_and_never_leaves_staged_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dsc.toml");
+        let raw = format!("{FORUM}apikey = \"{SECRET}\"\n");
+        fs::write(&path, &raw).unwrap();
+        let loaded = load_config(&path).unwrap();
+        let edit = ConfigEdit::begin(&path, &loaded).unwrap();
+        fs::write(&path, FORUM).unwrap();
+        assert!(ConfigEdit::begin(&path, &loaded).is_err());
+        let err = edit.save(&loaded).unwrap_err();
+        assert!(err.to_string().contains("changed"));
+        assert_secret_not_printed(&err);
+        assert_eq!(fs::read_to_string(&path).unwrap(), FORUM);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn config_edit_distinguishes_missing_empty_and_comment_only_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dsc.toml");
+        let config = Config::default();
+        let missing = ConfigEdit::begin(&path, &config).unwrap();
+        fs::write(&path, "").unwrap();
+        assert!(missing.save(&config).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        let empty = ConfigEdit::begin(&path, &config).unwrap();
+        fs::write(&path, "# new comment\n").unwrap();
+        assert!(empty.save(&config).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# new comment\n");
+        let present = ConfigEdit::begin(&path, &config).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(present.save(&config).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_edit_refuses_a_competing_writer_and_releases_its_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dsc.toml");
+        fs::write(&path, FORUM).unwrap();
+        let loaded = load_config(&path).unwrap();
+        let first = ConfigEdit::begin(&path, &loaded).unwrap();
+        let second = ConfigEdit::begin(&path, &loaded).unwrap();
+        let writer = fs::File::open(&path).unwrap();
+        writer.try_lock().unwrap();
+        assert!(first.save(&Config::default()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), FORUM);
+        drop(writer);
+        second.save(&Config::default()).unwrap();
+        assert_eq!(load_config(&path).unwrap(), Config::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_edit_refuses_a_retargeted_symlink_even_with_identical_contents() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dsc.toml");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::write(&first, FORUM).unwrap();
+        fs::write(&second, FORUM).unwrap();
+        symlink(&first, &path).unwrap();
+        let edit = ConfigEdit::begin(&path, &load_config(&path).unwrap()).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(&second, &path).unwrap();
+        assert!(edit.save(&Config::default()).is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), second);
+        assert_eq!(fs::read_to_string(first).unwrap(), FORUM);
+        assert_eq!(fs::read_to_string(second).unwrap(), FORUM);
     }
 
     #[test]
