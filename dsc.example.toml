@@ -18,7 +18,7 @@
 #
 # dsc keeps your comments when it changes this file. To take a forum out of
 # service without deleting it, comment out every line of its entry, including
-# [[discourse]], and leave a blank line after it.
+# [[discourse]] and any [discourse.template] table.
 
 [[discourse]]
 name = "myforum"                                   # unique short name; used everywhere in the CLI

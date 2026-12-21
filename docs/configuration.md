@@ -79,11 +79,9 @@ Besides its `[[discourse]]` entries, `dsc.toml` takes three optional sections: [
 
 ## Comments and commented-out forums
 
-Five commands change `dsc.toml`: [`dsc add`](add.md), [`dsc import`](import.md) and [`dsc install`](install.md) add forums, [`dsc list tidy`](list.md#dsc-list-tidy) sorts them and fills in missing full names, and [`dsc list rm`](list.md#dsc-list-rm) removes one. Each edits the file in place and changes only what the command is about. Comments, blank lines, the order of keys and the way each value is written stay as they are. New forums go after the last `[[discourse]]` entry, and any comments below it stay at the end of the file. Placeholders such as `apikey = ""` stay until you fill them in. `dsc` 0.29 and earlier rewrote the whole file and dropped every comment.
+To exclude a forum from `dsc update all`, `--tags` and other commands, comment out its whole entry. Include the `[[discourse]]` header, every setting and any `[discourse.template]` table. Uncomment those lines to bring it back. The API key stays in the file, so keep the file private.
 
-A comment directly above a `[[discourse]]` line, with no blank line in between, belongs to that forum: `list tidy` moves it with the forum and `list rm` removes it with the forum. Every other comment stays where it is.
-
-To take a forum out of service without losing its settings, comment out every line of its entry. `dsc` then ignores it everywhere, including `dsc update all` and `--tags` runs, and keeps it through every save. Leave a blank line between it and the next `[[discourse]]` line, or it counts as that forum's comment. Uncomment the lines to bring the forum back.
+**Version warning:** `dsc` 0.29.0 and earlier discard every comment when saving, including commented-out forums.
 
 ```toml
 [[discourse]]
@@ -101,9 +99,13 @@ name = "otherforum"
 baseurl = "https://other.example.com"
 ```
 
-Comment out the `[[discourse]]` line too. Without it, the entry's keys join the forum above, and `dsc` refuses to load the file.
+Commenting out just the header leaves the keys active. They can end up in the preceding table or cause a duplicate-key error.
 
-If `dsc` cannot keep the comments without changing other settings, it leaves the file as it is and says so. That is a bug in `dsc`; please report it.
+[`dsc add`](add.md), [`dsc import`](import.md) and [`dsc install`](install.md) append forums. [`dsc list tidy`](list.md#dsc-list-tidy) sorts them and fills missing fields. [`dsc list rm`](list.md#dsc-list-rm) removes one. These commands preserve commented-out forums, blank lines, key order and the spelling of unchanged values. Empty placeholders such as `apikey = ""` stay until filled in.
+
+A plain label directly above `[[discourse]]` moves with the forum on `list tidy` and goes with it on `list rm`. Leave a blank line after a general note to keep it separate. `dsc` keeps a block containing a commented-out header or assignment even without a blank line.
+
+Before saving, `dsc` checks that the edited text loads with the intended settings. If the check fails, it leaves the file untouched. If you have written forums as positional arrays (`discourse = [["myforum", "https://forum.example.com"]]`), convert them to `[[discourse]]` entries before saving. `dsc` can read positional arrays, but it needs named fields to edit them.
 
 Leave the file alone while one of these commands runs. Each saves the settings it read when it started, so a setting changed by hand in the meantime is undone. This matters most for `dsc install`, which provisions a server for several minutes before it saves.
 

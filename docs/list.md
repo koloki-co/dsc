@@ -45,7 +45,7 @@ dsc list -f urls --tags alpha | xargs -n1 xdg-open
 
 Orders the `dsc.toml` file entries alphabetically by name. Collects any missing full names by querying the Discourse URLs.
 
-Comment lines directly above an entry's `[[discourse]]` line move with the entry. Every other comment, including a [commented-out forum](configuration.md#comments-and-commented-out-forums), stays where it is.
+A plain label directly above `[[discourse]]` moves with the entry. [Commented-out forums](configuration.md#comments-and-commented-out-forums) stay in the file.
 
 ```bash
 dsc list tidy
@@ -59,6 +59,6 @@ dsc list rm <discourse> [--yes]
 
 Removes one exact-name `[[discourse]]` entry from the active `dsc.toml`, including its locally stored API credentials. It never contacts the forum or changes the remote Discourse installation.
 
-The comment lines directly above the entry's `[[discourse]]` line go with it. Every other comment, including a [commented-out forum](configuration.md#comments-and-commented-out-forums), stays.
+The entry's own comments and any plain label directly above `[[discourse]]` go with it. [Commented-out forums](configuration.md#comments-and-commented-out-forums) stay in the file.
 
 Run `dsc --dry-run list rm <discourse>` first to print the selected entry and config path without writing. Live removal requires `--yes`; this keeps a typo or shell-variable mistake from deleting an unrelated local credential.

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Commands that change `dsc.toml` edit it in place (R106): comments,
-//! including a commented-out forum, survive `dsc add`, `dsc list tidy` and
+//! including a commented-out forum, survive `dsc add`, `import`, `list tidy` and
 //! `dsc list rm`. `src/config/edit.rs` covers the layout rules in detail.
 
 mod common;
@@ -48,6 +48,32 @@ fn listed(config: &Path) -> String {
     let output = run_dsc(&["list"], config);
     assert!(output.status.success(), "the edited config must load");
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn positional_forums_are_refused_without_overwriting_the_file() {
+    let dir = TempDir::new().unwrap();
+    let original = "discourse = [['alpha', 'https://alpha.example']] # handwritten\n";
+    let config = write_temp_config(&dir, original);
+    let output = run_dsc(&["add", "beta"], &config);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("convert positional forum arrays"));
+    assert_eq!(fs::read_to_string(&config).unwrap(), original);
+}
+
+#[test]
+fn import_and_rm_keep_a_disabled_forum_touching_the_next_header() {
+    let dir = TempDir::new().unwrap();
+    let paused = "# [[discourse]]\n# name = 'paused'\n# baseurl = ''\n\n# apikey = 'fixture'\n";
+    let original = format!("{paused}[[discourse]]\nname = 'alpha'\nbaseurl = ''\n");
+    let config = write_temp_config(&dir, &original);
+    let output = run_dsc_with_stdin(&["import"], &config, "name,url\nbeta,offline-test\n");
+    assert!(output.status.success());
+    assert!(fs::read_to_string(&config).unwrap().starts_with(&original));
+    let text = run(&["list", "rm", "alpha", "--yes"], &config);
+    assert!(text.starts_with(paused), "{text}");
+    let names = listed(&config);
+    assert!(names.contains("beta") && !names.contains("paused") && !names.contains("alpha"));
 }
 
 #[test]

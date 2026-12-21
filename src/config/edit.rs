@@ -12,14 +12,13 @@
 //! any comment after it; a new setting or forum is added after the existing
 //! ones.
 //!
-//! A comment block directly above a `[[discourse]]` line, with no blank line
-//! in between, belongs to that forum: it moves with the forum when the list
-//! is sorted and goes with it when the forum is removed. Every other comment
-//! stays where it is, including a whole forum entry that has been commented
-//! out.
+//! A label directly above `[[discourse]]` moves with the forum when sorted
+//! and goes with it when removed. Commented-out settings stay in the file,
+//! even when there is no blank line before the next forum.
 
 use anyhow::{Result, anyhow};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
+use std::collections::{BTreeMap, VecDeque};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
 /// The array of tables holding one entry per forum.
 const FORUMS: &str = "discourse";
@@ -27,6 +26,10 @@ const FORUMS: &str = "discourse";
 /// `current`, the text of the config file, edited to hold the settings in
 /// `rewritten`, the same config as a plain rewrite would write it.
 pub(super) fn edit_in_place(current: &str, rewritten: &str) -> Result<String> {
+    // Older releases wrote this as the entire file after the last removal.
+    if current.trim() == "discourse = []" {
+        return Ok(rewritten.to_owned());
+    }
     // Neither parse error is displayed: `toml_edit` quotes the offending
     // line, which can hold an API key. The caller has already loaded both.
     let mut doc: DocumentMut = current
@@ -42,17 +45,18 @@ pub(super) fn edit_in_place(current: &str, rewritten: &str) -> Result<String> {
         .and_then(Item::as_array_of_tables)
         .map(|forums| forums.iter().collect())
         .unwrap_or_default();
-    let displaced = if let Some(Item::ArrayOfTables(existing)) = doc.get_mut(FORUMS) {
-        reconcile_forums(existing, &forums)
-    } else {
-        // No forums yet, or the `discourse = []` an older dsc wrote for an
-        // empty list.
-        doc.remove(FORUMS);
-        if !forums.is_empty() {
+    let displaced = match doc.get_mut(FORUMS) {
+        Some(Item::ArrayOfTables(existing)) => reconcile_forums(existing, &forums),
+        Some(Item::Value(Value::Array(array))) => {
+            reconcile_inline_forums(array, &forums)?;
+            String::new()
+        }
+        None if !forums.is_empty() => {
             let added = forums.iter().map(|forum| fresh_table(forum)).collect();
             doc.insert(FORUMS, Item::ArrayOfTables(added));
+            String::new()
         }
-        String::new()
+        _ => String::new(),
     };
 
     for (key, item) in desired.iter().filter(|(key, _)| *key != FORUMS) {
@@ -72,24 +76,46 @@ pub(super) fn edit_in_place(current: &str, rewritten: &str) -> Result<String> {
     Ok(doc.to_string())
 }
 
+/// Import can append duplicate names, sort is stable, and `list rm` removes
+/// the first match. Match from the end on removal to keep the later copies.
+fn forum_sources<'a>(
+    names: impl ExactSizeIterator<Item = &'a str>,
+    forums: &[&Table],
+) -> Vec<Option<usize>> {
+    let removing = names.len() > forums.len();
+    let mut indices = BTreeMap::<_, VecDeque<_>>::new();
+    for (index, name) in names.enumerate() {
+        indices.entry(name).or_default().push_back(index);
+    }
+    let mut sources = vec![None; forums.len()];
+    let pairs = forums.iter().zip(&mut sources);
+    if removing {
+        for (forum, source) in pairs.rev() {
+            *source = indices
+                .get_mut(forum_name(forum))
+                .and_then(VecDeque::pop_back);
+        }
+    } else {
+        for (forum, source) in pairs {
+            *source = indices
+                .get_mut(forum_name(forum))
+                .and_then(VecDeque::pop_front);
+        }
+    }
+    sources
+}
+
 /// Bring the forum list in line with `forums`, reusing each existing entry,
 /// with its comments, for the forum of the same name. Returns the comments
 /// of removed entries that no remaining entry follows.
 fn reconcile_forums(existing: &mut ArrayOfTables, forums: &[&Table]) -> String {
     let mut tables: Vec<Table> = existing.iter().cloned().collect();
 
-    // Each forum reuses the first unused entry with its name: `dsc import`
-    // does not check for duplicates, so several entries can share one.
+    let sources = forum_sources(tables.iter().map(forum_name), forums);
     let mut kept = vec![false; tables.len()];
-    let sources: Vec<Option<usize>> = forums
-        .iter()
-        .map(|forum| {
-            let index = (0..tables.len())
-                .find(|&index| !kept[index] && forum_name(&tables[index]) == forum_name(forum))?;
-            kept[index] = true;
-            Some(index)
-        })
-        .collect();
+    for &index in sources.iter().flatten() {
+        kept[index] = true;
+    }
 
     let displaced = keep_gaps_of_removed(&mut tables, &kept);
     let order: Vec<usize> = sources.iter().flatten().copied().collect();
@@ -113,8 +139,59 @@ fn reconcile_forums(existing: &mut ArrayOfTables, forums: &[&Table]) -> String {
     displaced
 }
 
-fn forum_name(table: &Table) -> Option<&str> {
-    table.get("name").and_then(Item::as_str)
+fn forum_name(table: &Table) -> &str {
+    table["name"].as_str().expect("validated forum name")
+}
+
+/// Preserve the key, brackets and separators of `discourse = [{...}, ...]`.
+/// A comment after a comma belongs to the gap before the next item in
+/// toml_edit, so keep these gaps even if the item itself is removed.
+fn reconcile_inline_forums(array: &mut Array, forums: &[&Table]) -> Result<()> {
+    // Serde also accepts positional struct values such as [["name", "url"]].
+    // They have no field names to edit and converting them can lose comments.
+    let entries: Vec<_> = array
+        .iter()
+        .map(|v| v.as_inline_table().cloned())
+        .collect::<Option<_>>()
+        .ok_or_else(|| anyhow!("config unchanged: convert positional forum arrays to [[discourse]] entries before saving"))?;
+    let sources = forum_sources(
+        entries
+            .iter()
+            .map(|entry| entry["name"].as_str().expect("validated forum name")),
+        forums,
+    );
+    let mut trailing = array.trailing().as_str().unwrap_or_default().to_owned();
+    for (slot, (wanted, source)) in forums.iter().zip(sources).enumerate() {
+        let mut value = match source {
+            Some(index) => {
+                let mut entry = entries[index].clone();
+                reconcile_table(&mut entry, wanted);
+                Value::InlineTable(entry)
+            }
+            None => Value::InlineTable((*wanted).clone().into_inline_table()),
+        };
+        if slot < array.len() {
+            array.replace(slot, value);
+        } else {
+            if trailing.contains('#') {
+                value.decor_mut().set_prefix(std::mem::take(&mut trailing));
+            }
+            array.push_formatted(value);
+        }
+    }
+    while array.len() > forums.len() {
+        let removed = array.remove(array.len() - 1);
+        for raw in [removed.decor().suffix(), removed.decor().prefix()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(text) = raw.as_str().filter(|s| s.contains('#')) {
+                trailing.insert_str(0, text);
+            }
+        }
+    }
+    array.set_trailing(trailing);
+    Ok(())
 }
 
 /// A removed entry takes its header, the comment lines directly above it and
@@ -152,15 +229,17 @@ fn move_attached_comments(tables: &mut [Table], order: &[usize]) {
             (detached.to_owned(), attached.to_owned())
         })
         .collect();
-    let mut slots = order.to_vec();
+    let mut slots: Vec<_> = order.iter().map(|&i| (i, tables[i].position())).collect();
     slots.sort_unstable();
-    for (&slot, &index) in slots.iter().zip(order) {
+    for ((slot, position), &index) in slots.into_iter().zip(order) {
         set_gap(
             &mut tables[index],
             format!("{}{}", gaps[slot].0, gaps[index].1),
         );
-        // Parse positions would render the entries in their old order.
+        // Reuse the slot's position so an intervening global section stays
+        // put. A nested template follows its forum at the new position.
         unposition(&mut tables[index]);
+        tables[index].set_position(position);
     }
 }
 
@@ -168,7 +247,7 @@ fn move_attached_comments(tables: &mut [Table], order: &[usize]) {
 /// matches stays as written, a changed one is replaced in place and a new one
 /// is added at the end. A setting `wanted` lacks is removed unless it is an
 /// empty placeholder.
-fn reconcile_table(existing: &mut Table, wanted: &Table) {
+fn reconcile_table(existing: &mut dyn TableLike, wanted: &Table) {
     for (key, item) in wanted.iter() {
         match existing.get_mut(key) {
             Some(current) => reconcile_item(current, item),
@@ -177,7 +256,14 @@ fn reconcile_table(existing: &mut Table, wanted: &Table) {
             }
         }
     }
-    existing.retain(|key, item| wanted.contains_key(key) || is_placeholder(item));
+    let obsolete: Vec<_> = existing
+        .iter()
+        .filter(|(key, item)| !wanted.contains_key(key) && !is_placeholder(item))
+        .map(|(key, _)| key.to_owned())
+        .collect();
+    for key in obsolete {
+        existing.remove(&key);
+    }
 }
 
 fn reconcile_item(existing: &mut Item, wanted: &Item) {
@@ -291,8 +377,8 @@ fn set_gap(table: &mut Table, gap: String) {
     table.decor_mut().set_prefix(gap);
 }
 
-/// Split a gap after its last blank line. The second part, the comment lines
-/// directly above the header, belongs to the table below it.
+/// Only plain labels touching the header belong to it. Err on the side of
+/// keeping a block if it could be a commented-out table or assignment.
 fn split_gap(gap: &str) -> (&str, &str) {
     let mut end = 0;
     let mut offset = 0;
@@ -302,7 +388,15 @@ fn split_gap(gap: &str) -> (&str, &str) {
             end = offset;
         }
     }
-    gap.split_at(end)
+    let (detached, label) = gap.split_at(end);
+    if label.lines().any(|line| {
+        let text = line.trim_start().trim_start_matches('#').trim_start();
+        text.starts_with('[') || text.contains('=')
+    }) {
+        (gap, "")
+    } else {
+        (detached, label)
+    }
 }
 
 /// Join two gaps, dropping the blank lines `after` starts with: `before`
@@ -348,10 +442,12 @@ fn keep_comments_above_new_forums(doc: &mut DocumentMut) {
         return;
     };
     // A blank line keeps the comments from reading as the first forum's own.
-    let separator = if split_gap(&comments).1.is_empty() {
+    let separator = if comments.ends_with("\n\n") {
         ""
-    } else {
+    } else if comments.ends_with('\n') {
         "\n"
+    } else {
+        "\n\n"
     };
     set_gap(first, format!("{comments}{separator}"));
     doc.set_trailing("");
@@ -539,6 +635,9 @@ baseurl = "https://zeta.example"
 [discourse.template]
 region = "EU"
 
+[harden]
+new_user = "admin"
+
 [[discourse]]
 name = "alpha"
 baseurl = "https://alpha.example"  # staging
@@ -552,6 +651,9 @@ baseurl = "https://alpha.example"  # staging
 [[discourse]]
 name = "alpha"
 baseurl = "https://alpha.example"  # staging
+
+[harden]
+new_user = "admin"
 
 # Client Z
 [[discourse]]
@@ -585,6 +687,30 @@ region = "EU"
             edited(text, &config),
             format!("{text}\n[[discourse]]\nname = \"twin\"\nbaseurl = \"https://twin.example\"\n")
         );
+        let mut removed = load(text);
+        removed.discourse.remove(0);
+        assert_eq!(edited(text, &removed), text.split_once("\n\n").unwrap().1);
+    }
+
+    #[test]
+    fn a_disabled_forum_needs_no_blank_line_before_the_next_header() {
+        let disabled = "# [[discourse]]\n# name = 'paused'\n# baseurl = ''\n";
+        let text = format!("{disabled}[[discourse]]\nname = 'gone'\nbaseurl = ''\n");
+        assert_eq!(edited(&text, &Config::default()), disabled);
+    }
+
+    #[test]
+    fn adding_to_an_inline_list_keeps_the_key_and_existing_entries() {
+        for entries in ["", "\n  {name='old', baseurl=''}, # first\n"] {
+            let text = format!("# Heading\ndiscourse = [{entries}] # forums\n");
+            let mut config = load(&text);
+            config.discourse.push(forum("new"));
+            let added = edited(&text, &config);
+            assert!(added.starts_with("# Heading\ndiscourse = ["));
+            assert!(added.ends_with("] # forums\n"));
+            assert!(added.contains(entries));
+            assert_eq!(edited(&added, &without(&config, "new")), text);
+        }
     }
 
     #[test]
