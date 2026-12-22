@@ -333,10 +333,8 @@ fn run_launcher(target: &str, extra: &[&str], dry_run: bool) -> Result<()> {
     run_streamed(cmd, step_label)
 }
 
-/// Poll `http://<host>/about.json` until it responds successfully. Plain
-/// HTTP, not HTTPS: a freshly-bootstrapped `standalone.yml` has no SSL
-/// template enabled (that's a separate, later step involving DNS + Let's
-/// Encrypt), so port 80 is the only thing that can possibly answer yet.
+/// Start the readiness check over HTTP. The rendered configuration requests
+/// a certificate, but a successful response alone does not verify HTTPS.
 fn poll_about_json(host: &str, dry_run: bool) -> Result<()> {
     let url = format!("http://{}/about.json", host);
     if dry_run {

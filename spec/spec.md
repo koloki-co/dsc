@@ -2,7 +2,7 @@
 
 This file holds `dsc`'s **internal** specifications: the config schema and the release/distribution rules.
 
-The **CLI design philosophy and command-surface standards** - output and formats, the `pull → edit → push → diff` sync loop, `--dry-run`, destructive-action guards, and the error/empty-list/flag conventions - now live in their own document: **[cli-design.md](cli-design.md)**. That is the normative reference for anything about how commands behave. Per-command usage lives in [docs/](../docs/); the cross-project CLI rules live in [`~/code/house-style/rust-cli.md`](../../../house-style/rust-cli.md).
+The **CLI design philosophy and command-surface standards** - output and formats, the `pull → edit → push → diff` sync loop, `--dry-run`, destructive-action guards, and the error/empty-list/flag conventions - live in **[cli-design.md](cli-design.md)**. That is the normative reference for command behaviour. Per-command usage lives in [docs/](../docs/). See also the [cross-project Rust CLI conventions](https://github.com/pacharanero/house-style/blob/main/rust-cli.md).
 
 ## Internals
 

@@ -87,11 +87,12 @@ To preview locally:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-s/docs                 # serves at http://localhost:8000 with hot reload
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+s/docs
 ```
 
-`s/docs` is a thin wrapper around `zensical serve`.
+`s/docs` prints the first available localhost address on ports 8000 to 8030 and starts `zensical serve` with live reload. Use `zensical build --clean --strict` for a one-off build.
 
 ### Gotcha: inotify instances on Linux
 
@@ -110,7 +111,7 @@ echo 'fs.inotify.max_user_instances=512' | sudo tee /etc/sysctl.d/99-inotify.con
 sudo sysctl --system
 ```
 
-The `s/docs` script warns if the limit is at its stock 128 value.
+`s/docs` warns when four or fewer inotify instances remain and stops if none are available.
 
 ## Release
 
@@ -122,18 +123,20 @@ Releasing is **one action**: `s/version++`.
 
 There is no separate `s/release` step. If creating the release PR fails, the release commit remains only on the local `release/vX.Y.Z` branch; fix the failure and retry the push/PR creation. No tag or public release exists until that PR merges.
 
+Before merging a release, check that the changelog diff preserves earlier releases. Some historical tags exist only in the maintainer's checkout, so regenerating the changelog in a fresh clone can remove entries. Do not push those tags: a tag push can trigger publication. See R107 in the [roadmap](https://github.com/koloki-co/dsc/blob/main/spec/roadmap.md).
+
 If auto-tag fails before pushing its tag, repair the workflow in a normal PR, then use its manual dispatch with the exact tag and the merged release commit. Recovery refuses a mismatched version, a pre-existing tag, or a commit outside `main`, and invokes the same release and publication workflows as the ordinary cascade.
 
 ## Project layout
 
-- CLI entrypoint and commands: [src/main.rs](../src/main.rs)
-- API client and forum interactions: [src/discourse.rs](../src/discourse.rs)
-- Config structures and helpers: [src/config.rs](../src/config.rs)
-- Utility helpers (slugify, I/O): [src/utils.rs](../src/utils.rs)
-- Example configuration: [dsc.example.toml](../dsc.example.toml)
+- CLI entry point, argument definitions and commands: [src/main.rs](https://github.com/koloki-co/dsc/blob/main/src/main.rs), [src/cli.rs](https://github.com/koloki-co/dsc/blob/main/src/cli.rs) and [src/commands/](https://github.com/koloki-co/dsc/tree/main/src/commands)
+- API client and forum interactions: [src/api/](https://github.com/koloki-co/dsc/tree/main/src/api)
+- Config structures and helpers: [src/config.rs](https://github.com/koloki-co/dsc/blob/main/src/config.rs)
+- Utility helpers (slugify, I/O): [src/utils.rs](https://github.com/koloki-co/dsc/blob/main/src/utils.rs)
+- Example configuration: [dsc.example.toml](https://github.com/koloki-co/dsc/blob/main/dsc.example.toml)
 - CLI design standards: [spec/cli-design.md](https://github.com/koloki-co/dsc/blob/main/spec/cli-design.md); internals/release: [spec/spec.md](https://github.com/koloki-co/dsc/blob/main/spec/spec.md)
-- Project scripts: [s/](../s) (house style - see below)
-- Windows installer sources: [wix/](../wix) - MSI build artefacts consumed by the cargo-dist Windows target, not invoked directly during development
+- Project scripts: [s/](https://github.com/koloki-co/dsc/tree/main/s)
+- Windows installer sources: [wix/](https://github.com/koloki-co/dsc/tree/main/wix) - MSI build artefacts consumed by the cargo-dist Windows target
 
 ### `s/` scripts
 

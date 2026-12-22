@@ -1,22 +1,23 @@
 # `dsc install` and `dsc harden` stage 3 - provisioning spec
 
-Spec for `dsc install` (Phase 1 implemented on `main`, 2026-09-29) and the not-yet-shipped finishing items in `dsc harden` stage 3. Together these complete the from-zero Discourse bootstrap story: a fresh Ubuntu IP becomes a hardened box becomes a running Discourse with an entry in your `dsc.toml`.
+`dsc install` Phase 1 shipped in 0.21.0. `dsc harden` stage 3 remains open. Until then, install rootless Docker separately after preparing SSH access.
 
 ## Motivation
 
 `dsc update` assumes an already-running Discourse. `dsc harden` (stages 1+2 shipped) prepares a fresh server for one. The gap is the middle: declaratively installing Discourse on a hardened box. Before Phase 1, this was done by hand (clone `discourse_docker`, edit `app.yml`, `launcher bootstrap`, `launcher start`, then add a `[[discourse]]` block to `dsc.toml` manually). `dsc install` closes that gap for the standard single-container case.
 
-## Current state (as of 2026-09-29)
+## Current state
 
 - `dsc harden` ships stages 1 + 2 (preflight, non-root sudo user, key-only sshd on a non-default port, self-lockout guard). Stage 3 (timezone, swap, journald, unattended upgrades, fail2ban, rootless Docker, ufw) has its config keys wired in [src/commands/harden.rs](../../src/commands/harden.rs) `HardenOpts` but the SSH-side execution and tests are pending.
 - `dsc install` Phase 1 is implemented ([src/commands/install.rs](../../src/commands/install.rs)): memory/disk preflight, idempotent `discourse_docker` clone/pull, templated `app.yml` render + upload, streamed `launcher bootstrap && start`, `about.json` poll, `[[discourse]]` append. Deliberately **did not wait for stage 3** — the phasing below originally called that a blocking prerequisite, but real usage (bringing up Numun's Discourse) needed `install` before stage 3 landed, so `install`'s docs instead document installing Docker manually as a prerequisite in the meantime. See [docs/install.md](../../docs/install.md) for the user-facing description and the deviations from this spec's original CLI surface (`--image` and `--bootstrap-admin` deferred; see "Deviations from the original design" below).
-- `DiscourseConfig` gained `ssh_user`/`ssh_port` fields, written by `dsc install` on success. `dsc update` and the rest of the SSH-target-resolving commands still resolve `ssh_host` through `~/.ssh/config` as before; wiring them to consume `ssh_user`/`ssh_port` directly is a follow-up, not required for `install` itself to work (an operator can add an `~/.ssh/config` `Host` alias for the new box if they want `dsc update` etc. to use it under its bare name).
+- `snapshot` uses the `ssh_user` and `ssh_port` recorded by `install`. `update` and `file` still rely on OpenSSH configuration for `ssh_host`. R14 tracks consistent target selection.
+- R113: `install` passes the rendered `app.yml` in the SSH command and writes it with mode `0644`. Use stdin for file contents, restrict the installed file to its owner and test with a synthetic SMTP password. Confirm that neither the secret nor the encoded configuration appears in command arguments, previews or diagnostics.
 
 ## Deviations from the original design (Phase 1)
 
 - **No `--image` flag.** Base-image customisation is rare and adds template complexity without a concrete driver yet; deferred to Phase 2.
 - **No `--bootstrap-admin`.** Manual first-admin signup only, as the spec's own "Default (manual)" mode describes; Phase 3 is unchanged.
-- **Poll `http://`, not `https://`, for `/about.json`.** A freshly-bootstrapped `standalone.yml` has no SSL template enabled (Let's Encrypt is a separate, later step involving DNS), so HTTPS would never succeed at this stage regardless of timeout. Poll window widened from the originally-specced 60s to 300s, since `launcher start` can return before Puma has finished coming up.
+- **Start polling `/about.json` over HTTP.** The current template requests a certificate. An HTTP success does not verify HTTPS readiness. The poll window increased from 60 to 300 seconds because `launcher start` can return before Puma has finished starting.
 - **Transport is base64-over-SSH, not heredoc/scp.** Matches `dsc harden`'s existing sshd-drop-in transport: the rendered `app.yml` is base64-encoded and decoded remotely, so no character in a hostname, email, or SMTP password can be misparsed as shell syntax. YAML-level safety (so those same values can't break the *file's* structure) is handled separately by single-quote-escaping every substituted value.
 - **No `--host` SSH connection caching / state file.** Each `dsc install` invocation takes `--ssh-user`/`--ssh-port` directly (defaulting to `dsc harden`'s own defaults) rather than reading a transient state file from a prior `harden` run.
 - **Loud warning, not a hard requirement, when SMTP is omitted.** Found live against Numun (2026-09-30, same day as the SSL fix): without a working SMTP relay, Discourse cannot send the confirmation email the very first admin signup needs, so nobody can log in to an otherwise-fully-working site at all. Every other step, including the `about.json` poll, succeeds regardless — this is easy to miss entirely. `dsc install` now prints an explicit warning (before any remote command runs, and again in the final summary) when `--smtp-host` is omitted, suggesting a personal-account stopgap (the driver used Proton Mail for Numun) pending a dedicated transactional provider. Deliberately not a hard error: `--email`/`--smtp-host` are Phase 1's only required-feeling inputs, and there are legitimate reasons to defer SMTP (e.g. adding it to `app.yml` by hand afterwards, as Numun did).
@@ -67,9 +68,9 @@ dsc install <name> --host <host>
 2. **Memory + disk preflight.** `free`-equivalent (`/proc/meminfo`); bail below 1024 MB, warn below 2048 MB. Free space on `/var` (`df`); bail below 5 GB, warn below 30 GB. Same thresholds `dsc harden` itself uses.
 3. **Clone `discourse_docker`** to `/var/discourse` if not present (`test -d /var/discourse/.git`). Otherwise `git pull`.
 4. **Render `app.yml`** locally from a template based on `discourse_docker`'s own `samples/standalone.yml` — substitute `DISCOURSE_HOSTNAME`, `DISCOURSE_DEVELOPER_EMAILS`, an optional SMTP block, and an optional `params.version`. No interactive `discourse-setup`. Base64-transported into `containers/app.yml` on the remote (see "Deviations" above for why, not heredoc/scp), written unprivileged (see "Deviations" re: rootless Docker).
-5. **`export DOCKER_HOST=… && ./launcher bootstrap app && ./launcher start app`**, run as the plain SSH user (no `sudo` — see "Deviations"), streamed live with a progress spinner and a bounded 20-line stdout/stderr tail retained for the error message on failure.
+5. **Run the launcher as the SSH user** with `DOCKER_HOST` set to the rootless socket. Rebuild a running `app`; otherwise bootstrap and start it.
 6. **Poll `http://<host>/about.json`** until it succeeds (300s timeout, 5s interval — see "Deviations" for why HTTP not HTTPS). Fail with a clear error pointing at `docker logs app` if it never comes up.
-7. **Append a `[[discourse]]` entry** to `dsc.toml` via the existing `save_config` path: `name`, `baseurl: https://<host>`, `ssh_host: <host>`, `ssh_user: <ssh-user>`, `ssh_port: <ssh-port>` (omitted when 22). Leave `apikey` and `api_username` empty. Refuses up front if a discourse of that name already exists.
+7. **Append a `[[discourse]]` entry** to `dsc.toml` with `name`, `baseurl: https://<host>`, `ssh_host: <host>`, `ssh_user: <ssh-user>`, `ssh_port: <ssh-port>` (omitted when 22) and `docker_rootless = true`. Leave API credentials unset. Refuse duplicate names before provisioning and stale local saves after provisioning.
 8. **Print a status line** with where the new `[[discourse]]` entry landed and a reminder to create and set an API key (no separate "next steps footer" beyond that one line; `--bootstrap-admin` is not implemented, see below).
 
 ### First admin flow
@@ -94,7 +95,7 @@ pub ssh_user: Option<String>,
 pub ssh_port: Option<u64>,
 ```
 
-`dsc update` and other SSH-target-resolving commands still read only `ssh_host` (via `~/.ssh/config`); consuming `ssh_user`/`ssh_port` directly there is unimplemented follow-up work, not required for `install` to write correct entries.
+See [current state](#current-state) for which commands use these fields.
 
 ## Tests
 

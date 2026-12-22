@@ -57,6 +57,7 @@ nav:
   - Getting started:
       - Configuration: configuration.md
       - Shell completions: completions.md
+      - Man pages: manpages.md
       - Compatibility: compatibility.md
   - Content commands:
       - topic: topic.md
@@ -81,7 +82,10 @@ nav:
       - add: add.md
       - import: import.md
       - open: open.md
+      - version: version.md
       - update: update.md
+      - file: file.md
+      - snapshot: snapshot.md
       - config: config.md
   - Site admin:
       - setting: setting.md
@@ -102,6 +106,7 @@ nav:
       - explorer: explorer.md
   - Provisioning:
       - harden: harden.md
+      - install: install.md
   - Development: development.md
 
 markdown_extensions:

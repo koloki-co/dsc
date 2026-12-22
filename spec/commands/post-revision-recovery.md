@@ -4,15 +4,15 @@ Spec for inspecting a post's edit history and reverting a selected revision thro
 
 ## Motivation
 
-`dsc topic push` updates an opening post by replacing its complete body. It deliberately preserves Discourse's edit-history revision by default, but `dsc` offers no way to inspect that history or recover the earlier content. Operators must leave their repeatable CLI workflow for the browser UI, where it is too easy to select the wrong version or lose the evidence of what will change. The tool already supports soft-delete recovery for whole topics; it needs the equivalent reviewed recovery path for a post that remains present but whose content or topic metadata was accidentally replaced.
+`dsc topic push` replaces the opening post's complete body. An accidental overwrite once required recovery through the browser. Version 0.23.0 added [`post revision list`, `show` and `revert`](../../docs/post.md#dsc-post-revision). Mock tests cover the recovery workflow. Live verification of the endpoints and diff parsing remains open.
 
-## Current state (as of 2026-10-12)
+## Original state (2026-10-12)
 
 `dsc 0.21.0` can pull, edit, delete, move, and inspect basic metadata for a post, but has no post-revision client or command. `topic push` calls the standard post-update endpoint and normally creates a revision; `--skip-revision` deliberately suppresses that history and is therefore not recoverable through this feature.
 
 Current Discourse routes expose a bounded revision chain per post, but no collection endpoint. `GET /posts/:post_id/revisions/latest.json` returns the latest visible revision plus its `first_revision`, `previous_revision`, `current_revision`, `next_revision`, `last_revision`, and `version_count` navigation fields. `GET /posts/:post_id/revisions/:revision.json` returns one revision and its field-level diffs. The serializer considers at most the latest 99 stored revisions, so `dsc` must state that limit rather than claiming a complete unlimited history.
 
-## Proposed CLI Surface
+## CLI surface
 
 ```text
 dsc post revision list <DISCOURSE> <POST_ID> [--format text|json|yaml]

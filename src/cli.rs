@@ -784,8 +784,8 @@ Examples:
     /// Checksum-driven file transfer over SSH to configured Discourse hosts.
     #[command(after_help = "Examples:
   dsc file audit myforum scripts/update.sh /var/discourse/scripts/update.sh
-  dsc -n file push myforum scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --backup --sudo
-  dsc file push myforum scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --backup --sudo --yes
+  dsc -n file push myforum scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --sudo
+  dsc file push myforum scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --sudo --yes
   dsc file pull myforum /var/discourse/scripts/update.sh ./update.sh
   dsc file pull all /var/discourse/scripts/update.sh ./output --tags production")]
     File {
@@ -4261,8 +4261,8 @@ Examples:
 
 #[derive(Subcommand)]
 pub enum FileCommand {
-    /// Compare a local file's checksum and size with the remote file on the
-    /// selected host(s), without transferring contents. Read-only.
+    /// Report local and remote checksums without downloading the file.
+    /// Compare the digests: `present` does not imply a match.
     #[command(after_help = "Examples:
   dsc file audit myforum scripts/update.sh /var/discourse/scripts/update.sh")]
     Audit {
@@ -4278,7 +4278,7 @@ pub enum FileCommand {
         /// with `all` as the discourse argument.
         #[arg(long, value_name = "tag1,tag2")]
         tags: Option<String>,
-        /// Audit forums concurrently (results stream fastest-first).
+        /// Audit forums concurrently.
         #[arg(long, short = 'p')]
         parallel: bool,
         /// Maximum workers when --parallel is set (default: 8, ceiling 32).
@@ -4293,9 +4293,7 @@ pub enum FileCommand {
     /// destination (`--no-backup` to skip the backup).
     #[command(visible_alias = "up")]
     Push {
-        /// Discourse name, or `all` to push to every configured forum with
-        /// an SSH host (use only when the artefact genuinely belongs on
-        /// every selected host).
+        /// Discourse name, or `all` for the fleet. Each target needs an SSH host.
         discourse: String,
         /// Local file to upload.
         #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
@@ -4319,7 +4317,8 @@ pub enum FileCommand {
         /// Remote group.
         #[arg(long)]
         group: Option<String>,
-        /// Remote file mode (octal, e.g. `0755`).
+        /// Mode for replaced files (octal, e.g. `0755`). Omission can lose
+        /// execute bits despite the preview. Matching contents skip mode changes.
         #[arg(long)]
         mode: Option<String>,
         /// Skip the timestamped backup that is taken by default before
@@ -4329,10 +4328,10 @@ pub enum FileCommand {
         /// Use non-interactive `sudo -n` for privileged operations.
         #[arg(long)]
         sudo: bool,
-        /// Skip confirmation prompt (required for non-interactive use).
+        /// Confirm a push to multiple matching forums. A single match writes without a prompt.
         #[arg(long, short = 'y')]
         yes: bool,
-        /// Output format.
+        /// Requested output format. Currently file push emits text for all formats.
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
@@ -4341,14 +4340,13 @@ pub enum FileCommand {
     /// local symlink destination.
     #[command(visible_alias = "pl")]
     Pull {
-        /// Discourse name, or `all` to pull from every configured forum with
-        /// an SSH host.
+        /// Discourse name, or `all` for the fleet. Each target needs an SSH host.
         discourse: String,
         /// Absolute remote file path to fetch.
         remote_path: String,
-        /// Local destination. For a single forum, the exact destination
-        /// file. For `all`/`--tags`, an existing destination directory;
-        /// each forum writes `<discourse>--<remote-basename>`.
+        /// Local destination. For one matching forum, the exact destination
+        /// file (even with `all` or `--tags`). For multiple matches, an existing
+        /// directory; each forum writes `<discourse>--<remote-basename>`.
         #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::AnyPath)]
         local_path: PathBuf,
         /// Pull from every configured forum, or those matching these tags
@@ -4462,6 +4460,67 @@ mod tests {
 
     fn command_tree() -> (clap::Command, ()) {
         (Cli::command(), ())
+    }
+
+    #[test]
+    fn every_command_has_a_documented_invocation() {
+        let root = Cli::command();
+        let mut commands = Vec::new();
+        walk(&root, "", &mut commands);
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+        let mut pages = std::collections::BTreeMap::new();
+        let mut missing = Vec::new();
+        for (path, _) in commands {
+            let family = path.split_whitespace().next().unwrap();
+            let page = match family {
+                "doctor" => "config",
+                "man" => "manpages",
+                "theme" if path.starts_with("theme palette") => "palette",
+                // The deprecated top-level alias shares the canonical examples.
+                "palette" if path != "palette" => continue,
+                name => name,
+            };
+            let text = pages.entry(page.to_owned()).or_insert_with(|| {
+                std::fs::read_to_string(docs.join(format!("{page}.md")))
+                    .unwrap_or_else(|e| panic!("docs/{page}.md: {e}"))
+            });
+            if !text
+                .split(&format!("dsc {path}"))
+                .skip(1)
+                .any(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-'))
+            {
+                missing.push(format!("dsc {path} in docs/{page}.md"));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Missing command references: {missing:#?}"
+        );
+    }
+
+    #[test]
+    fn docs_navigation_matches_the_published_pages() {
+        use std::collections::BTreeSet;
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+        let pages: BTreeSet<_> = std::fs::read_dir(docs)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".md"))
+            .collect();
+        // The site's nav uses one `- Label: page.md` entry per line.
+        let nav: BTreeSet<_> = include_str!("../mkdocs.yml")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("- ")?.split_once(": "))
+            .map(|(_, page)| page.trim())
+            .filter(|page| page.ends_with(".md"))
+            .map(str::to_owned)
+            .collect();
+        assert!(
+            pages == nav,
+            "Missing from navigation: {:?}; missing pages: {:?}",
+            pages.difference(&nav),
+            nav.difference(&pages)
+        );
     }
 
     /// Arguments whose name implies a local filesystem path but which name a

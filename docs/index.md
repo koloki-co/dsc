@@ -10,7 +10,9 @@ Most functionality uses the Discourse REST API; `dsc update` runs remote rebuild
 
 !!! warning "Status: alpha"
 
-    `dsc` is pre-1.0. It is used daily against production forums, and every destructive command supports `--dry-run`, but commands may still be renamed or changed. The [compatibility contract](compatibility.md) takes effect at `v1.0.0`.
+    `dsc` is pre-1.0. Commands may change before the [compatibility contract](compatibility.md) takes effect at `v1.0.0`. Use `--dry-run` before a write. Commands that cannot preview their effects, including `dsc update`, refuse the flag and stop before making changes.
+
+These pages follow `main`. Check `dsc version` and the [latest release](https://github.com/koloki-co/dsc/releases/latest) if your installed command behaves differently.
 
 ## Install
 
@@ -80,59 +82,65 @@ direct-download archives and other paths in.
 [[discourse]]
 name = "myforum"
 baseurl = "https://forum.example.com"
-apikey = "<admin api key>"       # required for anything that isn't public read
+apikey = "<admin api key>"       # for authenticated API requests
 api_username = "system"
-ssh_host = "forum.example.com"   # only needed for `dsc update`
+ssh_host = "forum.example.com"   # for SSH operations such as update and file transfer
 ```
 
-Full field reference: [Configuration](configuration.md).
+Save the file privately (`chmod 600 dsc.toml` on Unix). Replace the example values before connecting. See [Configuration](configuration.md) for file locations and fields.
+
+```bash
+dsc config              # show which file was selected
+dsc list                # list configured forums
+dsc doctor              # check API and configured SSH connections
+```
 
 ## What `dsc` does well
 
 ### 1. Multi-install operations
 
-One config describes every forum you run. Act on all of them at once:
+Check the fleet and preview a change on forums tagged `production`:
 
 ```bash
-dsc list                         # tag-filterable overview
-dsc update all --parallel        # rebuilds over SSH across every forum
-dsc setting set --tags production site_name "New Name"
-dsc doctor                       # alias for config check: verify API + SSH reachability
+dsc version --all
+dsc setting audit title
+dsc --dry-run setting set --tags production title "New Name"
 ```
 
 ### 2. Topics and categories as Markdown
 
-Edit content in your editor, commit it to git, run it through AI drafting — whatever your workflow demands:
+Pull the opening post, edit the Markdown and preview the change. A category pull downloads the topics in a category.
 
 ```bash
-dsc topic pull myforum 1234 ./drafts/
-dsc topic push myforum 1234 ./drafts/edited.md
+dsc topic pull myforum 1234 ./draft.md
+# Edit draft.md, then review the proposed write.
+dsc --dry-run topic push myforum 1234 ./draft.md
 dsc category pull myforum support ./support-category/
 ```
 
-### 3. Composable read/write primitives
+### 3. Posting from a pipeline
 
-Every write command reads from stdin or a file, so shell pipelines just work:
+`topic reply` and `topic new` accept text on stdin. These examples preview the operation. Review the input separately before posting.
 
 ```bash
-git log --since=yesterday --oneline | dsc topic reply myforum 1525
-df -h | dsc topic new myforum 42 --title "Disk report $(date -I)"
-dsc user activity meta pacharanero --since 7d --format markdown \
-  | dsc topic reply myjournalforum 1234
+git log --since=yesterday --oneline | dsc -n topic reply myforum 1525
+df -h | dsc -n topic new myforum 42 --title "Disk report $(date -I)"
 ```
 
 ## Command index
 
 Browse by area:
 
-- **Content** — [`topic`](topic.md), [`post`](post.md), [`category`](category.md), [`board`](board.md), [`search`](search.md), [`upload`](upload.md), [`tag`](tag.md), [`emoji`](emoji.md)
-- **Users & access** — [`user`](user.md), [`group`](group.md), [`invite`](invite.md), [`pm`](pm.md), [`api-key`](api-key.md), [`webhook`](webhook.md)
-- **Install management** — [`list`](list.md), [`add`](add.md), [`import`](import.md), [`open`](open.md), [`update`](update.md), [`config`](config.md)
-- **Site admin** — [`setting`](setting.md), [`permalink`](permalink.md), [`log`](log.md), [`backup`](backup.md), [`theme`](theme.md), [`plugin`](plugin.md), [`palette`](palette.md), [`user-field`](user-field.md)
-- **Meta** — [Shell completions](completions.md), [Compatibility](compatibility.md), [Development](development.md)
+- **Content** - [`topic`](topic.md), [`post`](post.md), [`category`](category.md), [`board`](board.md), [`search`](search.md), [`upload`](upload.md), [`tag`](tag.md), [`emoji`](emoji.md), [`render`](render.md)
+- **Users & access** - [`user`](user.md), [`sar`](sar.md), [`group`](group.md), [`invite`](invite.md), [`pm`](pm.md), [`api-key`](api-key.md), [`webhook`](webhook.md)
+- **Install management** - [`list`](list.md), [`add`](add.md), [`import`](import.md), [`open`](open.md), [`version`](version.md), [`update`](update.md), [`file`](file.md), [`snapshot`](snapshot.md), [`config`](config.md), [`doctor`](config.md#dsc-config-check)
+- **Site admin** - [`setting`](setting.md), [`permalink`](permalink.md), [`upcoming-change`](upcoming-change.md), [`backup`](backup.md), [`app`](app.md), [`theme`](theme.md), [`plugin`](plugin.md), [`theme palette`](palette.md), [`user-field`](user-field.md), [`ai`](ai.md), [`log`](log.md), [`notification`](notification.md)
+- **Reports** - [`analytics`](analytics.md), [`report`](report.md), [`explorer`](explorer.md)
+- **Provisioning** - [`harden`](harden.md), [`install`](install.md)
+- **Reference** - [Shell completions](completions.md), [Man pages](manpages.md), [Compatibility](compatibility.md), [Development](development.md)
 
-## Safe by default
+## Before making changes
 
-- Side-effecting operations (`backup restore`, `setting set`, `topic push`, plugin/theme install/remove, and more) honour a global `--dry-run` / `-n` flag. Commands without a complete plan refuse rather than executing.
-- HTTP 429 responses are retried automatically with the Retry-After header the server returns.
-- Read-only commands like `user activity` work without an API key on forums that allow public reads.
+- A preview can read live data. Check the target forum and proposed changes before repeating a command without `--dry-run`.
+- Some reads have server-side effects. For example, [board detail requests](board.md) can sync topic cards and record views, so `dsc` refuses those requests under `--dry-run`.
+- Most API commands need credentials, including many reads. `user activity` can run without a key on forums that allow public reads.

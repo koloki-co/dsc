@@ -33,7 +33,7 @@ All CLI path arguments expand a bare `~` or leading `~/` themselves, including q
 
 Run `dsc config` to see env-var state, the active config, and (when discovery applies) the full search order with markers.
 
-Each Discourse instance lives under a `[[discourse]]` table. See [dsc.example.toml](../dsc.example.toml) for a fuller template. Minimum useful fields are `name`, `baseurl`, `apikey`, and `api_username`.
+Each Discourse instance lives under a `[[discourse]]` table. See [dsc.example.toml](https://github.com/koloki-co/dsc/blob/main/dsc.example.toml) for a fuller template. Minimum useful fields are `name`, `baseurl`, `apikey`, and `api_username`.
 
 ```toml
 [[discourse]]
@@ -52,15 +52,15 @@ tags = ["production", "client-a"]
 | Field | Required | Description |
 |---|---|---|
 | `name` | yes | Short slugified identifier (no spaces). |
-| `baseurl` | yes | Forum URL, no trailing slash. |
-| `apikey` | for API commands | Discourse API key. |
-| `api_username` | for API commands | User to act as (usually `system`). |
+| `baseurl` | yes | Forum URL, no trailing slash. Keep usernames and passwords out of this URL: it can appear in generated links, templates and exports. |
+| `apikey` | for authenticated API commands | Discourse API key. |
+| `api_username` | for authenticated API commands | User to act as (usually `system`). |
 | `fullname` | no | Display name / site title. Auto-populated by `dsc add` and `dsc import` when fetchable. |
-| `ssh_host` | for `update` | SSH config host name for remote updates. |
-| `ssh_user` | no | SSH username for remote operations, when it differs from what `~/.ssh/config` resolves for `ssh_host`. `dsc install` writes it after provisioning. |
-| `ssh_port` | no | SSH port for remote operations, when it is not 22 and `~/.ssh/config` does not set it. `dsc install` writes it after provisioning. |
+| `ssh_host` | for SSH operations | SSH host or alias. For `update` and `file`, configure the user and port for this host in `~/.ssh/config`. |
+| `ssh_user` | no | Username recorded by `install` and used by `snapshot`. `update` and `file` ignore this field. |
+| `ssh_port` | no | Port recorded by `install` when it differs from 22 and used by `snapshot`. `update` and `file` ignore this field. |
 | `app_yml_path` | no | Path to the Discourse container definition on the remote host, read by `dsc app` and `dsc snapshot`. Default: `/var/discourse/containers/app.yml`. |
-| `docker_rootless` | no | Set `true` when the instance uses rootless Docker (e.g. provisioned by `dsc harden`). Drops `sudo` from Docker/launcher commands during `dsc update`. Default: `false`. |
+| `docker_rootless` | no | Set `true` for rootless Docker. `dsc install` records this automatically. `dsc update` then runs Docker and launcher commands without `sudo`. Default: `false`. |
 | `changelog_topic_id` | for changelog | Topic ID for update changelog posts. |
 | `tags` | no | Labels for organising installs; used with `--tags` filtering. |
 | `discourse_branch` | no | Discourse branch to compare against during `dsc update` (default: `latest`). Set to `stable` for sites that track the Discourse stable branch. The `--branch` CLI flag overrides this per-run. |
@@ -117,5 +117,4 @@ If you change `dsc.toml` while a command waits for input or a site response, `ds
 - SSH credentials are not stored in `dsc.toml`; set up SSH keys and use an SSH config file.
 - `apikey` is stored in plain text. Restrict the file to your own user (`chmod 600 dsc.toml`) and keep it out of version control.
 - **Windows: file permissions are not restricted.** On Unix, every file `dsc` writes that can hold a credential or personal data (`dsc.toml`, SAR bundles, snapshots) is created with mode `0600`, and SAR bundle directories with `0700`. `dsc` does not set an equivalent Windows ACL, so on Windows those files inherit the parent directory's permissions. If other accounts can read your profile directory, restrict the file yourself - right-click → Properties → Security, or `icacls dsc.toml /inheritance:r /grant:r "%USERNAME%:R"`.
-- **Windows does not get automatic permission restriction.** On Unix, files `dsc` writes (`dsc.toml`, snapshots, SAR bundles) are created `0600` and directories `0700`. Windows has no equivalent step, so those files inherit the parent directory's ACL. If you use the MSI or PowerShell installer, keep `dsc.toml` somewhere already restricted to your user (for example under your profile rather than a shared drive), or set the ACL yourself.
 - CLI inventory commands do not print stored API keys, and `dsc list` has no credential-reveal flag. Access the protected `dsc.toml` directly when credential administration is necessary.

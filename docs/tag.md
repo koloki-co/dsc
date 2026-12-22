@@ -8,7 +8,7 @@ Manage the tag taxonomy (tags and tag groups) as a version-controlled file. For 
 dsc tag list <discourse> [--format text|json|yaml]
 ```
 
-Lists all tags visible to the authenticated user, with the topic count beside each. Default text output is two columns (tag name, count) and is sortable/cuttable.
+Lists the tags returned by Discourse's tag index, with the topic count beside each. The index can omit tags that still appear on topics or boards. Check existing bindings before creating a replacement. Default text output is two columns (tag name, count).
 
 ## dsc tag pull
 
@@ -16,7 +16,7 @@ Lists all tags visible to the authenticated user, with the topic count beside ea
 dsc tag pull <discourse> [path] [--force]
 ```
 
-Serialises the full tag taxonomy (tags and tag groups) to a single file. Default path: `tags.yaml`. Format is inferred from the file extension (`.yaml`/`.yml` or `.json`).
+Saves the tags and tag groups returned by the API to a single file. Default path: `tags.yaml`. Format is inferred from the file extension (`.yaml`/`.yml` or `.json`).
 
 Only definitions are emitted — usage counts and read-only fields are excluded so repeated pulls stay diff-clean.
 
@@ -62,6 +62,8 @@ dsc tag push <discourse> <path> [--prune] [--dry-run] [--yes]
 ```
 
 Reads a taxonomy file and reconciles server state toward it.
+
+**Check name lengths before pushing.** Discourse can truncate new tags to `max_tag_length`. Two names with the same prefix can then collapse into a single tag without `dsc` reporting an error. Check the limit with `dsc setting get myforum max_tag_length` and verify the group's tags after a push.
 
 - **Default (upsert)**: creates missing tags/groups, updates changed ones, never deletes.
 - **`--prune`**: additionally deletes tags and tag groups present on the server but absent from the file. Because deleting the wrong tags is destructive, `--prune` requires a *complete* taxonomy snapshot - one pulled with an admin key, so tag groups were readable - and refuses to run otherwise. When the plan contains any deletion, the push also requires `--yes` after you review it with `--dry-run`.

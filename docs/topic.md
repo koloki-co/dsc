@@ -5,14 +5,14 @@ Pull, push, sync, delete, restore, move, close, reopen, and tag individual topic
 ## dsc topic pull
 
 ```
-dsc topic pull <discourse> <topic-id> [<local-path>] [--full|-F]
+dsc topic pull <discourse> <topic-id> [<local-path>] [--full|-F] [--force]
 ```
 
 Pulls the specified topic into a local Markdown file.
 
 By default writes only the topic's first post (the OP), suitable for the `pull → edit → push` round-trip with `dsc topic push`.
 
-If `<local-path>` is omitted, the topic is written to a new file in the current directory (named from the topic title). Directories are created as needed.
+If `<local-path>` is omitted, the topic is written to a new file in the current directory (named from the topic title). Directories are created as needed. Use `--force` only if you intend to replace an existing file. `--dry-run` refuses this local write.
 
 ### `--full` (read-only thread snapshot)
 

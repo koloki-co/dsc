@@ -2,6 +2,8 @@
 
 Runs remote OS and Discourse update workflows over SSH.
 
+`dsc update` can reboot hosts and interrupt service. Both `update` and `update report` refuse `--dry-run` before doing any work. `update log` reads local history. Use [`dsc version`](version.md) to check the current Discourse version without starting an update.
+
 ```
 dsc update <name|all> [-p [N]] [--skip-recent [DUR]] [--force] [--no-changelog] [--yes] [--branch <BRANCH>]
 dsc update log [--latest] [--since <DUR>] [--format text|md|json]
