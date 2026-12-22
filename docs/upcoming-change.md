@@ -19,8 +19,11 @@ One row per Upcoming Change the forum exposes, in the server's own stable
 setting-name order: the setting name, its current effective value, and (when
 present) the change's `status` and `enabled_for` scope.
 
-```bash
+``` { .bash .copy }
 dsc upcoming-change list myforum
+```
+
+``` { .bash .copy }
 dsc upcoming-change list myforum --format json
 ```
 
@@ -39,8 +42,11 @@ value, status, impact, `enabled_for` scope, dependency state
 (`depends_on_met`), and whether it overrides separate site-setting defaults
 (`overriding_defaults`).
 
-```bash
+``` { .bash .copy }
 dsc upcoming-change show myforum enable_generated_llms_txt
+```
+
+``` { .bash .copy }
 dsc upcoming-change show myforum enable_generated_llms_txt --format yaml
 ```
 
@@ -72,8 +78,11 @@ Sends the explicit target state to `PUT /admin/config/upcoming-changes/toggle.js
 Existing group scope (`enabled_for`) is preserved by the server and reported
 in the output, along with the previous value for rollback.
 
-```bash
+``` { .bash .copy }
 dsc --dry-run upcoming-change enable myforum enable_generated_llms_txt
+```
+
+``` { .bash .copy }
 dsc upcoming-change enable myforum enable_generated_llms_txt
 ```
 

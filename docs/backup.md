@@ -14,13 +14,17 @@ The command reads each forum's `backup_frequency` site setting and marks its lat
 
 Text and CSV rows are written and flushed as each S3 query completes. JSON and YAML remain buffered until every forum has completed so they are emitted as one valid, stable document. Long backup filenames are shortened in the middle in text tables only; structured output always retains the complete key.
 
-```bash
+``` { .bash .copy }
 # Check every configured forum
 dsc backup health
+```
 
+``` { .bash .copy }
 # Allow up to fourteen days without overriding a more relaxed site schedule
 dsc backup health myforum --max-age 14
+```
 
+``` { .bash .copy }
 # Export a production fleet report for automation
 dsc backup health --tags production --format json
 ```
@@ -39,9 +43,15 @@ Triggers a backup on the specified Discourse. The backup is created server-side;
 
 Use `--all` to trigger a backup on every configured forum, or `--tags` to select a matching subset. Tags are comma- or semicolon-separated and match any configured tag, case-insensitively. An empty tag filter is rejected rather than running across the entire fleet.
 
-```bash
+``` { .bash .copy }
 dsc backup create --all
+```
+
+``` { .bash .copy }
 dsc backup create --tags production
+```
+
+``` { .bash .copy }
 dsc backup create --tags production --format json
 ```
 
@@ -63,9 +73,15 @@ dsc backup pull <discourse> <backup-filename> [<local-path>] [--force]
 
 Downloads a backup archive to the local filesystem. `<backup-filename>` is the name shown by `dsc backup list`. If `<local-path>` is omitted, the file is saved in the current directory with the same name. Refuses to overwrite an existing file unless `--force` is given.
 
-```bash
+``` { .bash .copy }
 dsc backup pull myforum discourse-2026-04-17-230000.tar.gz
+```
+
+``` { .bash .copy }
 dsc backup pull myforum discourse-2026-04-17-230000.tar.gz ./backups/
+```
+
+``` { .bash .copy }
 dsc backup pull myforum discourse-2026-04-17-230000.tar.gz --force
 ```
 
@@ -79,7 +95,7 @@ Restores the specified backup (alias: `dsc backup restore`). `<backup-path>` is 
 
 Restoration is destructive and irreversible. Use `--dry-run` (or `-n`) to preview the operation before committing:
 
-```bash
+``` { .bash .copy }
 dsc --dry-run backup push myforum discourse-2026-04-17-230000.tar.gz
 ```
 
@@ -106,21 +122,33 @@ Use `--all` to provision every configured forum, or `--tags` to provision a flee
 - The [`aws` CLI](https://docs.aws.amazon.com/cli/) must be installed and configured with a profile that has IAM + S3 admin rights. Those provisioning credentials are used only by `aws` and are **never stored by `dsc`**. The minted least-privilege key is written straight into the Discourse setting (not into `dsc.toml`) and is **never printed**.
 - This creates real AWS resources and writes production settings. **Always preview with `-n` / `--dry-run` first** - it prints the resolved names, the full IAM policy JSON, the exact `aws` commands, and the settings diff, and touches nothing.
 
-```bash
-# 1) Review the complete plan (creates nothing)
-dsc backup setup-s3 -n myforum
+``` { .bash .copy }
+# Preview provisioning in eu-west-1.
+dsc backup setup-s3 -n myforum --region eu-west-1
+```
 
-# 2) Provision for real (eu-west-2 by default)
+``` { .bash .copy }
+# Apply the plan after checking the region and bucket.
 dsc backup setup-s3 myforum --region eu-west-1
+```
 
-# 3) On an EC2 instance role that already has bucket access - no static keys
+``` { .bash .copy }
+# Alternative: use an EC2 instance role with bucket access.
 dsc backup setup-s3 myforum --use-iam-profile
+```
 
-# 4) Preview across the whole fleet before provisioning for real
-dsc backup setup-s3 -n --all
+``` { .bash .copy }
+# Preview the production forums using their instance roles.
+dsc backup setup-s3 -n --tags production --use-iam-profile
+```
+
+``` { .bash .copy }
+# Apply to the same production forums.
 dsc backup setup-s3 --tags production --use-iam-profile
+```
 
-# 5) Re-run idempotently, rotating the access key on an existing user
+``` { .bash .copy }
+# Rotate the access key for an existing user.
 dsc backup setup-s3 myforum --reuse-user
 ```
 

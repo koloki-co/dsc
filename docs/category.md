@@ -68,8 +68,11 @@ Flags:
 
 Use `quote-callouts` when the [Quote Callouts](https://meta.discourse.org/t/quote-callouts/350962) theme component is installed and attached to the forum's active theme:
 
-```text
+``` { .bash .copy }
 dsc category push forum 34 forum-export/ --convert-admonitions=quote-callouts
+```
+
+``` { .bash .copy }
 dsc category pull forum 34 forum-export/ --convert-admonitions=quote-callouts
 ```
 
@@ -77,7 +80,7 @@ It converts `!!! warning "Title"` to `> [!warning] Title` (and reverses it), pre
 
 Choose `plain-blockquote` for a component-free target:
 
-```text
+``` { .bash .copy }
 dsc category push forum 34 forum-export/ --convert-admonitions=plain-blockquote
 ```
 
@@ -87,8 +90,11 @@ This generates a readable bold emoji lead-in inside a normal quote. It is the sa
 
 Use `--rewrite-links` to switch between a flat local category export and its same-forum topic URLs:
 
-```text
+``` { .bash .copy }
 dsc category pull forum 34 forum-export/ --rewrite-links
+```
+
+``` { .bash .copy }
 dsc category push forum 34 forum-export/ --rewrite-links
 ```
 
@@ -98,10 +104,16 @@ On push, any relative `.md` path is resolved by its final filename stem, so `../
 
 ### Recommended workflow
 
-```text
+``` { .bash .copy }
 dsc category pull forum 34 forum-export/      # snapshot (front matter embedded)
+```
+
+``` { .bash .copy }
 # edit files in forum-export/, commit to git for an offline audit trail
 dsc category push -n forum 34 forum-export/   # review the plan
+```
+
+``` { .bash .copy }
 dsc category push forum 34 forum-export/      # apply
 ```
 
@@ -166,8 +178,11 @@ Notes:
 
 Compare the stable, editable definition fields of two explicitly selected live categories:
 
-```bash
+``` { .bash .copy }
 dsc category diff forum-a general forum-b announcements
+```
+
+``` { .bash .copy }
 dsc category diff forum-a 12 forum-b 37 --format json
 ```
 
@@ -183,8 +198,11 @@ Aliases: `df`.
 
 Rename a category, preserving its topics. Uses a safe `PUT /categories/{id}.json` by the resolved category id - the recommended path when a `categories.yaml` entry has no `id`, since `def push` can't tell a rename from a delete+create in that case (see the note above).
 
-```bash
+``` { .bash .copy }
 dsc category rename myforum old-name new-name        # rename
+```
+
+``` { .bash .copy }
 dsc -n category rename myforum old-name new-name     # dry-run
 ```
 

@@ -30,13 +30,17 @@ Output never includes API keys or other secret credential values in any format. 
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # List all installs as a markdown table
 dsc list --format markdown-table
+```
 
+``` { .bash .copy }
 # Open all installs tagged "client" in the browser
 dsc list --open --tags client
+```
 
+``` { .bash .copy }
 # Pipe URLs to another command
 dsc list -f urls --tags alpha | xargs -n1 xdg-open
 ```
@@ -47,7 +51,7 @@ Orders the `dsc.toml` file entries alphabetically by name. Collects any missing 
 
 A plain label directly above `[[discourse]]` moves with the entry. [Commented-out forums](configuration.md#comments-and-commented-out-forums) stay in the file.
 
-```bash
+``` { .bash .copy }
 dsc list tidy
 ```
 

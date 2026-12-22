@@ -14,8 +14,11 @@ Compares checksums and sizes without downloading remote contents. `same`, `diffe
 
 **Script change after 0.29.1:** check `status` for `same` or `different` in place of `present`. In 0.29.1, compare `local_checksum` with `remote_checksum` yourself.
 
-```bash
+``` { .bash .copy }
 dsc file audit myforum scripts/update.sh /var/discourse/scripts/update.sh
+```
+
+``` { .bash .copy }
 dsc file audit all scripts/update.sh /var/discourse/scripts/update.sh --tags production -p -f json
 ```
 
@@ -40,13 +43,13 @@ Use an absolute destination filename in a trusted directory. Check that the path
 
 On `main` after 0.29.1, `--format json` and `--format yaml` return one array in configuration order. `status` is `planned`, `unchanged` or `unknown` during preview and `pushed`, `unchanged` or `failed` during a real push. Check `plan` for the action, permissions and backup decision, or `error` if a host could not be inspected or updated. A preview is best effort. An apply failure returns non-zero after all results have been written. Version 0.29.1 prints text for every format.
 
-```bash
+``` { .bash .copy }
 dsc -n file push all scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --sudo
 ```
 
 Only apply the plan if every selected host needs the same file and you have checked the destinations:
 
-```bash
+``` { .bash .copy }
 dsc file push all scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --sudo --yes
 ```
 
@@ -60,13 +63,16 @@ Download a regular file of up to 64 MiB from an absolute remote path. `dsc` chec
 
 With **a named forum**, give the exact local filename:
 
-```bash
+``` { .bash .copy }
 dsc file pull myforum /var/discourse/scripts/update.sh ./myforum-update.sh
 ```
 
 With **`all`**, give an existing directory. Each file is named `<discourse>--<remote-basename>`, for example `myforum--update.sh`. This applies even with one match after 0.29.1. Version 0.29.1 treats the argument as an exact filename in that case. `dsc` checks all destination paths before connecting. `-p` runs up to eight transfers at once by default; `-m` sets the limit, up to 32.
 
-```bash
+``` { .bash .copy }
 mkdir -p ./copies
+```
+
+``` { .bash .copy }
 dsc file pull all /var/discourse/scripts/update.sh ./copies --tags production -p --format json
 ```

@@ -41,7 +41,7 @@ Stage 3 is not shipped. Until then, install rootless Docker manually; [`dsc inst
 
 Every flag has a sensible built-in default. You can override defaults globally in `dsc.toml`'s `[harden]` block, and override that on a per-run basis with the CLI flag. Resolution: **CLI flag → `[harden]` block → built-in default**.
 
-```toml
+``` { .toml .copy }
 [harden]
 new_user                     = "discourse"
 ssh_port                     = 2227
@@ -62,10 +62,15 @@ Read [`dsc.example.toml`](https://github.com/koloki-co/dsc/blob/main/dsc.example
 
 ## After hardening: `dsc install`
 
-Once stages 1-2 have succeeded, the box is ready for Discourse itself — see [dsc install](install.md). `dsc install`'s `--ssh-user`/`--ssh-port` defaults match `dsc harden`'s own defaults, so the common case needs no extra flags:
+`dsc harden` prepares SSH access. `dsc install` uses the same default SSH user and port.
 
-```console
+``` { .bash .copy }
 dsc harden 203.0.113.10 --pubkey-file ~/.ssh/id_ed25519.pub
+```
+
+Check the new SSH login and [install rootless Docker](install.md#prerequisites) before provisioning Discourse:
+
+``` { .bash .copy }
 dsc install myforum --host 203.0.113.10 --email admin@example.com
 ```
 
@@ -98,7 +103,7 @@ A reasonable concern: doesn't publishing the exact steps `dsc harden` takes give
 
 Stage 1's self-lockout guard catches the common failure mode (bad pubkey, wrong username, sshd quirks), but it's still good practice to test the new-user SSH yourself before invoking stage 2. From your laptop:
 
-```bash
+```text
 ssh -i ~/.ssh/<server-key> <new-user>@<host> 'sudo whoami'   # should print "root"
 ```
 
@@ -106,19 +111,23 @@ If that succeeds, you're safe to run subsequent stages.
 
 ## Examples
 
-```bash
-# Bare-minimum first run on a fresh Hetzner box; uses every default.
-dsc harden 192.0.2.1 --pubkey-file ~/.ssh/myserver.pub
-
+``` { .bash .copy }
 # Dry-run first to inspect the exact commands.
 dsc --dry-run harden 192.0.2.1 --pubkey-file ~/.ssh/myserver.pub
+```
 
+``` { .bash .copy }
+# Apply the defaults to the fresh host after checking the plan.
+dsc harden 192.0.2.1 --pubkey-file ~/.ssh/myserver.pub
+```
+
+``` { .bash .copy }
 # Override a default on a per-run basis.
 dsc harden 192.0.2.1 --pubkey-file ~/.ssh/myserver.pub --new-user ops --ssh-port 40022
 ```
 
 ## Related
 
-- [`dsc install`](https://github.com/koloki-co/dsc) — declarative Discourse install on a hardened box. WIP, lands after `dsc harden` is feature-complete.
+- [`dsc install`](install.md) - install Discourse on the hardened host.
 - [`dsc update`](update.md) — runs OS + Discourse rebuilds via SSH. Already shipped; complements `dsc harden` once the box is provisioned.
 - [`dsc config check`](config.md) — verifies API and SSH connectivity for every install in `dsc.toml`. Good first thing to run after `dsc install` adds your new box.

@@ -23,22 +23,32 @@ All filters are optional and combine (AND):
 
 `--include-context` is an output option, not a filter. It adds the source context and linkage metadata Discourse records with each entry: `context`, `topic_id`, `post_id`, `category_id`, `reviewable_id`, the numeric `action` code, `custom_type` and `expires_at`. In JSON/YAML every one of these keys is present on every row, as `null` when Discourse supplied nothing — Discourse also returns `null` when it redacts `context`/`expires_at` for the viewer, and the two cases cannot be told apart. In text output, available IDs are appended as `[topic=… post=…]` and any context follows on indented `context:` lines. Email addresses and IP addresses are never emitted, with or without this flag. Without it, output is exactly as before.
 
-```bash
+``` { .bash .copy }
 # Recent activity, most recent first
 dsc log staff myforum
+```
 
+``` { .bash .copy }
 # Who changed a setting, and to what
 dsc log staff myforum --action change_site_setting --subject login_required
+```
 
+``` { .bash .copy }
 # One admin's actions in the last week, as JSON
 dsc log staff myforum --acting-user alice --since 7d -f json
+```
 
+``` { .bash .copy }
 # A bounded historical window (both ends inclusive)
 dsc log staff myforum --target-user bob --since 2026-10-01 --until 2026-10-31T23:59:59Z
+```
 
+``` { .bash .copy }
 # Everything bob did or had done to them in the last 30 days
 dsc log staff myforum --user bob --since 30d -f json
+```
 
+``` { .bash .copy }
 # Post deletions with the topic/post IDs and recorded context
 dsc log staff myforum --action delete_post --include-context
 ```

@@ -24,15 +24,21 @@ Tag groups require an admin API key. If the key lacks admin scope, groups are om
 
 Refuses to overwrite an existing file unless `--force` is given.
 
-```bash
+``` { .bash .copy }
 dsc tag pull myforum
+```
+
+``` { .bash .copy }
 dsc tag pull myforum tags.json
+```
+
+``` { .bash .copy }
 dsc tag pull myforum tags.yaml --force
 ```
 
 ### File schema (version 1)
 
-```yaml
+``` { .yaml .copy }
 version: 1
 provenance: # written by pull; informational only
   source: https://forum.example.com
@@ -75,19 +81,34 @@ In 0.29.1, Discourse can truncate names to a shared prefix without `dsc` reporti
 
 Tag groups require an admin API key. If not accessible, group reconciliation is skipped with a warning. Permissions in the file use group names; `dsc` resolves the numeric group IDs required by the Discourse API.
 
-```bash
+``` { .bash .copy }
 dsc -n tag push myforum tags.yaml          # dry-run: show plan
+```
+
+``` { .bash .copy }
 dsc tag push myforum tags.yaml             # apply upserts
-dsc tag push myforum tags.yaml --prune --yes  # full sync (deletes extras; --yes confirms)
+```
+
+**Full sync deletes extra tags and groups.** Preview again with `--prune` and check the deletion list before confirming:
+
+``` { .bash .copy }
+dsc -n tag push myforum tags.yaml --prune
+```
+
+``` { .bash .copy }
+dsc tag push myforum tags.yaml --prune --yes
 ```
 
 ## dsc tag rename
 
 Rename a tag, preserving every topic association. Discourse rewrites topic tag lists in-place rather than dropping and re-adding, so this is the safe alternative to editing a tag name in `tags.yaml` and running `dsc tag push` (which sees the old name as removed and the new name as added).
 
-```bash
-dsc tag rename myforum old-name new-name        # rename
-dsc -n tag rename myforum old-name new-name     # dry-run: prints the exact PUT /tag/old-name.json body
+``` { .bash .copy }
+dsc -n tag rename myforum old-name new-name
+```
+
+``` { .bash .copy }
+dsc tag rename myforum old-name new-name
 ```
 
 Aliases: `rn`.
@@ -107,14 +128,28 @@ Refuses to run when:
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # Pull, edit, push workflow
 dsc tag pull myforum
-$EDITOR tags.yaml
-dsc -n tag push myforum tags.yaml   # preview
-dsc tag push myforum tags.yaml      # apply
+```
 
+``` { .bash .copy }
+$EDITOR tags.yaml
+```
+
+``` { .bash .copy }
+dsc -n tag push myforum tags.yaml   # preview
+```
+
+``` { .bash .copy }
+dsc tag push myforum tags.yaml      # apply
+```
+
+``` { .bash .copy }
 # Rename a tag preserving topic membership
 dsc -n tag rename myforum bug defect    # preview
+```
+
+``` { .bash .copy }
 dsc tag rename myforum bug defect       # apply
 ```

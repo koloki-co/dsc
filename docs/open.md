@@ -17,16 +17,22 @@ The browser opener can be overridden with the `DSC_BROWSER_OPENER` environment v
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # Open a forum in the browser
 dsc open koloki-demo
+```
 
+``` { .bash .copy }
 # Open every configured forum, each in its own tab
 dsc open --all
+```
 
+``` { .bash .copy }
 # Open forums tagged production
 dsc open --tags production
+```
 
+``` { .bash .copy }
 # Open forums whose names match a glob
 dsc open 'forum.rc*'
 ```

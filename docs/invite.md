@@ -10,9 +10,15 @@ dsc invite send <discourse> <email> [--group <id>] [--topic <id>] [--message <te
 
 Creates a single invite and prints the magic link Discourse generates. `--group` is repeatable to add the invitee to multiple groups on accept. `--topic` lands them on a specific topic. `--message` attaches a custom note.
 
-```bash
+``` { .bash .copy }
 dsc invite send myforum alice@example.com
+```
+
+``` { .bash .copy }
 dsc invite send myforum bob@example.com -g 42 -g 17 -t 1525 -m "Welcome to the team"
+```
+
+``` { .bash .copy }
 dsc -n invite send myforum charlie@example.com   # dry run, no API call
 ```
 
@@ -26,9 +32,15 @@ Iterates the same single-invite endpoint per email. Input is one email per line;
 
 Honours `--dry-run`, which prints the cleaned email list without sending.
 
-```bash
+``` { .bash .copy }
 dsc invite bulk myforum ./onboarding.txt -g 42
+```
+
+``` { .bash .copy }
 printf 'alice@example.com\nbob@example.com\n' | dsc invite bulk myforum
+```
+
+``` { .bash .copy }
 dsc -n invite bulk myforum ./onboarding.txt
 ```
 

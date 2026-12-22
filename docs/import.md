@@ -17,13 +17,17 @@ If `<path>` is omitted, input is read from stdin.
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # Import from a text file of URLs
 dsc import urls.txt
+```
 
+``` { .bash .copy }
 # Import from CSV
 dsc import forums.csv
+```
 
+``` { .bash .copy }
 # Pipe from stdin
 echo "https://forum.example.com" | dsc import
 ```

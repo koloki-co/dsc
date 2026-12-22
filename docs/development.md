@@ -4,21 +4,28 @@ The supported Rust toolchain and 1.x CLI, library, and Discourse compatibility c
 
 ## Building
 
-```bash
+``` { .bash .copy }
 # Fast feedback build
 cargo build
+```
 
+``` { .bash .copy }
 # Optimized build
 cargo build --release
+```
 
+``` { .bash .copy }
 # Run locally
 cargo run -- --help
 ```
 
 ## Linting
 
-```bash
+``` { .bash .copy }
 cargo fmt
+```
+
+``` { .bash .copy }
 cargo clippy
 ```
 
@@ -26,19 +33,19 @@ cargo clippy
 
 Standard test suite:
 
-```bash
+``` { .bash .copy }
 cargo test
 ```
 
 The full CI-mirroring gate (fmt + clippy `-D warnings` + the complete test suite, with the live e2e tests skipped) is one script - a green run here means a green run in CI, and `s/version++` runs it before cutting a release:
 
-```bash
+``` { .bash .copy }
 s/test-fmt-clippy
 ```
 
 Live compatibility tests are structurally ignored by ordinary Cargo runs. They require an explicit opt-in and an absolute path to a dedicated credential file. The runner validates the file, acquires a cross-process lock, runs one test thread, recovers stale marked resources, and verifies cleanup afterward:
 
-```bash
+``` { .bash .copy }
 DSC_LIVE_TESTS=1 TEST_DSC_CONFIG=/absolute/path/to/live-test.toml s/test-live
 ```
 
@@ -46,7 +53,7 @@ The runner uses `--nocapture`; add `DSC_TEST_VERBOSE=1` for additional per-comma
 
 The live-test configuration uses the shape below:
 
-```toml
+``` { .toml .copy }
 version = 1
 
 [[discourse]]
@@ -71,9 +78,15 @@ All five `test_*_id` fixtures are required and must belong to this disposable fo
 
 Completion scripts are generated on demand by the binary itself — they are not committed to the repo. Regenerate them for any supported shell with:
 
-```bash
+``` { .bash .copy }
 cargo run -- completions zsh  --dir completions/
+```
+
+``` { .bash .copy }
 cargo run -- completions bash --dir completions/
+```
+
+``` { .bash .copy }
 cargo run -- completions fish --dir completions/
 ```
 
@@ -85,14 +98,25 @@ The docs you're reading are built with [Zensical](https://zensical.org) and depl
 
 To preview locally:
 
-```bash
+``` { .bash .copy }
 python3 -m venv .venv
+```
+
+``` { .bash .copy }
 . .venv/bin/activate
+```
+
+``` { .bash .copy }
 python -m pip install -r requirements.txt
+```
+
+``` { .bash .copy }
 s/docs
 ```
 
 `s/docs` prints the first available localhost address on ports 8000 to 8030 and starts `zensical serve` with live reload. Use `zensical build --clean --strict` for a one-off build.
+
+Copy buttons are opt-in. Give each command its own fenced block with `{ .bash .copy }`. A shell pipeline or a command split with `\` is one operation. Keep previews, writes and alternative commands separate. Use `text` without `.copy` for syntax and output. A complete TOML or YAML example can have one button for the whole file.
 
 ### Gotcha: inotify instances on Linux
 
@@ -105,9 +129,15 @@ Build started
 
 Fix (one-liner to try the current session, then the persistent form):
 
-```bash
+``` { .bash .copy }
 sudo sysctl fs.inotify.max_user_instances=512
+```
+
+``` { .bash .copy }
 echo 'fs.inotify.max_user_instances=512' | sudo tee /etc/sysctl.d/99-inotify.conf
+```
+
+``` { .bash .copy }
 sudo sysctl --system
 ```
 

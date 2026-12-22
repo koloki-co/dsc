@@ -10,8 +10,11 @@ dsc user list <discourse> [--listing active|new|staff|suspended|silenced|staged]
 
 Lists users via Discourse's admin users endpoint. Default listing is `active`. Each page is up to 100 rows; use `--page` to iterate. Text mode shows username, id, trust level, and a role flag (admin/mod/suspended/silenced/-).
 
-```bash
+``` { .bash .copy }
 dsc user list myforum                         # first page of active users
+```
+
+``` { .bash .copy }
 dsc user list myforum --listing suspended --format json
 ```
 
@@ -33,9 +36,15 @@ Emails, IPs, SSO records, external IDs, associated accounts and custom fields in
 
 Both opt-ins require `--admin`. No posts, messages, likes, Chat content or backups are read.
 
-```bash
+``` { .bash .copy }
 dsc user info myforum jane --admin --format json
+```
+
+``` { .bash .copy }
 dsc user info myforum jane --admin --include-ip
+```
+
+``` { .bash .copy }
 dsc user info myforum jane --admin --include-email   # logs check_email
 ```
 
@@ -47,7 +56,7 @@ dsc user find <email> [--tags <tag1,tag2,...>] [--format text|json|yaml]
 
 GDPR "which forum has this person" lookup: searches every configured forum for an account that has the address, as its primary or a secondary email, and prints only the matching forum, user ID, and username (or a generic no-account message if the address isn't registered anywhere in the fleet). Use `--tags` to search only forums matching any comma- or semicolon-separated tag, case-insensitively. The searched email is never repeated in output. Continues past per-forum failures (missing credentials, unreachable forum) so one bad entry doesn't block the rest of the fleet; exits non-zero if any forum could not be searched. An empty tag filter is rejected rather than searching the entire fleet.
 
-```bash
+``` { .bash .copy }
 dsc user find jane@example.com
 ```
 
@@ -58,8 +67,11 @@ alpha  jane_d  id:42
 beta   jane    id:7
 ```
 
-```bash
+``` { .bash .copy }
 dsc user find jane@example.com --format json
+```
+
+``` { .bash .copy }
 dsc user find jane@example.com --tags production
 ```
 
@@ -108,10 +120,16 @@ Creates a user with `active=true` so they don't need to click a confirmation ema
 Password handling:
 - Omit `--password-stdin` to create with no password set. The user will receive a password-reset email when you run `dsc user password-reset`.
 - Pass `--password-stdin` to read a password securely from stdin. Useful for automation where you pipe from a password manager or Bitwarden:
-  ```bash
-  pwgen -s 24 1 | dsc user create myforum alice@example.com alice --password-stdin
-  bw get password some-item | dsc user create myforum alice@example.com alice --password-stdin
-  ```
+
+Choose one password source:
+
+``` { .bash .copy }
+pwgen -s 24 1 | dsc user create myforum alice@example.com alice --password-stdin
+```
+
+``` { .bash .copy }
+bw get password some-item | dsc user create myforum alice@example.com alice --password-stdin
+```
 
 Honours `--dry-run`.
 
@@ -165,14 +183,14 @@ The command is built for this workflow: keep a personal "journal" Discourse of y
 
 **Weekly roll-up via cron** — one topic per week, subject containing the ISO week:
 
-```bash
+``` { .bash .copy }
 dsc user activity someforum marcus --since 7d \
   | dsc topic new myjournalforum 42 --title "Activity for $(date -u +%Y-W%V)"
 ```
 
 **Appending to a single rolling archive topic** — one topic forever, daily reply:
 
-```bash
+``` { .bash .copy }
 dsc user activity someforum marcus --since 24h \
   | dsc topic reply myjournalforum 1234
 ```
@@ -195,7 +213,7 @@ Activity endpoint only returns entries the caller is allowed to see, so PMs and 
 
 Because `/user_actions.json` returns public data to anyone who can read the forum in a browser, `dsc user activity` does **not** require `apikey` / `api_username` in your config. A minimal entry like:
 
-```toml
+``` { .toml .copy }
 [[discourse]]
 name = "meta"
 baseurl = "https://meta.discourse.org"
@@ -211,7 +229,7 @@ dsc user groups list <discourse> <username> [--format text|json|yaml]
 
 Lists the groups the given user belongs to, sorted by group name. Default text output is two columns (name, id).
 
-```bash
+``` { .bash .copy }
 dsc user groups list myforum alice
 ```
 
@@ -222,7 +240,7 @@ moderators  id:42
 staff       id:3
 ```
 
-```bash
+``` { .bash .copy }
 dsc user groups list myforum alice --format json
 ```
 

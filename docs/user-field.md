@@ -47,7 +47,7 @@ Creates every new field in a valid curated snapshot after checking the live foru
 
 ## Snapshot shape
 
-```yaml
+``` { .yaml .copy }
 version: 1
 source: https://forum.example
 user_fields:

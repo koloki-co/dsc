@@ -20,7 +20,7 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
 
     One-liner shell installer:
 
-    ```bash
+    ``` { .bash .copy }
     curl -LsSf https://dsc.koloki.co/install.sh | sh
     ```
 
@@ -31,8 +31,11 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
 
     Linux or macOS, no Rust toolchain needed:
 
-    ```bash
+    ``` { .bash .copy }
     brew tap pacharanero/tap
+    ```
+
+    ``` { .bash .copy }
     brew install dsc-rs
     ```
 
@@ -40,7 +43,7 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
 
     One-liner:
 
-    ```powershell
+    ``` { .powershell .copy }
     powershell -ExecutionPolicy Bypass -c "irm https://dsc.koloki.co/install.ps1 | iex"
     ```
 
@@ -58,13 +61,13 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
 
     Install the prebuilt archive with cargo-binstall:
 
-    ```bash
+    ``` { .bash .copy }
     cargo binstall dsc-rs
     ```
 
     Or build from crates.io with Rust 1.95.0 or newer:
 
-    ```bash
+    ``` { .bash .copy }
     cargo install dsc-rs
     ```
 
@@ -78,7 +81,7 @@ direct-download archives and other paths in.
 
 `dsc` reads `dsc.toml`. The only required fields are `name` and `baseurl`:
 
-```toml
+``` { .toml .copy }
 [[discourse]]
 name = "myforum"
 baseurl = "https://forum.example.com"
@@ -89,9 +92,15 @@ ssh_host = "forum.example.com"   # for SSH operations such as update and file tr
 
 Save the file privately (`chmod 600 dsc.toml` on Unix). Replace the example values before connecting. See [Configuration](configuration.md) for file locations and fields.
 
-```bash
+``` { .bash .copy }
 dsc config              # show which file was selected
+```
+
+``` { .bash .copy }
 dsc list                # list configured forums
+```
+
+``` { .bash .copy }
 dsc doctor              # check API and configured SSH connections
 ```
 
@@ -101,9 +110,15 @@ dsc doctor              # check API and configured SSH connections
 
 Check the fleet and preview a change on forums tagged `production`:
 
-```bash
+``` { .bash .copy }
 dsc version --all
+```
+
+``` { .bash .copy }
 dsc setting audit title
+```
+
+``` { .bash .copy }
 dsc --dry-run setting set --tags production title "New Name"
 ```
 
@@ -111,10 +126,16 @@ dsc --dry-run setting set --tags production title "New Name"
 
 Pull the opening post, edit the Markdown and preview the change. A category pull downloads the topics in a category.
 
-```bash
+``` { .bash .copy }
 dsc topic pull myforum 1234 ./draft.md
+```
+
+``` { .bash .copy }
 # Edit draft.md, then review the proposed write.
 dsc --dry-run topic push myforum 1234 ./draft.md
+```
+
+``` { .bash .copy }
 dsc category pull myforum support ./support-category/
 ```
 
@@ -122,8 +143,11 @@ dsc category pull myforum support ./support-category/
 
 `topic reply` and `topic new` accept text on stdin. These examples preview the operation. Review the input separately before posting.
 
-```bash
+``` { .bash .copy }
 git log --since=yesterday --oneline | dsc -n topic reply myforum 1525
+```
+
+``` { .bash .copy }
 df -h | dsc -n topic new myforum 42 --title "Disk report $(date -I)"
 ```
 

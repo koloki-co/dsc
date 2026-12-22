@@ -35,7 +35,7 @@ Run `dsc config` to see env-var state, the active config, and (when discovery ap
 
 Each Discourse instance lives under a `[[discourse]]` table. See [dsc.example.toml](https://github.com/koloki-co/dsc/blob/main/dsc.example.toml) for a fuller template. Minimum useful fields are `name`, `baseurl`, `apikey`, and `api_username`.
 
-```toml
+``` { .toml .copy }
 [[discourse]]
 name = "myforum"
 fullname = "My Forum"
@@ -83,7 +83,7 @@ To exclude a forum from `dsc update all`, `--tags` and other commands, comment o
 
 **Version warning:** `dsc` 0.29.0 and earlier discard every comment when saving, including commented-out forums.
 
-```toml
+``` { .toml .copy }
 [[discourse]]
 name = "myforum"
 baseurl = "https://forum.example.com"

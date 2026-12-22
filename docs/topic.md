@@ -16,8 +16,11 @@ If `<local-path>` is omitted, the topic is written to a new file in the current 
 
 ### `--full` (read-only thread snapshot)
 
-```bash
+``` { .bash .copy }
 dsc topic pull myforum 364 --full
+```
+
+``` { .bash .copy }
 dsc topic pull myforum 364 thread.md --full
 ```
 
@@ -81,8 +84,11 @@ Posts a new reply at the end of the topic. Reads from `<local-path>` if given, o
 
 Examples:
 
-```bash
+``` { .bash .copy }
 dsc topic reply myforum 1525 ./note.md
+```
+
+``` { .bash .copy }
 git log --since=yesterday --oneline | dsc topic reply myforum 1525
 ```
 
@@ -96,8 +102,11 @@ Creates a new topic in the given category with the specified title. Reads the bo
 
 Examples:
 
-```bash
+``` { .bash .copy }
 dsc topic new myforum 42 --title "Release notes" ./notes.md
+```
+
+``` { .bash .copy }
 df -h | dsc topic new myforum 42 -t "Disk report $(date -I)"
 ```
 
@@ -112,16 +121,41 @@ Deletes one or more topics by topic ID. By default this is a Discourse soft-dele
 
 `--purge` (alias `--permanent`) force-destroys a topic that is already in the trash. Discourse requires an administrator, the `can_permanently_delete` site setting, and either a different administrator from the one who soft-deleted the topic or a five-minute wait. Use only after confirming the topic has been archived or is genuinely disposable.
 
-```bash
-# Archive then remove from the forum
+Archive the topic first:
+
+``` { .bash .copy }
 dsc topic pull myforum 1178 --full ./archive/topic-1178.md
+```
+
+**Preview** the deletion. Check the forum, title, post count and saved archive before continuing.
+
+``` { .bash .copy }
 dsc -n topic delete myforum 1178
+```
+
+**Move one topic to the trash:**
+
+``` { .bash .copy }
 dsc topic delete myforum 1178
+```
 
-# Batch delete
+For a batch, preview **both** topics separately from the single-topic example above:
+
+``` { .bash .copy }
+dsc -n topic rm myforum 1178 969
+```
+
+Move both topics to the trash:
+
+``` { .bash .copy }
 dsc topic rm myforum 1178 969
+```
 
-# Permanent deletion after the Discourse safety window
+!!! danger "Permanent deletion"
+
+    `--purge` destroys the trashed topic. Staff cannot restore it. Check the archive and the topic ID again before proceeding.
+
+``` { .bash .copy }
 dsc topic delete myforum 1178 --purge
 ```
 
@@ -133,7 +167,7 @@ dsc topic restore <discourse> <topic-id>
 
 Restores a soft-deleted topic via Discourse's topic recovery endpoint. Supports global `-n` / `--dry-run`.
 
-```bash
+``` { .bash .copy }
 dsc topic restore myforum 1178
 ```
 
@@ -155,12 +189,24 @@ Discourse side effects you should expect:
 - **Close** adds a small-action "closed" post to the topic *without* bumping it, and cancels any pending close timer.
 - **Reopen** adds a small-action "opened" post that *does* bump the topic, and re-applies the category's auto-close rule if one is set.
 
-```bash
+``` { .bash .copy }
 # Deprecate a documentation topic quietly
 dsc topic push myforum 1178 ./deprecated-notice.md --no-bump
+```
+
+``` { .bash .copy }
 dsc topic title myforum 1178 "DEPRECATED: Old install guide"
+```
+
+``` { .bash .copy }
 dsc topic tag myforum 1178 deprecated
+```
+
+``` { .bash .copy }
 dsc -n topic close myforum 1178
+```
+
+``` { .bash .copy }
 dsc topic close myforum 1178
 ```
 
@@ -180,8 +226,11 @@ Moves one existing topic to another category **in place**, through Discourse's t
 - `--format json|yaml` emits `topic_id`, `title`, `status` (`moved`, `unchanged` or `planned`), `from`/`to` (`id`, `name`) and `posts_count`.
 - Supports global `-n` / `--dry-run`, which prints the exact request without sending it.
 
-```bash
+``` { .bash .copy }
 dsc -n topic move myforum 1178 business
+```
+
+``` { .bash .copy }
 dsc topic move myforum 1178 business
 ```
 
@@ -193,9 +242,15 @@ dsc topic list <discourse> --deleted [query] [--format text|json|yaml]
 
 Lists soft-deleted topics visible to the configured staff/admin API key. This is the discovery path for `topic restore` when you do not remember the topic ID. Internally this paginates Discourse's deleted topic-list filter and verifies each result is actually deleted. Optional `query` terms are matched case-insensitively against title and slug; every term must match.
 
-```bash
+``` { .bash .copy }
 dsc topic list myforum --deleted
+```
+
+``` { .bash .copy }
 dsc topic list myforum --deleted "Postern Close"
+```
+
+``` { .bash .copy }
 dsc topic list myforum --deleted --format json
 ```
 
@@ -217,12 +272,14 @@ dsc topic untag <discourse> <topic-id> <tag>
 
 Removes the given tag from the specified topic, leaving the others intact. No-op if the tag isn't present. Supports `--dry-run`.
 
-```bash
+``` { .bash .copy }
 # Tag every search hit with "triage"
 dsc search myforum "status:open category:bugs" --format json \
   | jq -r '.[].id' \
   | xargs -I{} dsc topic tag myforum {} triage
+```
 
+``` { .bash .copy }
 # Preview removal without committing
 dsc -n topic untag myforum 1525 archived
 ```
@@ -237,7 +294,7 @@ Renames a topic's title in place (`PUT /t/{id}.json`). Prints the old and new ti
 
 Useful after a `dsc category push` that created topics with slug-derived titles (e.g. `git-overview`):
 
-```bash
+``` { .bash .copy }
 dsc topic title myforum 723 "Get Git: an overview of our workflow"
 ```
 
@@ -258,10 +315,12 @@ dsc topic tags <discourse> <topic-id> [<tag>...]
 
 Sets a topic's **full** tag list atomically, replacing any existing tags (`PUT /t/{id}.json`). Pass no tags to clear all tags. This differs from `topic tag`/`topic untag`, which add or remove a single tag. Supports `--dry-run`, which reads the topic and prints the current and target lists plus the exact request without sending it (clearing is sent as a single empty `tags[]=` field).
 
-```bash
+``` { .bash .copy }
 # Initialise tags on a freshly-created topic
 dsc topic tags myforum 723 git developer-guide
+```
 
+``` { .bash .copy }
 # Clear all tags
 dsc topic tags myforum 723
 ```
@@ -274,7 +333,7 @@ dsc topic change-owner <discourse> <topic-id> <username> [--post <post-id>]...
 
 Reassigns the visible author of one or more posts in a topic (`POST /t/{id}/change-owner.json`). With no `--post` flags, reassigns just the topic's first post (the OP) - what most people mean by "change the topic's owner". Pass one or more `--post <post-id>` flags to reassign specific replies instead. `<username>` is validated against the target Discourse before the mutating request is sent, so a typo fails fast rather than as a confusing Discourse error. Supports `--dry-run`, which prints the resolved post ID(s), current author(s), and target username without writing anything.
 
-```bash
+``` { .bash .copy }
 # Reassign a topic compiled on someone's behalf back to its actual author
 dsc topic change-owner myforum 723 janedoe
 ```
@@ -287,7 +346,7 @@ Example output:
 post 1001 in topic 723 reassigned: opsadmin → janedoe
 ```
 
-```bash
+``` { .bash .copy }
 # Reassign specific replies rather than the OP
 dsc topic change-owner myforum 723 janedoe --post 1002 --post 1005
 ```

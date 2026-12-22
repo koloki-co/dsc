@@ -8,8 +8,11 @@ dsc upload <discourse> <file> [--upload-type composer] [--format text|json|yaml]
 
 In default text mode, prints just the short URL — designed to be captured into a variable or piped:
 
-```bash
+``` { .bash .copy }
 url=$(dsc upload myforum ./diagram.png)
+```
+
+``` { .bash .copy }
 echo "Posted ![diagram]($url)" | dsc topic reply myforum 1525
 ```
 
@@ -23,7 +26,7 @@ Discourse's `UploadCreator` converts a PNG to JPEG server-side when the image ex
 
 The uploaded file's extension can therefore differ from what you passed in. Text-mode output flags this when it happens:
 
-```bash
+``` { .bash .copy }
 dsc upload myforum ./logo.png
 ```
 
@@ -40,7 +43,7 @@ upload://a1B2c3D4e5F6.jpeg
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # Get the short URL for a screenshot
 dsc upload myforum ./screenshot.png
 ```
@@ -51,10 +54,12 @@ Example output:
 upload://a1B2c3D4e5F6.png
 ```
 
-```bash
+``` { .bash .copy }
 # Upload and open the resulting URL in the browser
 dsc upload myforum ./diagram.png --format json | jq -r .url | xargs xdg-open
+```
 
+``` { .bash .copy }
 # Inline upload into a reply, all in one shell line
 echo "Build output:\n\n![log]($(dsc upload myforum ./build.log))" \
   | dsc topic reply myforum 1525

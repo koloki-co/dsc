@@ -19,9 +19,15 @@ An unknown variable (a `{{ foo }}` with no `foo` in the resolved map) is not a h
 
 Honours global `-n`/`--dry-run`: prints the resolved variable map to stderr and the rendered output to stdout, without writing to `-o`.
 
-```bash
+``` { .bash .copy }
 dsc render myforum welcome.md
+```
+
+``` { .bash .copy }
 dsc render myforum welcome.md -o welcome.rendered.md
+```
+
+``` { .bash .copy }
 dsc render myforum welcome.md --dry-run   # preview the resolved variables
 ```
 
@@ -29,7 +35,7 @@ dsc render myforum welcome.md --dry-run   # preview the resolved variables
 
 Turns an unknown variable into a hard error instead of an empty substitution. Nothing is written and the exit status is non-zero. Every unknown variable in the file is named in one message, so a template can be fixed in a single pass rather than one run per missing variable.
 
-```bash
+``` { .bash .copy }
 dsc render myforum welcome.md --strict
 ```
 
@@ -45,8 +51,11 @@ Use `--strict` when a rendered file is about to be pushed to a live forum - a si
 
 Prints the forum's fully resolved variable map - built-ins plus everything configured - and exits, without reading or rendering a template file. Do not pass `<file>` with this mode; `-o` and `--strict` also do not apply.
 
-```bash
+``` { .bash .copy }
 dsc render myforum --list-vars
+```
+
+``` { .bash .copy }
 dsc render myforum --list-vars --format json
 ```
 
@@ -60,7 +69,7 @@ Variables resolve from three layers; later layers override earlier ones on a sam
 2. **`[template.vars]`**, a top-level `dsc.toml` table of flat string variables shared across every forum.
 3. **`[discourse.template]`**, an optional sub-table inside a `[[discourse]]` block for forum-specific overrides and additions.
 
-```toml
+``` { .toml .copy }
 [template.vars]
 organisation = "Koloki Ltd"
 community = "Koloki Community"

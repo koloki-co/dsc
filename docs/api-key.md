@@ -30,8 +30,11 @@ Creates a new key. **The secret value is only displayed at creation time** — c
 
 `--username` makes the key act as that specific user; omit for a global all-users key. Honours `--dry-run` (prints the intended action without creating the key).
 
-```bash
+``` { .bash .copy }
 dsc api-key create myforum "ops-runbook bot" --username system
+```
+
+``` { .bash .copy }
 dsc api-key create myforum "alice's read-only key" -u alice -f json
 ```
 

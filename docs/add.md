@@ -13,10 +13,12 @@ dsc add <name>,<name>,... [--interactive]
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # Add two forums with template entries to fill in later
 dsc add forum-a,forum-b
+```
 
+``` { .bash .copy }
 # Add interactively with prompts
 dsc add my-forum --interactive
 ```

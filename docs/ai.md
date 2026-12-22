@@ -59,15 +59,21 @@ For one forum, `status` shows whether Discourse AI is on, the default LLM, the L
 
 Each line names the agent and the groups allowed to use it, the LLM it would use, the site setting that switches it, and why it is not working. A **Problems** list at the end collects what stops features working, most fundamental first.
 
-```bash
+``` { .bash .copy }
 dsc ai status myforum
+```
+
+``` { .bash .copy }
 dsc ai status myforum --format json
 ```
 
 With `--all` or `--tags`, `status` reads every selected forum and prints one line each: whether Discourse AI is on, the default LLM, the modules that are on, and the number of problems. A forum that cannot be read is reported on stderr and makes the command exit non-zero, without hiding the others. Use `--format json` for the full per-forum detail.
 
-```bash
+``` { .bash .copy }
 dsc ai status --tags production
+```
+
+``` { .bash .copy }
 dsc ai status --all --format json
 ```
 
@@ -77,10 +83,19 @@ If Discourse AI is off, `status` says so and stops: its admin API returns 404 wh
 
 Connecting a provider takes three steps: store its key as an AI Secret, create an LLM from one of the server's presets, and make that LLM the default.
 
-```bash
+``` { .bash .copy }
 dsc ai llm presets myforum
+```
+
+``` { .bash .copy }
 pass show anthropic | dsc ai secret create myforum anthropic --secret-stdin
+```
+
+``` { .bash .copy }
 dsc --dry-run ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
+```
+
+``` { .bash .copy }
 dsc ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
 ```
 
@@ -103,8 +118,11 @@ dsc ai llm default <discourse> <llm> [--format text|json|yaml]
 dsc ai llm update <discourse> <llm> --preset <provider>/<model> [--name <display-name>] [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc --dry-run ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
+```
+
+``` { .bash .copy }
 dsc ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
 ```
 
@@ -119,10 +137,19 @@ dsc ai enable <discourse> <module>[/<feature>]... [--groups <group1,group2>] [--
 dsc ai disable <discourse> <module>[/<feature>]... [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc --dry-run ai enable myforum summarization ai_helper search/ask_ai
+```
+
+``` { .bash .copy }
 dsc ai enable myforum spam --llm "Claude Sonnet 5"
+```
+
+``` { .bash .copy }
 dsc ai enable myforum ai_helper --groups trust_level_1
+```
+
+``` { .bash .copy }
 dsc ai disable myforum summarization/gists
 ```
 
@@ -141,8 +168,11 @@ After applying, `enable` reads the features back and reports each one. It fails 
 dsc ai llm list <discourse> [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc ai llm list myforum
+```
+
+``` { .bash .copy }
 dsc ai llm list myforum --format yaml
 ```
 
@@ -154,8 +184,11 @@ Definitions are ordered by display name. Seeded definitions can use negative IDs
 dsc ai llm show <discourse> <llm-id> [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc ai llm show myforum 1
+```
+
+``` { .bash .copy }
 dsc ai llm show myforum -200 --format json
 ```
 

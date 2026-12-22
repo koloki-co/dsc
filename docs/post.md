@@ -10,9 +10,15 @@ dsc post pull <discourse> <post-id> [<local-path>] [--force]
 
 Downloads the raw Markdown body of the specified post. Writes to `<local-path>` if given, otherwise to stdout. When writing to a file, refuses to overwrite an existing one unless `--force` is given.
 
-```bash
+``` { .bash .copy }
 dsc post pull myforum 98765 ./post-98765.md
+```
+
+``` { .bash .copy }
 dsc post pull myforum 98765 > post.md
+```
+
+``` { .bash .copy }
 dsc post pull myforum 98765 ./post-98765.md --force
 ```
 
@@ -24,8 +30,11 @@ dsc post push <discourse> <post-id> [<local-path>]
 
 Replaces the body of the specified post with the contents of `<local-path>` (or stdin if omitted, or `-`). Requires either an admin API key or a key whose user is the post author. (Alias: `dsc post edit`.)
 
-```bash
+``` { .bash .copy }
 dsc post push myforum 98765 ./corrected.md
+```
+
+``` { .bash .copy }
 echo "Edited on the fly." | dsc post push myforum 98765
 ```
 
@@ -45,8 +54,11 @@ dsc post move <discourse> <post-id> --to-topic <topic-id>
 
 Moves the post to a different topic. `dsc` infers the source topic from the post itself, so you only supply the destination. Prints the URL of the target topic on success. Supports `--dry-run`.
 
-```bash
+``` { .bash .copy }
 dsc post move myforum 98765 --to-topic 1525
+```
+
+``` { .bash .copy }
 dsc -n post move myforum 98765 -t 1525   # dry run
 ```
 
@@ -58,8 +70,11 @@ dsc post info <discourse> <post-id> [--format text|json|yaml]
 
 Read-only lookup that resolves a post ID to its canonical topic URL and minimal metadata: post ID, topic ID/title/slug/category ID, post number, URL, and deletion state. Supports staff-visible soft-deleted posts and topics. Never prints raw post content, author data, or credentials — use `dsc post pull` when you need the body. (Alias: `dsc post i`.)
 
-```bash
+``` { .bash .copy }
 dsc post info myforum 61695
+```
+
+``` { .bash .copy }
 dsc post info myforum 61695 --format json
 ```
 
@@ -71,7 +86,7 @@ dsc post change-owner <discourse> <post-id> <username>
 
 Reassigns the visible author of a single post by ID, without needing its topic ID. Resolves the post's topic the same way `dsc post info` does, then reassigns just that one post (`POST /t/{topic-id}/change-owner.json`) - a single-post alias for `dsc topic change-owner --post <post-id>`. Useful when you have a post ID (e.g. from `dsc post info` or a Reviewable) but not its topic ID. `<username>` is validated against the target Discourse before the mutating request is sent. Supports `--dry-run`.
 
-```bash
+``` { .bash .copy }
 dsc post change-owner myforum 61695 janedoe
 ```
 
@@ -95,10 +110,19 @@ Inspect a post's edit history and recover from an accidental overwrite.
 - `show` prints one revision's metadata and a raw-Markdown body diff (`{+added+}`, `[-removed-]`); JSON/YAML expose the structured API fields.
 - `revert` asks Discourse to apply the selected revision's prior values (body and, for an opening post, title, category and tags). Staff only; revision numbers below 2 are refused. A live revert requires `--yes`; `--dry-run` shows the exact `PUT` without sending it. After the write, `dsc` re-fetches the latest revision and fails if no new revision appeared.
 
-```bash
+``` { .bash .copy }
 dsc post revision list myforum 98765
+```
+
+``` { .bash .copy }
 dsc post revision show myforum 98765 4
+```
+
+``` { .bash .copy }
 dsc -n post revision revert myforum 98765 4
+```
+
+``` { .bash .copy }
 dsc post revision revert myforum 98765 4 --yes
 ```
 

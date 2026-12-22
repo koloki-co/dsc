@@ -16,7 +16,7 @@ theme:
   logo: assets/dsc-logo-orange-on-black.svg
   favicon: assets/dsc-logo-orange-on-black.svg
   features:
-    - content.code.copy
+    # Copy is opt-in per example. A preview must never copy a live write.
     - content.code.annotate
     # Drop `navigation.tabs` to move top-level nav from the header tabs
     # into the left sidebar. `navigation.sections` keeps each top-level
@@ -120,8 +120,9 @@ markdown_extensions:
       permalink: true
   - pymdownx.details
   - pymdownx.highlight:
-      anchor_linenums: true
-      line_spans: __span
+      anchor_linenums: false
+      # Keep line fragments addressable without focusable, unnamed links.
+      line_spans: __codelineno
       pygments_lang_class: true
   - pymdownx.inlinehilite
   - pymdownx.keys

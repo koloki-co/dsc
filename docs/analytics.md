@@ -125,26 +125,38 @@ The stubbed metrics are tracked in [spec/commands/analytics.md - Implementation 
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 # Default 30-day window, plain text.
 dsc analytics myforum
+```
 
+``` { .bash .copy }
 # Multi-window snapshot, DuckDB-style table.
 dsc analytics myforum --snapshot --format table
+```
 
+``` { .bash .copy }
 # Custom periods.
 dsc analytics myforum --snapshot --periods 1d,1w,1m,3m,1y --format table
+```
 
+``` { .bash .copy }
 # Week-over-week comparison.
 dsc analytics myforum --since 7d --compare
+```
 
+``` { .bash .copy }
 # Only the activity section, in markdown.
 dsc analytics myforum --section activity --format markdown
+```
 
+``` { .bash .copy }
 # Weekly community-health roll-up cron'd into a private staff topic.
 dsc analytics myforum --since 7d --compare --format markdown \
   | dsc topic reply myforum 4242
+```
 
+``` { .bash .copy }
 # CSV append into a tracking spreadsheet (snapshot mode = one row per metric
 # with one column per period).
 dsc analytics myforum --snapshot --format csv >> ~/dsc-trends/myforum.csv

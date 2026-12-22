@@ -70,7 +70,7 @@ The changelog is posted as a checklist to the topic specified by `changelog_topi
 
 ## Parallel updates
 
-```bash
+``` { .bash .copy }
 # Update all installs, 4 at a time, non-interactively
 dsc update all -p 4 --yes
 ```
@@ -81,7 +81,7 @@ Sequential mode stops immediately after the first failed or unverifiable forum, 
 
 For an unattended pass that can be rerun after fixing a failed host, use:
 
-```bash
+``` { .bash .copy }
 dsc update all -y --skip-recent
 ```
 
@@ -108,9 +108,15 @@ Three independent gates can skip work; each is recorded in the [update log](#upd
 
 Every mutating `dsc update` pass appends `started` before remote work and a terminal record when it completes, producing an append-only register of what was updated, when, and to which version.
 
-```
+``` { .bash .copy }
 dsc update log            # full chronological history
+```
+
+``` { .bash .copy }
 dsc update log --latest   # one row per forum (most recent state) - a fleet checklist
+```
+
+``` { .bash .copy }
 dsc update log --since 7d --format md
 ```
 
@@ -122,7 +128,7 @@ dsc update log --since 7d --format md
 
 If the post fails after maintenance, do not re-run `dsc update`. Fix or explicitly choose the reporting destination, save the printed update summary as a reviewed Markdown file, then run:
 
-```bash
+``` { .bash .copy }
 dsc update report myforum ./changelog-reconciliation.md --yes
 ```
 

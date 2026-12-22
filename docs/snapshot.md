@@ -2,11 +2,25 @@
 
 Move a stopped, standard rootful Discourse Docker installation to a fresh Linux host. Take a native `dsc backup` separately. The snapshot can contain private forum data and secrets: keep the snapshot directory on encrypted storage and out of Git.
 
-```sh
-dsc --dry-run snapshot pull myforum
+``` { .sh .copy }
+dsc --dry-run snapshot pull myforum --offline
+```
+
+``` { .sh .copy }
+# Stop the source cleanly before this step.
 dsc snapshot pull myforum --offline
+```
+
+``` { .sh .copy }
 dsc snapshot verify ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
+```
+
+``` { .sh .copy }
 dsc --dry-run snapshot push newhost ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
+```
+
+``` { .sh .copy }
+# Only install a verified, trusted bundle on a fresh target.
 dsc snapshot push newhost ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z --yes
 ```
 
@@ -20,8 +34,11 @@ Use a Unix workstation and modern rsync (3.2.6 or newer on both ends), with non-
 
 Live seed + catch-up is the planned default for automated capture: in our direct-rsync trial both methods verified with zero differences, but live seeding cut the time from stop request to public health from 109 to 60 seconds. The current commands are manual and tar-based; the trial timings are not a promise for these commands.
 
-```sh
+``` { .sh .copy }
 dsc snapshot pull myforum --live
+```
+
+``` { .sh .copy }
 # Stop the source cleanly, then pass the path printed by the first command
 # (also shown by `dsc snapshot list myforum`).
 dsc snapshot pull myforum --offline --basis ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
@@ -31,15 +48,21 @@ dsc snapshot pull myforum --offline --basis ~/.local/share/dsc/snapshots/myforum
 
 ## Find local snapshots
 
-```sh
+``` { .sh .copy }
 dsc snapshots list
+```
+
+``` { .sh .copy }
 dsc snapshot list myforum --format json
+```
+
+``` { .sh .copy }
 dsc snapshot list --dir ~/other-snapshots
 ```
 
 Pull and list use the same directory, in this order: `--dir`, `$DSC_SNAPSHOT_DIR`, `[snapshot].directory` in the selected `dsc.toml`, `$XDG_DATA_HOME/dsc/snapshots` if `XDG_DATA_HOME` is absolute, then `$HOME/.local/share/dsc/snapshots` if `HOME` is absolute. Relative config paths are resolved next to `dsc.toml`; relative command-line and environment paths are resolved from the current directory. Pull creates a missing directory on apply. List and dry-run never create it.
 
-```toml
+``` { .toml .copy }
 [snapshot]
 directory = "~/private/snapshots"
 ```
@@ -48,8 +71,11 @@ Omit the forum name to list all snapshots. Filtering uses the exact source name 
 
 ## Rehearse a restore locally
 
-```sh
+``` { .sh .copy }
 dsc --dry-run snapshot local ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
+```
+
+``` { .sh .copy }
 dsc snapshot local ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
 ```
 
@@ -57,7 +83,7 @@ dsc snapshot local ~/.local/share/dsc/snapshots/myforum-20261129T105317.12345678
 
 It boots the image the source forum was running. Capture records that image's ID, but the snapshot does not contain the image itself. If the image is not in local Docker, the command stops before creating anything and prints the command that copies it from the source host, with the recorded ID in place of `IMAGE_ID`:
 
-```sh
+``` { .sh .copy }
 ssh SOURCE_HOST 'sudo -n docker image save IMAGE_ID' | docker -H unix:///var/run/docker.sock image load
 ```
 
