@@ -48,12 +48,12 @@ The target is the first positional argument so a fleet mutation is visually prom
 ### `file push`
 
 - Require a regular local file and an absolute remote destination. Directories, recursive transfer, globs, devices, sockets, and standard input are out of scope.
-- Resolve and print the complete target list under `--dry-run`, including destination, requested ownership and mode, privilege escalation and backup policy. Dry-run performs read-only remote inspection. In 0.29.1 a matching checksum shows `same`, a differing one `present`.
+- Resolve and print the complete target list under `--dry-run`, including destination, resolved ownership and mode, privilege escalation and backup policy. Dry-run performs the same read-only inspection as apply.
 - Skip a replacement only when both contents and requested metadata match.
 - Upload to a uniquely named temporary regular file in the destination directory, verify its SHA-256, optionally preserve the existing destination with a UTC timestamp, then atomically rename the staged file over the destination on the same filesystem. Remove the staged file after any failure where possible.
 - Refuse an existing symlink destination. Do not follow it, even with `--yes`.
 - Use the configured SSH account by default. Require explicit `--sudo` before invoking non-interactive `sudo -n`; `--owner root` or another privileged ownership request must not silently imply escalation.
-- Apply `--owner`, `--group` and octal `--mode` to the staged file before replacement. Preserve unspecified owner, group and mode for an existing file. Use a conservative mode for new files. In 0.29.1 the preview promises preservation, but the staged file's defaults replace unspecified attributes, and matching contents skip all metadata changes (R111).
+- R111: apply and verify owner, group and octal mode on the staged file. Preserve unspecified attributes from the existing file. New files default to `0600`. Require explicit mode for a replacement that would inherit setuid or setgid bits. Matching contents with different permissions still require replacement.
 - Back up an existing destination by default. `--no-backup` opts out. The plan shows the backup policy.
 - A named single-host push needs no confirmation. A fleet selector should require `--yes` even with one match (R110). In 0.29.1 this check is based on the number of matches.
 - Use the shared bounded fleet executor. Continue across host failures, report every outcome, and exit non-zero for a partial result. Do not attempt fleet-wide rollback: retained per-host backups and checksums are the reconciliation evidence.
@@ -114,11 +114,11 @@ The [fake SSH fixture](../../tests/fixtures/fake-ssh) executes the remote shell 
 
 #### Remote no-follow replacement protocol
 
-The core safety problem: `dsc file push` must replace a remote file atomically without following symlinks, and must not leave a stale staged file after a failure. The existing `app env` write path (`src/commands/app.rs:write_app_env`) uses `mktemp` + `chmod --reference` + `mv`, which follows symlinks in the reference and has a TOCTOU window between `test -L` and `mv`.
+`dsc file push` stages beside the destination, rejects symlinks and removes its staged file on failure. The private `app.yml` writer has a separate owner-only permissions policy.
 
 **Decision: use a single remote script that checks and replaces in one shell invocation.** The protocol:
 
-1. **Inspect** (for audit/dry-run): check `test -L` and `test -f`, then read the checksum and size of a regular file with `sha256sum` and `stat`. The probe currently reports other file types as missing.
+1. **Inspect:** check `test -L` and `test -f`, then read the checksum, size, ownership and mode with `sha256sum` and `stat`. Refuse non-regular targets for push.
 2. **Stage and replace** (for push): one remote command that:
    a. `test -L {path} && exit 2` - refuse symlink destination, no follow.
    b. `tmp=$(mktemp {dir}/.dsc-file.XXXXXX)` - create staged file in the destination directory (same filesystem).
@@ -126,7 +126,7 @@ The core safety problem: `dsc file push` must replace a remote file atomically w
    d. `sha256sum "$tmp"` - verify the staged checksum matches the local checksum.
    e. If `--owner`/`--group`/`--mode` are set, apply `chmod`/`chown` to `$tmp` only (never to the destination or via `--reference`).
    f. If an existing file was found and `--no-backup` was omitted, back it up with `cp -a {path} {path}.dsc-$(date -u +%Y%m%dT%H%M%SZ).bak`.
-   g. `mv -f "$tmp" {path}` - atomic rename on the same filesystem.
+   g. `mv -fT "$tmp" {path}` - atomic rename on the same filesystem, refusing a directory target.
    h. On any failure in steps b-g: `rm -f "$tmp" 2>/dev/null; exit 1`.
 3. The whole script runs as one `sudo -n sh -c '...'` invocation when `--sudo` is set, or as the SSH user otherwise. The shell's `set -eu` ensures any failure aborts before the `mv`.
 4. The symlink check and rename remain separate filesystem operations. A single shell invocation cannot prevent concurrent changes. Use a trusted directory and a file destination.

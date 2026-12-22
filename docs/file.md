@@ -23,7 +23,9 @@ dsc file audit all scripts/update.sh /var/discourse/scripts/update.sh --tags pro
 dsc file push <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [-p] [-m <N>] [--owner <OWNER>] [--group <GROUP>] [--mode <MODE>] [--no-backup] [--sudo] [--yes]
 ```
 
-**Check file permissions before deploying.** In 0.29.1, the preview says `(preserve)` for omitted owner, group and mode. A replacement actually inherits the staging file's metadata. An executable script can lose its execute bits. Specify the required `--owner`, `--group` and `--mode` on the first push and check them on the host afterwards. If the contents already match, `file push` skips metadata changes too.
+**On `main` after 0.29.1:** a replacement preserves the destination's owner, group and mode unless overridden. New files default to `0600`. A `metadata` plan replaces the file to repair permissions even when the contents match. `unchanged` skips the upload. For setuid or setgid files, specify `--mode` explicitly before replacing them.
+
+**0.29.1 warning:** a replacement can lose execute bits despite the preview, and matching contents skip metadata changes. Check permissions on previously deployed scripts.
 
 Use an absolute destination filename in a trusted directory. Check that the path is a regular file or absent before applying the plan.
 

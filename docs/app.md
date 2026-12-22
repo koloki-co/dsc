@@ -50,6 +50,8 @@ dsc app env unset <discourse> <key> [--rebuild] [--no-backup] [--dry-run] --yes
 
 Changes are limited to one scalar entry in a plain `env:` mapping. `dsc` preserves unrelated file content, rejects complex YAML forms rather than rewriting the document, creates a timestamped remote `.bak` copy by default, writes atomically, and re-reads the file to verify the intended result.
 
+On `main` after 0.29.1, edits send the updated file over SSH stdin and restrict the replacement and new backup to the file owner (`0600`). Check that the launcher runs as an account that can read the file. The value argument to `app env set` remains visible in local process arguments and may enter shell history. Avoid using it for secrets.
+
 Use `--dry-run` to inspect the before/after plan. A live edit requires `--yes`. The setting does not take effect until a rebuild; add `--rebuild` to run `./launcher rebuild app` after a successful edit. `dsc` refuses to start that rebuild if another launcher rebuild is already running.
 
 ```bash

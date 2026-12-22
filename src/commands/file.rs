@@ -169,18 +169,21 @@ fn audit_one_forum(
     remote_path: &str,
     discourse: &DiscourseConfig,
 ) -> AuditOutcome {
-    let outcome = match ssh_target(discourse) {
-        Err(e) => Err(e.to_string()),
-        Ok(target) => remote_file_checksum(target, remote_path).map_err(|e| format!("{e:#}")),
-    };
+    let outcome =
+        ssh_target(discourse).and_then(|target| inspect_remote(target, remote_path, false));
     match outcome {
-        Ok((checksum, size, status)) => AuditOutcome {
+        Ok(state) => AuditOutcome {
             forum: discourse.name.clone(),
             local_path: local_path.display().to_string(),
             remote_path: remote_path.to_string(),
-            checksum,
-            size,
-            status,
+            checksum: state.file().map(|file| file.checksum.clone()),
+            size: state.file().map(|file| file.size),
+            status: match state {
+                RemoteState::Missing => "missing",
+                RemoteState::Symlink => "symlink",
+                RemoteState::Present(_) => "present",
+            }
+            .to_string(),
             failed: false,
         },
         Err(message) => AuditOutcome {
@@ -316,12 +319,26 @@ fn file_push(
     }
     let fleet = discourses.len() > 1;
 
-    let local_bytes: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(
-        fs::read(local_path)
-            .with_context(|| format!("reading local file {}", local_path.display()))?,
-    );
-    let local_checksum = hex_sha256(&local_bytes);
-    let local_size = local_bytes.len() as u64;
+    for (flag, value) in [("--owner", owner), ("--group", group)] {
+        if let Some(value) = value
+            && (value.is_empty() || value.starts_with('-') || value.contains([':', '\n', '\r']))
+        {
+            anyhow::bail!("{flag} requires a single name or numeric ID");
+        }
+    }
+    let mode = mode.map(parse_mode).transpose()?;
+    let local_bytes = fs::read(local_path)
+        .with_context(|| format!("reading local file {}", local_path.display()))?;
+    let params = PushParams {
+        remote_path: remote_path.to_string(),
+        owner,
+        group,
+        mode,
+        backup,
+        sudo,
+        local_checksum: hex_sha256(&local_bytes),
+        local_size: local_bytes.len() as u64,
+    };
 
     // Enumerate every target and print the complete plan first, including a
     // best-effort per-forum state read. Dry-run never uploads.
@@ -334,25 +351,22 @@ fn file_push(
             effective_host_key_checking(),
         );
         println!(
-            "  owner: {}  group: {}  mode: {}  backup: {}  sudo: {}",
-            owner.unwrap_or("(preserve)"),
-            group.unwrap_or("(preserve)"),
-            mode.unwrap_or("(preserve)"),
+            "  backup: {}  sudo: {}",
             backup_display(backup, discourses.len()),
-            if sudo { "yes" } else { "no" },
+            sudo
         );
         for d in &discourses {
-            let status = match ssh_target(d) {
-                Ok(target) => match remote_file_checksum(target, remote_path) {
-                    Ok((checksum, _, status)) => match (&checksum, status.as_str()) {
-                        (Some(c), _) if c == &local_checksum => "same".to_string(),
-                        _ => status,
-                    },
-                    Err(_) => "unknown (inspection failed)".to_string(),
-                },
-                Err(e) => format!("unreachable ({e})"),
-            };
-            println!("  {}: {status}", d.name);
+            match ssh_target(d).and_then(|target| plan_push(target, &params)) {
+                Ok(plan) => println!(
+                    "  {}: {}  owner: {}  group: {}  mode: {}",
+                    d.name,
+                    plan.action,
+                    plan.owner.as_deref().unwrap_or("(creator)"),
+                    plan.group.as_deref().unwrap_or("(default)"),
+                    plan.mode
+                ),
+                Err(e) => println!("  {}: unknown or refused ({e})", d.name),
+            }
         }
         println!("Nothing was changed (--dry-run).");
         return Ok(());
@@ -374,24 +388,12 @@ fn file_push(
         1
     };
 
-    let params = PushParams {
-        remote_path: remote_path.to_string(),
-        owner,
-        group,
-        mode,
-        backup,
-        sudo,
-        local_checksum: local_checksum.clone(),
-        local_size,
-    };
-    let local_for_workers = std::sync::Arc::clone(&local_bytes);
-
     let results: Vec<(String, Result<String>)> = run_fleet(
         &discourses,
         workers,
         move |d| {
             let name = d.name.clone();
-            (name, push_one_forum(d, &params, &local_for_workers))
+            (name, push_one_forum(d, &params, &local_bytes))
         },
         |(name, res)| match res {
             Ok(msg) => println!("{msg}"),
@@ -411,15 +413,74 @@ struct PushParams<'a> {
     remote_path: String,
     owner: Option<&'a str>,
     group: Option<&'a str>,
-    mode: Option<&'a str>,
+    mode: Option<u32>,
     backup: bool,
     sudo: bool,
     local_checksum: String,
     local_size: u64,
 }
 
-/// Push the local bytes to one forum. Idempotent: a destination whose
-/// checksum already matches is reported and skipped without an upload.
+fn parse_mode(raw: &str) -> Result<u32> {
+    anyhow::ensure!(
+        (1..=4).contains(&raw.len()) && raw.bytes().all(|b| matches!(b, b'0'..=b'7')),
+        "expected an octal file mode such as 0755"
+    );
+    Ok(u32::from_str_radix(raw, 8)?)
+}
+
+struct PushPlan {
+    action: &'static str,
+    owner: Option<String>,
+    group: Option<String>,
+    mode: String,
+    backup: bool,
+}
+
+/// Resolve omitted attributes against this host, never against the local copy.
+fn plan_push(target: &str, params: &PushParams<'_>) -> Result<PushPlan> {
+    let state = inspect_remote(target, &params.remote_path, params.sudo)?;
+    anyhow::ensure!(
+        !matches!(state, RemoteState::Symlink),
+        "destination is a symlink"
+    );
+    let current = state.file();
+    let mode = params
+        .mode
+        .or_else(|| current.map(|f| f.mode))
+        .unwrap_or(0o600);
+    let action = match current {
+        None => "create",
+        Some(f) if f.checksum != params.local_checksum => "replace",
+        Some(f)
+            if f.mode != mode
+                || params.owner.is_some_and(|v| v != f.uid && v != f.user)
+                || params.group.is_some_and(|v| v != f.gid && v != f.group) =>
+        {
+            "metadata"
+        }
+        Some(_) => "unchanged",
+    };
+    // Never silently turn new content into a setuid or setgid executable.
+    anyhow::ensure!(
+        action == "unchanged" || params.mode.is_some() || mode & 0o6000 == 0,
+        "setuid or setgid destination: specify --mode explicitly"
+    );
+    Ok(PushPlan {
+        action,
+        owner: params
+            .owner
+            .map(str::to_owned)
+            .or_else(|| current.map(|f| f.uid.clone())),
+        group: params
+            .group
+            .map(str::to_owned)
+            .or_else(|| current.map(|f| f.gid.clone())),
+        mode: format!("{mode:04o}"),
+        backup: params.backup && current.is_some() && action != "unchanged",
+    })
+}
+
+/// An otherwise identical file may still need a permissions repair.
 fn push_one_forum(
     discourse: &DiscourseConfig,
     params: &PushParams,
@@ -427,21 +488,18 @@ fn push_one_forum(
 ) -> Result<String> {
     let target = ssh_target(discourse).map_err(|e| anyhow!("{:#}", e))?;
 
-    let (remote_checksum, _size, status) =
-        remote_file_checksum(target, &params.remote_path).map_err(|e| anyhow!("{e:#}"))?;
-    if status != "missing" && remote_checksum.as_deref() == Some(params.local_checksum.as_str()) {
+    let plan = plan_push(target, params)?;
+    if plan.action == "unchanged" {
         return Ok(format!(
             "{}: {} is already up to date ({})",
             discourse.name, params.remote_path, params.local_checksum
         ));
     }
-    let existing = !matches!(status.as_str(), "missing" | "symlink" | "failed");
-
     let opts = ReplaceOptions {
-        owner: params.owner,
-        group: params.group,
-        mode: params.mode,
-        backup: params.backup && existing,
+        owner: plan.owner.as_deref(),
+        group: plan.group.as_deref(),
+        mode: Some(&plan.mode),
+        backup: plan.backup,
         sudo: params.sudo,
         expected_checksum: Some(&params.local_checksum),
     };
@@ -465,7 +523,7 @@ fn push_one_forum(
         params.remote_path,
         params.local_size,
         params.local_checksum,
-        if params.backup && existing {
+        if plan.backup {
             " (previous file backed up)"
         } else {
             ""
@@ -730,35 +788,73 @@ fn rewrite_overwrite_hint(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-fn remote_file_checksum(
-    target: &str,
-    remote_path: &str,
-) -> Result<(Option<String>, Option<u64>, String)> {
-    let command = format!(
-        "if test -L {p}; then echo SYMLINK; elif test -f {p}; then sha256sum {p} | cut -d' ' -f1; stat -c ' %s' {p}; else echo MISSING; fi",
-        p = shell_quote(remote_path)
+enum RemoteState {
+    Missing,
+    Symlink,
+    Present(RemoteFile),
+}
+
+impl RemoteState {
+    fn file(&self) -> Option<&RemoteFile> {
+        match self {
+            Self::Present(file) => Some(file),
+            _ => None,
+        }
+    }
+}
+
+struct RemoteFile {
+    checksum: String,
+    size: u64,
+    uid: String,
+    gid: String,
+    user: String,
+    group: String,
+    mode: u32,
+}
+
+fn inspect_remote(target: &str, remote_path: &str, sudo: bool) -> Result<RemoteState> {
+    let probe = format!(
+        r#"set -eu
+p={}
+if test -L "$p"; then echo SYMLINK
+elif test -f "$p"; then
+    sha256sum < "$p"
+    stat -c '%s %u %g %a %U %G' -- "$p"
+elif test -e "$p"; then echo 'destination is not a regular file' >&2; exit 2
+else echo MISSING; fi"#,
+        shell_quote(remote_path)
     );
+    let command = if sudo {
+        format!("sudo -n sh -c {}", shell_quote(&probe))
+    } else {
+        probe
+    };
     let (stdout, _stderr) = run_ssh_capture(target, &command, 1024)
         .context(format!("auditing {remote_path} on {target}"))?;
     let output = String::from_utf8_lossy(&stdout);
 
     if output.trim() == "SYMLINK" {
-        return Ok((None, None, "symlink".to_string()));
+        return Ok(RemoteState::Symlink);
     }
     if output.trim() == "MISSING" {
-        return Ok((None, None, "missing".to_string()));
+        return Ok(RemoteState::Missing);
     }
 
-    let mut lines = output.lines();
-    let checksum = lines.next().map(|s| s.trim().to_string());
-    let size = lines.next().and_then(|s| s.trim().parse::<u64>().ok());
-
-    let status = match (&checksum, &size) {
-        (Some(_), Some(_)) => "present".to_string(),
-        _ => "failed".to_string(),
+    let fields: Vec<_> = output.split_whitespace().collect();
+    let [digest, "-", size, uid, gid, mode, user, group] = fields.as_slice() else {
+        anyhow::bail!("invalid remote file inspection response");
     };
-
-    Ok((checksum, size, status))
+    anyhow::ensure!(is_hex64(digest), "invalid remote checksum");
+    Ok(RemoteState::Present(RemoteFile {
+        checksum: digest.to_string(),
+        size: size.parse()?,
+        uid: uid.parse::<u32>()?.to_string(),
+        gid: gid.parse::<u32>()?.to_string(),
+        user: user.to_string(),
+        group: group.to_string(),
+        mode: parse_mode(mode)?,
+    }))
 }
 
 fn hex_sha256(data: &[u8]) -> String {
@@ -797,31 +893,6 @@ mod tests {
         assert!(remote_basename("/var/discourse/scripts/").is_err());
         assert!(remote_basename("/var/discourse/scripts/..").is_err());
         assert!(remote_basename("/").is_err());
-    }
-
-    /// Regression: the default backup was silently skipped on every real
-    /// push. `remote_file_checksum` reports a present destination as
-    /// "present", but the existing-destination check only accepted
-    /// "different"/"same" - status strings from an earlier iteration - so
-    /// `backup: params.backup && existing` was always false for a file
-    /// that existed. Found during the R53 real-driver pilot: the pushed
-    /// file arrived but no `.bak` appeared.
-    #[test]
-    fn a_present_destination_counts_as_existing_for_backup() {
-        // These are the statuses remote_file_checksum can return for a
-        // destination that already exists on the remote.
-        for status in ["present", "same", "different"] {
-            let existing = !matches!(status, "missing" | "symlink" | "failed");
-            assert!(
-                existing,
-                "status {status:?} means the destination exists, so backup must apply"
-            );
-        }
-        // And these must never count as existing.
-        for status in ["missing", "symlink", "failed"] {
-            let existing = !matches!(status, "missing" | "symlink" | "failed");
-            assert!(!existing, "status {status:?} must not trigger a backup");
-        }
     }
 
     #[test]

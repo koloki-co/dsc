@@ -4317,8 +4317,8 @@ pub enum FileCommand {
         /// Remote group.
         #[arg(long)]
         group: Option<String>,
-        /// Mode for replaced files (octal, e.g. `0755`). Omission can lose
-        /// execute bits despite the preview. Matching contents skip mode changes.
+        /// Octal mode, e.g. `0755`. Defaults to the existing mode or `0600`
+        /// for new files. Applies even when the contents already match.
         #[arg(long)]
         mode: Option<String>,
         /// Skip the timestamped backup that is taken by default before

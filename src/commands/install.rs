@@ -14,10 +14,9 @@
 //! `spec/commands/install.md`).
 
 use crate::commands::common::{oneline_for_dry_run, shell_quote, validate_ssh_target};
-use crate::commands::ssh::build_ssh_command;
+use crate::commands::ssh::{AppWrite, build_ssh_command, write_private_app_yml};
 use crate::config::{Config, ConfigEdit, DiscourseConfig};
 use anyhow::{Context, Result, anyhow};
-use base64::Engine as _;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, IsTerminal};
@@ -120,11 +119,23 @@ pub fn install(
     ensure_discourse_docker(&target, extra, dry_run)?;
 
     // --- Step 2: render + upload app.yml ---
-    let app_yml = render_app_yml(opts);
-    upload_app_yml(&target, extra, &app_yml, dry_run)?;
+    if dry_run {
+        announce(&format!(
+            "[dry-run] would upload {APP_YML_PATH} over SSH stdin to {target} (mode 0600)"
+        ));
+    } else {
+        announce(&format!("writing {APP_YML_PATH}"));
+        write_private_app_yml(
+            &target,
+            extra,
+            APP_YML_PATH,
+            &render_app_yml(opts),
+            AppWrite::Install,
+        )?;
+    }
 
     // --- Step 3: bootstrap + start ---
-    run_launcher(&target, extra, dry_run)?;
+    run_launcher(&target, extra, dry_run, opts.smtp_pass.is_some())?;
 
     // --- Step 4: poll for a live Discourse ---
     poll_about_json(&opts.host, dry_run)?;
@@ -211,38 +222,6 @@ git clone {repo} {dir}
     Ok(())
 }
 
-/// Write the rendered `app.yml` to the remote host. Transported as base64
-/// (same trick as `dsc harden`'s sshd drop-in) so arbitrary bytes in an SMTP
-/// password or hostname can never be misparsed as shell syntax — the shell
-/// only ever sees the base64 alphabet, and the YAML-level quoting in
-/// [`render_app_yml`] is what protects the *rendered file's* structure.
-/// No `sudo`: see [`ensure_discourse_docker`] on why `/var/discourse` is
-/// user-owned for the rootless-Docker case this phase targets.
-fn upload_app_yml(target: &str, extra: &[&str], app_yml: &str, dry_run: bool) -> Result<()> {
-    announce(&format!("writing {}", APP_YML_PATH));
-    let b64 = base64::engine::general_purpose::STANDARD.encode(app_yml.as_bytes());
-    let cmd = format!(
-        r#"
-set -e
-mkdir -p {dir}
-tmp=$(mktemp)
-printf '%s' {b64} | base64 -d > "$tmp"
-install -m 0644 "$tmp" {path}
-rm -f "$tmp"
-"#,
-        dir = shell_quote(
-            Path::new(APP_YML_PATH)
-                .parent()
-                .and_then(|p| p.to_str())
-                .unwrap_or(CONTAINER_DIR)
-        ),
-        b64 = shell_quote(&b64),
-        path = shell_quote(APP_YML_PATH),
-    );
-    ssh_text(target, extra, cmd.trim(), dry_run)?;
-    Ok(())
-}
-
 const DOCKER_HOST_EXPORT: &str = "export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock";
 
 /// `docker ps --format '{{.Names}}'` output, parsed into container names.
@@ -300,7 +279,7 @@ fn app_container_is_running(target: &str, extra: &[&str], dry_run: bool) -> Resu
 /// the rootless install script normally adds `DOCKER_HOST` — so it has to
 /// be set inline here instead of assumed from the environment. Phase 1
 /// doesn't support a rootful-Docker target; see `docs/install.md`.
-fn run_launcher(target: &str, extra: &[&str], dry_run: bool) -> Result<()> {
+fn run_launcher(target: &str, extra: &[&str], dry_run: bool, private: bool) -> Result<()> {
     let already_running = app_container_is_running(target, extra, dry_run)?;
     let (cmd_str, step_label) = if already_running {
         (
@@ -330,6 +309,22 @@ fn run_launcher(target: &str, extra: &[&str], dry_run: bool) -> Result<()> {
     }
     let mut cmd = build_ssh_command(target, extra)?;
     cmd.arg(&cmd_str);
+    if private {
+        // Launcher diagnostics can contain interpolated SMTP settings.
+        announce(&format!(
+            "{step_label} (output hidden to protect SMTP credentials)"
+        ));
+        let status = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        anyhow::ensure!(
+            status.success(),
+            "{step_label} failed ({status}); inspect the launcher logs privately on the host"
+        );
+        return Ok(());
+    }
     run_streamed(cmd, step_label)
 }
 
