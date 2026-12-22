@@ -128,10 +128,8 @@ impl DiscourseClient {
         Ok(body.category.id)
     }
 
-    /// Fetch the full definition of every category, including group permissions.
-    /// This is the read side of `category def pull` / `show` / `get`; unlike
-    /// `fetch_categories` it carries description, permissions, topic template,
-    /// tag rules, and ordering.
+    /// Fetch category definitions for matching and hierarchy resolution.
+    /// Some Discourse versions omit group permissions even when requested.
     pub fn fetch_category_definitions(&self) -> Result<Vec<CategoryDefinition>> {
         let response =
             self.get("/categories.json?show_permissions=true&include_subcategories=true")?;

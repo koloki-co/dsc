@@ -104,6 +104,9 @@ fn get_body(path: &str) -> String {
             r#"{{"category_list":{{"categories":[{category},{{"id":5,"name":"Other","slug":"other"}}]}}}}"#
         );
     }
+    if p == "/c/5/show.json" {
+        return r#"{"category":{"id":5,"name":"Other","slug":"other"}}"#.to_string();
+    }
     if p.starts_with("/c/") {
         return format!(
             r#"{{"category":{category},"topic_list":{{"topics":[{{"id":7,"title":"Test topic","slug":"test-topic","posts_count":1,"category_id":4}}],"more_topics_url":null}}}}"#

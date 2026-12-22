@@ -155,6 +155,8 @@ dsc category set  <discourse> <category> <field> <value>
 - `custom_fields` takes a complete JSON object with string, number, or boolean values (e.g. `'{"enable_accepted_answers":"true"}'`). `def pull` reads the complete map from each category's detail endpoint; a `def push` removes keys omitted from a specified map, while omitting `custom_fields` leaves it untouched. Object and array values are rejected because Discourse stringifies them.
 - `show`/`get` honour `--format text|json|yaml`; `set` honours the global `--dry-run`.
 
+**Permissions after 0.29.1:** some forums omit group permissions from the category list. `category get myforum staff permissions` checks the selected category's detail response in that case and reports an error if the grants are unavailable. `show`, `diff` and `def pull` use the same detail response they already read for custom fields. A missing `permissions` field in an older snapshot does not prove that nobody has access. Re-pull and review it before syncing.
+
 Notes:
 
 - `description` is read from the plain-text form; on write, Discourse re-cooks it as the category's "About" topic excerpt (settles a moment after a create).

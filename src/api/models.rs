@@ -144,6 +144,29 @@ pub struct GroupPermission {
     pub permission_type: u8,
 }
 
+// Never turn an unrecognised grant into full access or silently discard it
+// when exporting a definition for a later push.
+fn category_permissions<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<GroupPermission>>, D::Error> {
+    let permissions = Option::<Vec<GroupPermission>>::deserialize(deserializer)?;
+    if let Some(grants) = &permissions {
+        let mut names = std::collections::HashSet::new();
+        for grant in grants {
+            let name = grant.group_name.as_deref().unwrap_or_default();
+            if name.trim().is_empty()
+                || !names.insert(name)
+                || !(1..=3).contains(&grant.permission_type)
+            {
+                return Err(serde::de::Error::custom(
+                    "invalid or duplicate category group permission",
+                ));
+            }
+        }
+    }
+    Ok(permissions)
+}
+
 /// One tag group whose tags are required when creating a topic in a category.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct RequiredTagGroup {
@@ -199,7 +222,7 @@ pub struct CategoryDefinition {
     /// topic in this category (e.g. "Enter your band's genre and location").
     #[serde(default)]
     pub topic_title_placeholder: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "category_permissions")]
     pub group_permissions: Option<Vec<GroupPermission>>,
     #[serde(default)]
     pub allowed_tags: Option<Vec<String>>,
