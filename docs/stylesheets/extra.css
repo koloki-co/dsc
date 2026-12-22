@@ -60,8 +60,9 @@ body :is(a, button, [role="button"], pre > code):focus-visible,
   outline-offset: -2px;
 }
 
-.md-typeset :is(p, li) {
+.md-typeset :is(p:not(.admonition-title), li) {
   text-wrap: pretty;
+  max-width: 74ch;
 }
 
 /* The button has its own space, including when the command wraps. */
@@ -106,7 +107,7 @@ body :is(a, button, [role="button"], pre > code):focus-visible,
 
 /* Let long field names set the column width where there is room. */
 @media screen and (min-width: 34.01em) {
-  :is(#field-reference, #env-var-reference) + .md-typeset__scrollwrap td:first-child > code {
+  :is(#field-reference, #env-var-reference, #environment-variables, #per-forum-config-keys) + .md-typeset__scrollwrap td:first-child > code {
     white-space: nowrap;
   }
 }
@@ -204,6 +205,13 @@ body :is(a, button, [role="button"], pre > code):focus-visible,
 }
 
 @media screen and (max-width: 59.984375em) {
+  /* Put copy feedback over the header, clear of the command just tapped. */
+  .md-dialog {
+    top: .3rem;
+    bottom: auto;
+    pointer-events: none;
+  }
+
   .md-header label.md-header__button {
     margin: 0;
     padding: .6rem;
@@ -237,7 +245,11 @@ body :is(a, button, [role="button"], pre > code):focus-visible,
   .md-sidebar--secondary .md-sidebar__inner {
     position: static;
     width: auto;
+    max-height: none;
     box-shadow: none;
+  }
+  .md-sidebar--secondary .md-nav--secondary > .md-nav__title {
+    display: none;
   }
   .md-sidebar--secondary input:not(:checked) ~ .md-sidebar__inner {
     display: none;

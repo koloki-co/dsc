@@ -28,7 +28,11 @@ dsc list
 
 If the selected path differs, [check the search order](#how-dsc-finds-the-file) or pass `--config` with your file's path.
 
-For authenticated commands, add these lines to the same `[[discourse]]` entry. Replace the example values with your API key and its authorised username. Add `ssh_host` only if you manage that host over SSH.
+### Add API access
+
+Ask a forum administrator for a key or [create one in Discourse](https://meta.discourse.org/t/create-and-configure-an-api-key/230124) under **Admin → Advanced → API keys**. Choose the narrowest scope your commands need. Discourse shows the full key only once.
+
+Add these lines to the same `[[discourse]]` entry. Replace the example key and username. For a single-user key, `api_username` must match the selected account. Add `ssh_host` only if you manage that host over SSH.
 
 ``` { .toml .copy }
 apikey = "your_api_key_here"

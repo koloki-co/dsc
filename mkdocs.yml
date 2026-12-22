@@ -23,7 +23,6 @@ theme:
     # entry rendered as a bold section heading rather than a collapsed
     # accordion.
     - navigation.sections
-    - navigation.top
     - navigation.footer
     - search.suggest
     - search.highlight

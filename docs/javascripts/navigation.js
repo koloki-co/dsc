@@ -2,6 +2,31 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// Zensical adds the button before the code in reading order. Identify the
+// operation, including any final flags, when navigating directly by button.
+document.addEventListener("DOMContentLoaded", () => {
+  // Keep the return link in the reading flow so it cannot cover a command.
+  const article = document.querySelector("article.md-typeset");
+  if (article && document.querySelector("#__skip")) {
+    const top = document.createElement("a");
+    top.href = "#__skip";
+    top.textContent = "Back to top";
+    article.append(top);
+  }
+  for (const button of document.querySelectorAll('article button[data-md-type="copy"]')) {
+    const code = button.closest("pre")?.querySelector("code");
+    if (!code) continue;
+    const lines = code.textContent.replace(/\\\n/g, "").split("\n").map(line => line.trim())
+      .filter(line => line && !line.startsWith("#"));
+    const config = code.closest(".language-toml, .language-yaml");
+    const command = lines.join(" ");
+    const preview = /\bdsc\b.*\s(?:-n|--dry-run)(?:\s|$)/.test(command);
+    const label = config ? `configuration starting with ${lines[0]}` :
+      `${preview ? "preview " : ""}${command}`;
+    button.setAttribute("aria-label", `Copy to clipboard: ${label}`);
+  }
+});
+
 // Zensical uses checkbox labels for compact navigation. Keep the theme's
 // click handlers and expose the same controls to keyboard users.
 (() => {
