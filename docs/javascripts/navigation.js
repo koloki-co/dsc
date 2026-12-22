@@ -2,12 +2,32 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// A cold font swap can move a deep-linked warning behind the sticky header.
+// Correct only the initial navigation, never history restoration or user input.
+const initialHash = location.hash;
+if (initialHash && performance.getEntriesByType("navigation")[0]?.type === "navigate") {
+  const pending = new AbortController();
+  for (const event of ["pointerdown", "wheel", "keydown", "touchstart", "hashchange"]) {
+    window.addEventListener(event, () => pending.abort(), { passive: true, signal: pending.signal });
+  }
+  window.addEventListener("load", async () => {
+    await document.fonts.ready;
+    requestAnimationFrame(() => {
+      if (pending.signal.aborted) return;
+      pending.abort();
+      if (location.hash !== initialHash) return;
+      const heading = document.querySelector("article :is(h2, h3, h4, h5, h6):target");
+      heading?.scrollIntoView({ behavior: "instant" });
+    });
+  }, { once: true });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Keep the return link in the reading flow so it cannot cover a command.
   const article = document.querySelector("article.md-typeset");
-  if (article && document.querySelector("#__skip")) {
+  if (article) {
     const top = document.createElement("a");
-    top.href = "#__skip";
+    top.href = "#";
     top.textContent = "Back to top";
     article.append(top);
   }
@@ -21,7 +41,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const config = code.closest(".language-toml, .language-yaml");
     const command = lines.join(" ");
     const preview = /\bdsc\b.*\s(?:-n|--dry-run)(?:\s|$)/.test(command);
-    const label = config ? `configuration starting with ${lines[0]}` :
+    let heading = config?.previousElementSibling;
+    while (heading && !heading.matches("h2, h3, h4")) heading = heading.previousElementSibling;
+    const context = heading?.textContent.replace(/¶$/, "").trim();
+    const label = config ? `configuration for ${context || lines[0]}` :
       `${preview ? "preview " : ""}${command}`;
     button.setAttribute("aria-label", `Copy to clipboard: ${label}`);
   }
@@ -32,17 +55,19 @@ document.addEventListener("DOMContentLoaded", () => {
 window.addEventListener("load", () => {
   for (const child of document.body.children) {
     const root = child.shadowRoot;
-    if (!root?.querySelector('dialog[aria-label="Search"]')) continue;
+    // The theme attaches its root before the asynchronous search index
+    // request completes. Install the rules before the dialog exists.
+    if (!root) continue;
     const style = document.createElement("style");
     style.textContent = `
-      button[aria-label="Close search"] {
+      dialog[aria-label="Search"] button[aria-label="Close search"] {
         min-width: 44px;
         min-height: 44px;
         color: var(--md-default-fg-color);
+        svg { display: none; }
+        &::after { content: "Close"; font-size: 14px; }
       }
-      button[aria-label="Close search"] svg { display: none; }
-      button[aria-label="Close search"]::after { content: "Close"; font-size: 14px; }
-      [role="status"]:not(:empty):has(+ [role="listbox"]:empty)::after {
+      dialog[aria-label="Search"] [role="status"]:not(:empty):has(+ [role="listbox"]:empty)::after {
         content: ". Try a command name, such as topic.";
       }
     `;

@@ -161,9 +161,13 @@ dsc theme setting pull accm 17 header.yml
 $EDITOR header.yml                                  # rename "Conference 2026" -> "2027" in the list
 ```
 
+**Preview** the changed settings:
+
 ``` { .bash .copy }
 dsc theme setting push accm 17 header.yml --dry-run # header_links: changed (864 -> 868 chars)
 ```
+
+**Apply** them to component 17:
 
 ``` { .bash .copy }
 dsc theme setting push accm 17 header.yml
@@ -196,9 +200,13 @@ dsc theme field pull accm 11 common/scss common.scss
 $EDITOR common.scss
 ```
 
+**Preview** the size change:
+
 ``` { .bash .copy }
 dsc theme field push accm 11 common/scss common.scss --dry-run
 ```
+
+**Replace** the SCSS field after checking the file:
 
 ``` { .bash .copy }
 dsc theme field push accm 11 common/scss common.scss

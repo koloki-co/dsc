@@ -200,9 +200,13 @@ Aliases: `df`.
 
 Rename a category, preserving its topics. Uses a safe `PUT /categories/{id}.json` by the resolved category id - the recommended path when a `categories.yaml` entry has no `id`, since `def push` can't tell a rename from a delete+create in that case (see the note above).
 
+**Preview** the rename:
+
 ``` { .bash .copy }
 dsc -n category rename myforum old-name new-name
 ```
+
+**Rename** the category:
 
 ``` { .bash .copy }
 dsc category rename myforum old-name new-name

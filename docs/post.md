@@ -36,12 +36,14 @@ Preview the replacement. Use a single post, never a [full-thread archive](topic.
 dsc -n post push myforum 98765 ./corrected.md
 ```
 
+**Replace** the post after checking the file:
+
 ``` { .bash .copy }
 dsc post push myforum 98765 ./corrected.md
 ```
 
 ``` { .bash .copy }
-echo "Edited on the fly." | dsc post push myforum 98765
+echo "Edited on the fly." | dsc -n post push myforum 98765
 ```
 
 ## dsc post delete
@@ -124,9 +126,13 @@ dsc post revision list myforum 98765
 dsc post revision show myforum 98765 4
 ```
 
+**Preview** the reversion:
+
 ``` { .bash .copy }
 dsc -n post revision revert myforum 98765 4
 ```
+
+**Revert** the post to revision 4:
 
 ``` { .bash .copy }
 dsc post revision revert myforum 98765 4 --yes

@@ -71,9 +71,13 @@ Omit the forum name to list all snapshots. Filtering uses the exact source name 
 
 ## Rehearse a restore locally
 
+**Preview** the local restore:
+
 ``` { .sh .copy }
 dsc --dry-run snapshot local ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z
 ```
+
+**Run** the restore in a temporary container:
 
 ``` { .sh .copy }
 dsc snapshot local ~/.local/share/dsc/snapshots/myforum-20261129T105317.123456789Z

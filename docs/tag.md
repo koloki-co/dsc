@@ -95,6 +95,8 @@ dsc tag push myforum tags.yaml             # apply upserts
 dsc -n tag push myforum tags.yaml --prune
 ```
 
+**Apply** the changes, including the listed deletions:
+
 ``` { .bash .copy }
 dsc tag push myforum tags.yaml --prune --yes
 ```
@@ -103,9 +105,13 @@ dsc tag push myforum tags.yaml --prune --yes
 
 Rename a tag, preserving every topic association. Discourse rewrites topic tag lists in-place rather than dropping and re-adding, so this is the safe alternative to editing a tag name in `tags.yaml` and running `dsc tag push` (which sees the old name as removed and the new name as added).
 
+**Preview** the rename:
+
 ``` { .bash .copy }
 dsc -n tag rename myforum old-name new-name
 ```
+
+**Rename** the tag:
 
 ``` { .bash .copy }
 dsc tag rename myforum old-name new-name

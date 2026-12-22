@@ -197,9 +197,13 @@ dsc topic restore <discourse> <topic-id>
 
 Restores a soft-deleted topic via Discourse's topic recovery endpoint. Supports global `-n` / `--dry-run`.
 
+**Preview** the recovery:
+
 ``` { .bash .copy }
 dsc -n topic restore myforum 1178
 ```
+
+**Restore** the topic after checking its ID:
 
 ``` { .bash .copy }
 dsc topic restore myforum 1178
@@ -271,9 +275,13 @@ Moves one existing topic to another category **in place**, through Discourse's t
 - `--format json|yaml` emits `topic_id`, `title`, `status` (`moved`, `unchanged` or `planned`), `from`/`to` (`id`, `name`) and `posts_count`.
 - Supports global `-n` / `--dry-run`, which prints the exact request without sending it.
 
+**Preview** the destination:
+
 ``` { .bash .copy }
 dsc -n topic move myforum 1178 business
 ```
+
+**Move** the topic after checking the category and who can read it:
 
 ``` { .bash .copy }
 dsc topic move myforum 1178 business
@@ -351,9 +359,13 @@ Renames a topic's title in place (`PUT /t/{id}.json`). Prints the old and new ti
 
 Useful after a `dsc category push` that created topics with slug-derived titles (e.g. `git-overview`):
 
+**Preview** the title and URL change:
+
 ``` { .bash .copy }
 dsc -n topic title myforum 723 "Get Git: an overview of our workflow"
 ```
+
+**Rename** the topic:
 
 ``` { .bash .copy }
 dsc topic title myforum 723 "Get Git: an overview of our workflow"

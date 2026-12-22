@@ -78,9 +78,13 @@ Sends the explicit target state to `PUT /admin/config/upcoming-changes/toggle.js
 Existing group scope (`enabled_for`) is preserved by the server and reported
 in the output, along with the previous value for rollback.
 
+**Preview** the change:
+
 ``` { .bash .copy }
 dsc --dry-run upcoming-change enable myforum enable_generated_llms_txt
 ```
+
+**Enable** the feature on this forum:
 
 ``` { .bash .copy }
 dsc upcoming-change enable myforum enable_generated_llms_txt

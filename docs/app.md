@@ -83,6 +83,8 @@ To remove a different setting without rebuilding, preview that change separately
 dsc app env unset myforum DISCOURSE_CDN_URL --dry-run
 ```
 
+**Remove** the setting without rebuilding:
+
 ``` { .bash .copy }
 dsc app env unset myforum DISCOURSE_CDN_URL --yes
 ```

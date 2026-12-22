@@ -45,16 +45,22 @@ Before writing, `scaffold` reads only the side-effect-free board index and deriv
 dsc board templates
 ```
 
+**Preview** the template:
+
 ``` { .bash .copy }
 dsc --dry-run board scaffold myforum to-do
 ```
+
+**Create** the board with the default name:
 
 ``` { .bash .copy }
 dsc board scaffold myforum to-do
 ```
 
+For a different board name, preview it separately:
+
 ``` { .bash .copy }
-dsc board scaffold myforum to-do --name "Sysadmin tasks"
+dsc --dry-run board scaffold myforum to-do --name "Sysadmin tasks"
 ```
 
 ## Create a board from a file
@@ -102,16 +108,22 @@ If `dsc` refuses a tag you can see on a topic, check [`dsc tag list`](tag.md#dsc
 
 The plan shows the board's scope, display settings, access and columns, and the exact create request. Discourse creates the board, its columns and its access list in one request. `dsc` then sets column colours with one column update each, because create ignores them. Success is reported only once a fresh index read shows every planned setting and column. If that check fails, the error gives the new board's ID so you can correct or delete it.
 
+**Preview** the board from the file:
+
 ``` { .bash .copy }
 dsc --dry-run board create myforum support.yaml
 ```
+
+**Create** the reviewed board:
 
 ``` { .bash .copy }
 dsc board create myforum support.yaml
 ```
 
+To omit cards from a different snapshot, preview that choice separately:
+
 ``` { .bash .copy }
-dsc board create myforum roadmap-snapshot.yaml --skip-cards
+dsc --dry-run board create myforum roadmap-snapshot.yaml --skip-cards
 ```
 
 ## Edit a board
@@ -169,9 +181,13 @@ Appends one column to an existing board, optionally bound to an existing tag. Pl
 
 Binding a tag can add the board's matching topic cards to the column on the next board sync. The command does not move cards or edit topics.
 
+**Preview** the new column:
+
 ``` { .bash .copy }
 dsc --dry-run board column create myforum 3 Review --tag needs-review --sort recency
 ```
+
+**Create** the column after checking the board and tag:
 
 ``` { .bash .copy }
 dsc board column create myforum 3 Review --tag needs-review --sort recency
@@ -216,9 +232,13 @@ dsc board column move <discourse> <board-id> <column-id> <left|right> [--format 
 
 Moves one column one place left or right; Boards has no other way to reorder columns. The plan reads only the side-effect-free board index and shows the column order before and after, and the exact request. Moving the first column left or the last column right is a no-op. Success is reported only after a fresh index read shows the planned order, by column ID.
 
+**Preview** the column order:
+
 ``` { .bash .copy }
 dsc --dry-run board column move myforum 3 12 left
 ```
+
+**Move** column 12 one place left:
 
 ``` { .bash .copy }
 dsc board column move myforum 3 12 left
@@ -232,9 +252,13 @@ dsc board column delete <discourse> <board-id> <column-id> [--yes] [--format tex
 
 Deletes one column and its cards. Topics behind topic cards are not changed. Review the plan with `--dry-run`, which shows the column order before and after and the exact request, then run again with `--yes`. Success is reported only after a fresh index read shows the column gone and the others in their planned order. `board column rm` is an alias.
 
+**Preview** the deletion:
+
 ``` { .bash .copy }
 dsc --dry-run board column delete myforum 3 12
 ```
+
+**Delete** column 12 on board 3:
 
 ``` { .bash .copy }
 dsc board column delete myforum 3 12 --yes
@@ -251,9 +275,13 @@ Archiving retires a board without deleting anything. Discourse makes an archived
 
 Unarchiving restores the original slug. If another board has taken it since, `dsc` refuses and asks for a new one with `--slug`. Both commands plan from the side-effect-free board index, show the exact request, and report success only once a fresh index read shows the new state. Archiving an archived board, or unarchiving an open one, is a no-op. Both need a manage grant on the board.
 
+**Preview** archiving the board:
+
 ``` { .bash .copy }
 dsc --dry-run board archive myforum 3
 ```
+
+**Archive** board 3:
 
 ``` { .bash .copy }
 dsc board archive myforum 3
@@ -271,9 +299,13 @@ dsc board delete <discourse> <board-id> [--yes] [--format text|json|yaml] [--dry
 
 Deletes a board with every column and card on it. Topics behind topic cards are not changed. The plan reads only the side-effect-free board index, so `--dry-run` changes nothing, and it names the board, its slug and its columns. A real run needs `--yes`, and success is reported only once a fresh index read no longer lists the board. Discourse cannot delete an archived board, so unarchive it first. `board rm` is an alias.
 
+**Preview** the deletion:
+
 ``` { .bash .copy }
 dsc --dry-run board delete myforum 3
 ```
+
+**Delete** board 3 after checking its identity:
 
 ``` { .bash .copy }
 dsc board delete myforum 3 --yes

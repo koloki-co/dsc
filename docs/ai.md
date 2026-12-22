@@ -91,9 +91,13 @@ dsc ai llm presets myforum
 pass show anthropic | dsc ai secret create myforum anthropic --secret-stdin
 ```
 
+**Preview** the preset and default model:
+
 ``` { .bash .copy }
 dsc --dry-run ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
 ```
+
+**Create** the model and make it the forum default:
 
 ``` { .bash .copy }
 dsc ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
@@ -118,9 +122,13 @@ dsc ai llm default <discourse> <llm> [--format text|json|yaml]
 dsc ai llm update <discourse> <llm> --preset <provider>/<model> [--name <display-name>] [--format text|json|yaml]
 ```
 
+**Preview** the change to the existing model:
+
 ``` { .bash .copy }
 dsc --dry-run ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
 ```
+
+**Apply** the change to every agent and feature using this model:
 
 ``` { .bash .copy }
 dsc ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
