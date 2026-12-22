@@ -22,7 +22,7 @@ Discourse AI has many moving parts, and the admin UI spreads them over a dozen p
 
 A feature works only when its module is on, its own setting (if it has one) is on, its agent can reach the people it serves, and an LLM is available. The Features page can show a feature as enabled while its module is off or no LLM exists; `dsc ai status` checks every condition and says what is missing.
 
-Which module does what:
+### AI modules
 
 | You want | Module/feature | Switched on by |
 | --- | --- | --- |
@@ -59,15 +59,21 @@ For one forum, `status` shows whether Discourse AI is on, the default LLM, the L
 
 Each line names the agent and the groups allowed to use it, the LLM it would use, the site setting that switches it, and why it is not working. A **Problems** list at the end collects what stops features working, most fundamental first.
 
-```bash
+``` { .bash .copy }
 dsc ai status myforum
+```
+
+``` { .bash .copy }
 dsc ai status myforum --format json
 ```
 
 With `--all` or `--tags`, `status` reads every selected forum and prints one line each: whether Discourse AI is on, the default LLM, the modules that are on, and the number of problems. A forum that cannot be read is reported on stderr and makes the command exit non-zero, without hiding the others. Use `--format json` for the full per-forum detail.
 
-```bash
+``` { .bash .copy }
 dsc ai status --tags production
+```
+
+``` { .bash .copy }
 dsc ai status --all --format json
 ```
 
@@ -77,10 +83,23 @@ If Discourse AI is off, `status` says so and stops: its admin API returns 404 wh
 
 Connecting a provider takes three steps: store its key as an AI Secret, create an LLM from one of the server's presets, and make that LLM the default.
 
-```bash
+``` { .bash .copy }
 dsc ai llm presets myforum
+```
+
+``` { .bash .copy }
 pass show anthropic | dsc ai secret create myforum anthropic --secret-stdin
+```
+
+**Preview** the preset and default model:
+
+``` { .bash .copy }
 dsc --dry-run ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
+```
+
+**Create** the model and make it the forum default:
+
+``` { .bash .copy }
 dsc ai llm create myforum --preset anthropic/claude-opus-5 --secret anthropic --default
 ```
 
@@ -103,8 +122,15 @@ dsc ai llm default <discourse> <llm> [--format text|json|yaml]
 dsc ai llm update <discourse> <llm> --preset <provider>/<model> [--name <display-name>] [--format text|json|yaml]
 ```
 
-```bash
+**Preview** the change to the existing model:
+
+``` { .bash .copy }
 dsc --dry-run ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
+```
+
+**Apply** the change to every agent and feature using this model:
+
+``` { .bash .copy }
 dsc ai llm update myforum "GPT-5.6 Luna" --preset open_ai/gpt-5.6-sol --name "GPT-5.6 Sol"
 ```
 
@@ -119,12 +145,23 @@ dsc ai enable <discourse> <module>[/<feature>]... [--groups <group1,group2>] [--
 dsc ai disable <discourse> <module>[/<feature>]... [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc --dry-run ai enable myforum summarization ai_helper search/ask_ai
-dsc ai enable myforum spam --llm "Claude Sonnet 5"
-dsc ai enable myforum ai_helper --groups trust_level_1
-dsc ai disable myforum summarization/gists
 ```
+
+``` { .bash .copy }
+dsc --dry-run ai enable myforum spam --llm "Claude Sonnet 5"
+```
+
+``` { .bash .copy }
+dsc --dry-run ai enable myforum ai_helper --groups trust_level_1
+```
+
+``` { .bash .copy }
+dsc --dry-run ai disable myforum summarization/gists
+```
+
+Each example previews a separate change. Check the affected agents, groups and settings, then repeat only the command you want without `--dry-run`.
 
 Targets use the names `dsc ai status` shows: a module such as `summarization`, or one feature such as `search/ask_ai`. `enable` plans in dependency order and refuses up front, with the reason, if Discourse would reject a step: for example, summarization and the AI helper need a default LLM first.
 
@@ -141,8 +178,11 @@ After applying, `enable` reads the features back and reports each one. It fails 
 dsc ai llm list <discourse> [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc ai llm list myforum
+```
+
+``` { .bash .copy }
 dsc ai llm list myforum --format yaml
 ```
 
@@ -154,8 +194,11 @@ Definitions are ordered by display name. Seeded definitions can use negative IDs
 dsc ai llm show <discourse> <llm-id> [--format text|json|yaml]
 ```
 
-```bash
+``` { .bash .copy }
 dsc ai llm show myforum 1
+```
+
+``` { .bash .copy }
 dsc ai llm show myforum -200 --format json
 ```
 

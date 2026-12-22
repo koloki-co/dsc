@@ -171,9 +171,18 @@ pub(crate) fn run_ssh_pipe(
     input: &[u8],
     stdout_cap: usize,
 ) -> Result<(Vec<u8>, String)> {
-    let mut ssh = build_ssh_command(target, &[])?;
-    ssh.arg(command)
-        .stdin(Stdio::piped())
+    let mut ssh = build_ssh_command(target, &["-T"])?;
+    ssh.arg(command);
+    run_ssh_pipe_command(ssh, target, input, stdout_cap)
+}
+
+fn run_ssh_pipe_command(
+    mut ssh: Command,
+    target: &str,
+    input: &[u8],
+    stdout_cap: usize,
+) -> Result<(Vec<u8>, String)> {
+    ssh.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -193,21 +202,26 @@ pub(crate) fn run_ssh_pipe(
         String::from_utf8_lossy(&buf).trim().to_string()
     });
 
-    stdin
-        .write_all(input)
-        .with_context(|| format!("writing stdin to {target}"))?;
-    drop(stdin);
-
     let mut stdout_buf = Vec::new();
-    stdout
-        .take(stdout_cap as u64 + 1)
-        .read_to_end(&mut stdout_buf)
-        .with_context(|| format!("reading stdout from {target}"))?;
-    if stdout_buf.len() > stdout_cap {
-        return Err(anyhow!(
+    // Drain stdout concurrently even if the remote exits before reading stdin.
+    let transfer = std::thread::scope(|scope| -> Result<()> {
+        let writer = scope.spawn(move || stdin.write_all(input));
+        let read = stdout
+            .take(stdout_cap as u64 + 1)
+            .read_to_end(&mut stdout_buf);
+        if read.is_err() || stdout_buf.len() > stdout_cap {
+            let _ = child.kill();
+        }
+        let written = writer
+            .join()
+            .map_err(|_| anyhow!("SSH input writer failed"))?;
+        read.with_context(|| format!("reading stdout from {target}"))?;
+        anyhow::ensure!(
+            stdout_buf.len() <= stdout_cap,
             "remote stdout exceeded {stdout_cap} bytes on {target}"
-        ));
-    }
+        );
+        written.with_context(|| format!("writing stdin to {target}"))
+    });
 
     let status = child
         .wait()
@@ -216,6 +230,7 @@ pub(crate) fn run_ssh_pipe(
         .join()
         .unwrap_or_else(|_| "<stderr capture failed>".to_string());
 
+    transfer?;
     if !status.success() {
         let code = status
             .code()
@@ -230,6 +245,65 @@ pub(crate) fn run_ssh_pipe(
     }
 
     Ok((stdout_buf, stderr_text))
+}
+
+/// Send secret-bearing YAML only over stdin. The install path creates the
+/// directory; an edit requires an existing file and preserves its owner.
+pub(crate) enum AppWrite {
+    Install,
+    Edit { backup: bool },
+}
+
+pub(crate) fn write_private_app_yml(
+    target: &str,
+    extra: &[&str],
+    path: &str,
+    content: &str,
+    operation: AppWrite,
+) -> Result<()> {
+    let mut options = vec!["-T"];
+    options.extend_from_slice(extra);
+    let mut ssh = build_ssh_command(target, &options)?;
+    let dir = path.rsplit_once('/').map_or(".", |(dir, _)| dir);
+    let prepare = match operation {
+        AppWrite::Install => r#"mkdir -p -- "$dir""#,
+        AppWrite::Edit { .. } => r#"test -f "$dest""#,
+    };
+    let preserve = if matches!(operation, AppWrite::Edit { .. }) {
+        r#"chown --reference="$dest" "$tmp""#
+    } else {
+        ""
+    };
+    let backup = if matches!(operation, AppWrite::Edit { backup: true }) {
+        r#"bak=$(mktemp "$dest.dsc-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX.bak")
+cat -- "$dest" > "$bak"
+chown --reference="$dest" "$bak""#
+    } else {
+        ""
+    };
+    ssh.arg(format!(
+        r#"set -eu
+umask 077
+dir={dir}
+dest={dest}
+{prepare}
+test ! -L "$dest"
+tmp=$(mktemp "$dir/.dsc-app.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+test "$(wc -c < "$tmp")" -eq {length}
+{preserve}
+chmod 0600 "$tmp"
+{backup}
+mv -fT -- "$tmp" "$dest""#,
+        dir = shell_quote(dir),
+        dest = shell_quote(path),
+        length = content.len(),
+    ));
+    // A failing remote command may echo its input. Never attach either stream.
+    run_ssh_pipe_command(ssh, target, content.as_bytes(), 1024)
+        .map(|_| ())
+        .map_err(|_| anyhow!("private app.yml upload to {target} failed; check SSH access and directory permissions"))
 }
 
 /// Ownership, mode, backup, and verification requests for
@@ -264,9 +338,8 @@ pub(crate) struct ReplaceOptions<'a> {
 /// checksum (for the caller to compare against the local one), optionally
 /// applies ownership/mode and a timestamped backup of any existing
 /// destination, then atomically renames the staged file over the
-/// destination. Refusing the symlink and performing the rename in the same
-/// shell process closes the TOCTOU window between the check and the
-/// replacement.
+/// destination. This requires a trusted destination directory: the initial
+/// symlink check and final rename are separate filesystem operations.
 #[allow(dead_code)]
 pub(crate) fn build_replace_script(remote_path: &str, opts: &ReplaceOptions) -> String {
     let script = build_replace_script_body(remote_path, opts);
@@ -285,7 +358,7 @@ fn build_replace_script_body(remote_path: &str, opts: &ReplaceOptions) -> String
     let dir = remote_path.rsplit_once('/').map_or(".", |(dir, _)| dir);
     let quoted_path = shell_quote(remote_path);
     let mut script = format!(
-        "set -eu; test -L {quoted_path} && exit 2; tmp=$(mktemp {}/.dsc-file.XXXXXX); trap 'rm -f \"$tmp\"' EXIT; cat > \"$tmp\"; sha256sum \"$tmp\"",
+        "set -eu; test -L {quoted_path} && exit 2; if test -e {quoted_path}; then test -f {quoted_path} || exit 2; fi; tmp=$(mktemp {}/.dsc-file.XXXXXX); trap 'rm -f \"$tmp\"' EXIT; cat > \"$tmp\"; sha256sum \"$tmp\"",
         shell_quote(dir),
     );
     if let Some(expected) = opts.expected_checksum {
@@ -295,20 +368,38 @@ fn build_replace_script_body(remote_path: &str, opts: &ReplaceOptions) -> String
         ));
     }
     if let Some(owner) = opts.owner {
-        script.push_str(&format!("; chown {} \"$tmp\"", shell_quote(owner)));
+        script.push_str(&format!("; chown -- {} \"$tmp\"", shell_quote(owner)));
     }
     if let Some(group) = opts.group {
-        script.push_str(&format!("; chgrp {} \"$tmp\"", shell_quote(group)));
+        script.push_str(&format!("; chgrp -- {} \"$tmp\"", shell_quote(group)));
     }
     if let Some(mode) = opts.mode {
-        script.push_str(&format!("; chmod {} \"$tmp\"", shell_quote(mode)));
+        let digits = mode.trim_start_matches('0');
+        script.push_str(&format!(
+            "; chmod -- {} \"$tmp\"; test \"$(stat -c %a \"$tmp\")\" = {} || exit 4",
+            shell_quote(mode),
+            shell_quote(if digits.is_empty() { "0" } else { digits })
+        ));
+    }
+    for (value, numeric, named) in [(opts.owner, "%u", "%U"), (opts.group, "%g", "%G")] {
+        if let Some(value) = value {
+            let field = if value.bytes().all(|b| b.is_ascii_digit()) {
+                numeric
+            } else {
+                named
+            };
+            script.push_str(&format!(
+                "; test \"$(stat -c {field} \"$tmp\")\" = {} || exit 4",
+                shell_quote(value)
+            ));
+        }
     }
     if opts.backup {
         script.push_str(&format!(
             "; if [ -e {quoted_path} ]; then cp -a {quoted_path} {quoted_path}.dsc-$(date -u +%Y%m%dT%H%M%SZ).bak; fi",
         ));
     }
-    script.push_str(&format!("; mv -f \"$tmp\" {quoted_path}"));
+    script.push_str(&format!("; mv -fT \"$tmp\" {quoted_path}"));
     script
 }
 
@@ -430,7 +521,7 @@ mod tests {
         assert!(script.starts_with("set -eu"));
         assert!(script.contains("cat > \"$tmp\""));
         assert!(script.contains("sha256sum \"$tmp\""));
-        assert!(script.contains("mv -f \"$tmp\" '/var/discourse/scripts/update.sh'"));
+        assert!(script.contains("mv -fT \"$tmp\" '/var/discourse/scripts/update.sh'"));
         assert!(!script.contains("chown"));
         assert!(!script.contains("chgrp"));
         assert!(!script.contains("chmod"));
@@ -452,9 +543,9 @@ mod tests {
             expected_checksum: None,
         };
         let script = build_replace_script_body("/etc/example.conf", &opts);
-        assert!(script.contains("chown 'root' \"$tmp\""));
-        assert!(script.contains("chgrp 'www-data' \"$tmp\""));
-        assert!(script.contains("chmod '0755' \"$tmp\""));
+        assert!(script.contains("chown -- 'root' \"$tmp\""));
+        assert!(script.contains("chgrp -- 'www-data' \"$tmp\""));
+        assert!(script.contains("chmod -- '0755' \"$tmp\""));
         assert!(!script.contains("--reference"));
     }
 

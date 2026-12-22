@@ -216,7 +216,14 @@ pub fn board_create(
         .filter_map(|column| column.tag_name.as_ref())
         .collect();
     if !definition.tag_names.is_empty() || !bound_tags.is_empty() {
-        let tags = client.list_tags()?;
+        let tags = super::board_tags(
+            &client,
+            definition
+                .tag_names
+                .iter()
+                .chain(bound_tags.iter().copied())
+                .map(String::as_str),
+        )?;
         for name in &definition.tag_names {
             resolve_tag_in(&tags, name, "a new tag through the board's scope")?;
         }

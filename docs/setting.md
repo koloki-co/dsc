@@ -31,9 +31,15 @@ Add `--dry-run` (or `-n`) to preview the change without sending it.
 
 Examples:
 
-```bash
+``` { .bash .copy }
 dsc setting set myforum title "New Title"
+```
+
+``` { .bash .copy }
 dsc setting set --tags production,client-a login_required true
+```
+
+``` { .bash .copy }
 dsc -n setting set --tags staging max_invites_per_day 50   # preview
 ```
 
@@ -109,7 +115,7 @@ Optionally filter with `--tags` to audit only forums carrying one of the given t
 
 Text output is an aligned table plus an agreement summary; `--format json` (or `yaml`) emits one object per forum (`{discourse, value}` or `{discourse, error}`).
 
-```bash
+``` { .bash .copy }
 dsc setting audit title
 ```
 
@@ -123,6 +129,6 @@ forum-c    <error: api auth failed>
 1 distinct values for 'title' across 2 forum(s)
 ```
 
-```bash
+``` { .bash .copy }
 dsc setting audit login_required --tags production --format json
 ```

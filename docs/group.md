@@ -70,7 +70,7 @@ The addresses that need action go in one request, and nothing is sent when every
 
 Honours `--dry-run` (`-n`), which prints the lists and the exact request without sending:
 
-```bash
+``` { .bash .copy }
 dsc -n group add myforum 42 ./new-members.txt
 ```
 
@@ -107,13 +107,17 @@ Planning makes one lookup per address. Discourse allows an admin API key 60 requ
 
 More examples:
 
-```bash
+``` { .bash .copy }
 # From a file
 dsc group add myforum 42 ./new-members.txt
+```
 
+``` { .bash .copy }
 # From stdin with a pipeline
 printf 'alice@example.com\nbob@example.com\n' | dsc group add myforum 42
+```
 
+``` { .bash .copy }
 # Notify the added accounts as well
 dsc group add myforum 42 ./new-members.txt --notify
 ```

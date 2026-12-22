@@ -20,7 +20,7 @@ Creates an active wildcard webhook by default. `dsc` attaches Discourse's defaul
 
 The payload URL must be an absolute HTTP or HTTPS URL. To configure a signing secret, pipe it to `--secret-stdin`; it must contain at least 12 characters and cannot be blank. This avoids shell-history and process-list exposure. Neither the secret nor URL userinfo, query parameters, or fragments appear in normal or dry-run output.
 
-```bash
+``` { .bash .copy }
 printf %s "$WEBHOOK_SECRET" | dsc webhook create myforum https://hooks.example.test/discourse --secret-stdin
 ```
 

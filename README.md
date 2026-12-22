@@ -10,11 +10,13 @@
 
 A local-first Discourse operations CLI written in Rust. Manage a fleet of forums from your terminal: persist reviewable state as files, script repeatable administration, run upgrades over SSH, perform backups, and sync topics and categories as local Markdown.
 
+[Install](#installation) · [Quick start](#quick-start) · [Command reference](https://dsc.koloki.co/) · [Roadmap](spec/roadmap.md) · [Releases](https://github.com/koloki-co/dsc/releases)
+
 Created by Marcus Baw and [Koloki Ltd](https://koloki.co/), an [official Discourse Partner](https://www.discourse.org/partners).
 
 Most functionality uses the Discourse REST API. `dsc update` runs remote rebuilds via SSH.
 
-**Status: alpha.** `dsc` is pre-1.0. It is used daily against production forums, and every destructive command supports `--dry-run`, but commands may still be renamed or changed - the [compatibility contract](docs/compatibility.md) takes effect at `v1.0.0`.
+**Status: alpha.** Commands may change before the [compatibility contract](docs/compatibility.md) takes effect at `v1.0.0`. Preview writes with `--dry-run`. Commands without a safe preview, including `update`, refuse the flag before making changes.
 
 `dsc` is primarily for people who operate multiple Discourse installations or need local files, shell scripting, compliance exports, and server administration. Most people who want an AI assistant to search, read, or participate in one community should use [Discourse's built-in MCP server](https://meta.discourse.org/t/connect-your-ai-apps-to-your-community-with-discourse-s-built-in-mcp-server/412755) instead. `dsc` does not provide an MCP server and does not plan to duplicate Discourse's maintained conversational tool surface.
 
@@ -37,18 +39,18 @@ A glance at where `dsc` is, so you can tell whether it covers your use case befo
 
 | Area | Works now | On the roadmap |
 |---|---|---|
-| **Topics & posts** | pull / push / sync as Markdown, reply, create, rename (`topic title`), move between categories, close / reopen, set tags, full-thread export; per-post edit / delete / move | — |
+| **Topics & posts** | pull / push / sync as Markdown, reply, create, rename (`topic title`), move between categories, close / reopen, set tags, full-thread export; per-post edit / delete / move and revision list / show / revert | local revision recovery records |
 | **Categories** | list; pull / push a whole category as Markdown with durable `topic_id` binding, a reviewable dry-run plan, `--updates-only`, `--no-bump`, admonition/link conversion; declarative definition pull/push/diff/set/rename | definition assets and guarded prune |
 | **Boards** | create from a template or a definition file with access grants, edit settings with a scope preview, archive and delete; create, edit, move and delete columns; read access lists; verify topic cards against their tags; list, inspect, snapshot | card writes, guarded declarative push and prune |
-| **Tags** | pull / push the taxonomy, rename, per-topic tag / untag | — |
+| **Tags** | pull / push the taxonomy, rename, per-topic tag / untag | check tag length before pushing; resolve existing board tags omitted from the index |
 | **Site settings** | get / set / list, pull / push snapshots, diff two sources, **audit one setting across every forum**, list / inspect / enable / disable hidden Upcoming Changes | validated `setting upload` |
-| **Discourse AI** | feature status for one forum or the fleet; safe non-secret list / show of LLM definitions | guided one-forum setup, reviewable AI profiles, and explicitly authorised synthetic provider tests |
+| **Discourse AI** | inspect feature status across forums; manage secrets, configure models from presets, set a default and enable or disable features on one forum | chat agent selection, guided setup, reviewable profiles and explicitly authorised provider tests |
 | **Themes & palettes** | list / install / remove / pull / push / duplicate / show; component settings and fields; assets; enable / disable; attach / detach; colour palettes; remote update | — |
-| **Users & access** | list / info / find-by-email, suspend / silence, promote / demote, group membership, activity export, create, password reset, email change; invites; private messages; API keys; **one-shot SAR / GDPR export** | scoped API keys; deterministic Chat archival for SAR inclusion |
-| **Backups, emoji, uploads** | backup create / list / pull / push / restore, fleet backup creation and S3 health/setup; installation snapshots over rsync (pull / list / verify, fresh-host push, network-isolated local boot check); bulk emoji, file upload | S3 key rotation and retention; automated two-pass snapshot capture |
-| **Fleet (multi-install)** | one config for N forums, tag filtering, write/audit settings, update-all over SSH, cross-forum search and user lookup, backup fan-out | aggregate reports |
+| **Users & access** | list / info / find-by-email, suspend / silence, promote / demote, group membership, activity export, create, password reset, email change; invites; private messages; API keys; **one-shot SAR / GDPR export** | deterministic Chat archival for SAR inclusion |
+| **Backups, emoji, uploads** | backup create / list / pull / push / restore, fleet backup creation, S3 health/setup and IAM key rotation; installation snapshots over rsync (pull / list / verify, fresh-host push, network-isolated local boot check); bulk emoji, file upload | S3 retention; automated two-pass snapshot capture |
+| **Fleet (multi-install)** | one config for multiple forums, tag filtering, write/audit settings, updates and file transfer over SSH, cross-forum search and user lookup, backup fan-out | maintenance run records |
 | **Server lifecycle** | `harden` a fresh box, stages 1-2 (new sudo user, pubkey auth, sshd lockdown to a non-standard port); one-shot `install` on a hardened box (clone discourse_docker, render app.yml, bootstrap + start, poll for a live site, record in dsc.toml); `update` over SSH with skip-if-current | `harden` stage 3 - firewall, Docker, swap, fail2ban (config keys wired, SSH execution pending); `install --image`/`--bootstrap-admin` |
-| **Reporting** | analytics snapshot (growth / activity / health); single raw admin report by id; saved Data Explorer query inspection/execution; `log staff` audit-trail inspection | aggregate/cross-forum reports, notifications |
+| **Reporting** | analytics snapshot (growth / activity / health); raw admin reports and named Data Explorer queries across forums; `log staff` audit trail; list and mark the API user's notifications as read | reproducible evidence bundles and notification investigations |
 
 Planned work includes deterministic Chat archival for compliance exports. A TUI remains exploratory. An MCP server mode is explicitly out of scope because Discourse now maintains both a built-in per-site MCP server and the broader `@discourse/mcp` package. See [spec/roadmap.md](spec/roadmap.md) for the full picture.
 
@@ -118,7 +120,8 @@ cargo install --path .
 ## Quick start
 
 ```bash
-# Create a config file
+# In a new, private directory, create a config file
+umask 077
 cat > dsc.toml <<'EOF'
 [[discourse]]
 name = "myforum"
@@ -129,8 +132,13 @@ ssh_host = "forum.example.com"
 changelog_topic_id = 123
 EOF
 
-# dsc.toml holds a live API key in plain text - keep it readable only by you
-chmod 600 dsc.toml
+# Replace the example values and remove unused SSH and changelog fields.
+```
+
+Check the active configuration and pull an opening post. Substitute a topic ID from your forum:
+
+```bash
+dsc config
 
 # Verify API (and SSH, if configured) connectivity before doing anything else
 dsc doctor
@@ -139,17 +147,16 @@ dsc doctor
 dsc list
 
 # Pull a topic into Markdown for editing (read-only)
-dsc topic pull myforum 42
-
-# Preview a push before it touches the live forum
-dsc --dry-run topic push myforum 42 ./topic-title.md
-
-# Push the edited topic back up for real
-dsc topic push myforum 42 ./topic-title.md
-
-# Update a forum over SSH - a real remote rebuild, no dry-run preview for this one
-dsc update myforum
+dsc topic pull myforum 42 ./draft.md
 ```
+
+Edit `draft.md`, then preview the change:
+
+```bash
+dsc --dry-run topic push myforum 42 ./draft.md
+```
+
+Remove `--dry-run` only when you are ready to publish the edit. See [topic push](docs/topic.md#dsc-topic-push) for revision and bump behaviour.
 
 ## Documentation
 
@@ -161,12 +168,16 @@ dsc update myforum
   - [add](docs/add.md) — add installs to config
   - [import](docs/import.md) — import installs from file or stdin
   - [update](docs/update.md) — run OS and Discourse updates over SSH
-  - [file](docs/file.md) — checksum-verified audit/push of a file to hosts over SSH
+  - [file](docs/file.md) - compare, upload and download regular files over SSH
   - [snapshot](docs/snapshot.md) - capture, list and verify installation snapshots over SSH, and restore them to a fresh host
   - [search](docs/search.md) — search topics on a Discourse
   - [analytics](docs/analytics.md) — community-health snapshot (growth, activity, health)
   - [report](docs/report.md) — fetch a single raw Discourse admin report by id
   - [explorer](docs/explorer.md) — inspect and run saved Data Explorer queries
+  - [log](docs/log.md) - inspect staff actions
+  - [notification](docs/notification.md) - list the API user's notifications and mark them as read
+  - [app](docs/app.md) - inspect, audit and change environment settings in `app.yml`
+  - [render](docs/render.md) - expand forum variables in a local template
   - [board](docs/board.md) - create, edit, archive, verify, list, inspect and snapshot Discourse Boards, and manage their columns
   - [upcoming-change](docs/upcoming-change.md) — list, inspect, enable and disable Discourse's hidden Upcoming Changes
   - [ai](docs/ai.md) — see which Discourse AI features work and why, and inspect LLM definitions
@@ -175,9 +186,9 @@ dsc update myforum
   - [topic](docs/topic.md) — pull, push, and sync topics as Markdown
   - [post](docs/post.md) — edit, delete, and move individual posts
   - [category](docs/category.md) — list, pull, push, and copy categories
-   - [palette](docs/palette.md) — list, pull, and push colour palettes
-   - [user-field](docs/user-field.md) — list, inspect, export, and safely create custom user-field definitions
-   - [plugin](docs/plugin.md) — list, install, and remove plugins
+  - [theme palette](docs/palette.md) - list, pull and push colour palettes
+  - [user-field](docs/user-field.md) - list, inspect, export and safely create custom user-field definitions
+  - [plugin](docs/plugin.md) - list, install and remove plugins
   - [theme](docs/theme.md) — install (git/bundle), delete, list, pull, push, duplicate; edit settings, fields (SCSS), and assets; enable/attach components; update remotes
   - [group](docs/group.md) — list, inspect, copy, and bulk-add members
   - [user](docs/user.md) — list, inspect, suspend, archive activity, and manage group memberships
@@ -190,11 +201,11 @@ dsc update myforum
   - [backup](docs/backup.md) — create, list, restore, and provision S3 off-site backups
   - [setting](docs/setting.md) — get, set, pull, push, and diff site settings
   - [tag](docs/tag.md) — list, pull, push, and rename the tag taxonomy (per-topic tagging lives under `dsc topic tag`/`untag`)
-  - [config](docs/config.md) — inspect and validate the dsc config itself
+  - [config](docs/config.md) and [doctor](docs/config.md#dsc-config-check) - inspect the active configuration and check API and SSH connections
   - [version](docs/version.md) — dsc's own version, or live version and commit inventory for one forum or a selected fleet
   - [harden](docs/harden.md) — provision a fresh Ubuntu server: new sudo user + pubkey auth, sshd lockdown (stages 1-2, shipped); firewall/Docker/swap/fail2ban is stage 3, still WIP
   - [install](docs/install.md) — provision Discourse itself on a hardened box: clone discourse_docker, render app.yml, bootstrap + start, poll for a live site, record in dsc.toml
-- [Shell completions](docs/completions.md) — bash, zsh, and fish
+- [Shell completions](docs/completions.md) - bash, zsh, fish and PowerShell
 - [Man pages](docs/manpages.md) — generate Unix man pages for `dsc` and every subcommand
 - [Development](docs/development.md) — building, testing, releasing, project layout
 - [Contributing](CONTRIBUTING.md) — bug vs spec request, code conventions, support stance

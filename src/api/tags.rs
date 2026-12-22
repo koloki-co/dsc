@@ -5,6 +5,7 @@
 use super::client::{DiscourseClient, PageCursor, ResponseBody, json_page_path};
 use super::error::http_error;
 use super::models::deserialize_tag_names;
+use super::users::encode_query_value;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,10 +34,78 @@ where
     Option::<String>::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct TagsResponse {
-    #[serde(default)]
     tags: Vec<TagInfo>,
+    extras: Option<TagExtras>,
+}
+
+#[derive(Deserialize)]
+struct TagExtras {
+    #[serde(default)]
+    tag_groups: Vec<TagBucket>,
+    #[serde(default)]
+    categories: Vec<TagBucket>,
+}
+
+#[derive(Deserialize)]
+struct TagBucket {
+    tags: Vec<TagInfo>,
+}
+
+#[derive(Deserialize)]
+struct ListedTag {
+    id: u64,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct TagLookup {
+    list_tags: Vec<ListedTag>,
+    meta: TagLookupMeta,
+}
+
+#[derive(Deserialize)]
+struct TagLookupMeta {
+    total_rows_list_tags: usize,
+}
+
+// Group membership requires a name. A slug alone is not proof of identity.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Member {
+    Name(String),
+    Object { name: String },
+}
+
+impl Member {
+    fn name(self) -> String {
+        match self {
+            Self::Name(name) | Self::Object { name } => name,
+        }
+    }
+}
+
+fn group_members<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(Vec::<Member>::deserialize(d)?
+        .into_iter()
+        .map(Member::name)
+        .collect())
+}
+
+fn group_parent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Parent {
+        Single(Member),
+        List(Vec<Member>),
+    }
+    match Option::<Parent>::deserialize(d)? {
+        None => Ok(None),
+        Some(Parent::Single(tag)) => Ok(Some(tag.name())),
+        Some(Parent::List(mut tags)) if tags.len() <= 1 => Ok(tags.pop().map(Member::name)),
+        _ => Err(serde::de::Error::custom("multiple parent tags")),
+    }
 }
 
 /// A tag group as returned by the Discourse admin API.
@@ -44,11 +113,11 @@ struct TagsResponse {
 pub struct TagGroupInfo {
     pub id: u64,
     pub name: String,
-    #[serde(default)]
+    #[serde(alias = "tags", deserialize_with = "group_members")]
     pub tag_names: Vec<String>,
     #[serde(default)]
     pub one_per_topic: bool,
-    #[serde(default)]
+    #[serde(default, alias = "parent_tag", deserialize_with = "group_parent")]
     pub parent_tag_name: Option<String>,
     #[serde(default)]
     pub permissions: Option<Value>,
@@ -56,12 +125,12 @@ pub struct TagGroupInfo {
 
 #[derive(Debug, Deserialize)]
 struct TagGroupsResponse {
-    #[serde(default)]
     tag_groups: Vec<TagGroupInfo>,
 }
 
 impl DiscourseClient {
-    /// List every tag visible to the authenticated user.
+    /// Read the visible index, including grouped tags which Discourse may
+    /// omit from the top-level array. A tag can appear in several buckets.
     pub fn list_tags(&self) -> Result<Vec<TagInfo>> {
         let response = self.get("/tags.json")?;
         let status = response.status();
@@ -73,7 +142,71 @@ impl DiscourseClient {
         }
         let body: TagsResponse =
             serde_json::from_str(&text).context("parsing tags response json")?;
-        Ok(body.tags)
+        let mut seen = std::collections::HashMap::new();
+        let mut tags = Vec::new();
+        let buckets = body
+            .extras
+            .into_iter()
+            .flat_map(|e| e.tag_groups.into_iter().chain(e.categories));
+        for tag in body
+            .tags
+            .into_iter()
+            .chain(buckets.flat_map(|bucket| bucket.tags))
+        {
+            anyhow::ensure!(
+                tag.id > 0 && !tag.text.is_empty(),
+                "invalid tag identity in /tags.json"
+            );
+            if let Some(previous) = seen.insert(tag.id, tag.text.clone()) {
+                anyhow::ensure!(
+                    previous == tag.text,
+                    "conflicting names for tag ID {}",
+                    tag.id
+                );
+                continue;
+            }
+            tags.push(tag);
+        }
+        Ok(tags)
+    }
+
+    /// One visibility-filtered query. Refuse a partial page: an unseen row
+    /// could make an apparently exact match ambiguous.
+    pub(crate) fn lookup_tags(&self, names: &[&str]) -> Result<Vec<(u64, String)>> {
+        anyhow::ensure!(
+            !names.is_empty()
+                && names.len() <= 50
+                && names
+                    .iter()
+                    .all(|n| !n.trim().is_empty() && !n.contains(',')),
+            "expected 1 to 50 non-empty tag names without commas"
+        );
+        let query = encode_query_value(&names.join(","));
+        anyhow::ensure!(
+            query.len() <= 7500,
+            "tag lookup exceeds the query size limit"
+        );
+        let response = self.get(&format!("/tags/list.json?only_tags={query}"))?;
+        let status = response.status();
+        if matches!(status.as_u16(), 403 | 404) {
+            return Ok(Vec::new());
+        }
+        let text = response.text_capped()?;
+        if !status.is_success() {
+            return Err(http_error("filtered tag lookup", status, &text));
+        }
+        let lookup: TagLookup =
+            serde_json::from_str(&text).context("parsing filtered tag lookup")?;
+        anyhow::ensure!(
+            lookup.meta.total_rows_list_tags == lookup.list_tags.len()
+                && lookup.list_tags.len() <= names.len(),
+            "incomplete or ambiguous filtered tag lookup"
+        );
+        Ok(lookup
+            .list_tags
+            .into_iter()
+            .map(|tag| (tag.id, tag.name))
+            .collect())
     }
 
     /// Fetch tag description via the tag detail endpoint.
@@ -327,6 +460,31 @@ mod tests {
     fn topic_tags_reject_unknown_entries_instead_of_dropping_them() {
         let err = parse_topic_tags(r#"{"id":1,"tags":["ok",{"id":9,"label":"x"}]}"#).unwrap_err();
         assert!(format!("{err:#}").contains("unsupported topic tag object"));
+    }
+
+    #[test]
+    fn group_members_require_real_names_in_both_response_shapes() {
+        for fields in [
+            r#""tags":[{"id":5,"name":"alpha","slug":"translated"}],"parent_tag":[{"name":"base"}]"#,
+            r#""tag_names":["alpha"],"parent_tag_name":"base""#,
+        ] {
+            let group: super::TagGroupInfo =
+                serde_json::from_str(&format!(r#"{{"id":1,"name":"group",{fields}}}"#)).unwrap();
+            assert_eq!(group.tag_names, ["alpha"]);
+            assert_eq!(group.parent_tag_name.as_deref(), Some("base"));
+        }
+        for fields in [
+            r#""tags":[{"slug":"only"}]"#,
+            r#""tags":[],"parent_tag":["a","b"]"#,
+            r#""unexpected":[]"#,
+        ] {
+            assert!(
+                serde_json::from_str::<super::TagGroupInfo>(&format!(
+                    r#"{{"id":1,"name":"group",{fields}}}"#
+                ))
+                .is_err()
+            );
+        }
     }
 
     #[test]

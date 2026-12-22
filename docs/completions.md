@@ -13,7 +13,7 @@ If `--dir` is provided, writes the completion script to the given directory. Oth
 
 For the current user, prefer the installer:
 
-```bash
+``` { .bash .copy }
 dsc completions install
 ```
 
@@ -21,19 +21,35 @@ It detects your shell, writes the correctly named completion file, and prints an
 
 For packaging or custom installs:
 
-```bash
+``` { .bash .copy }
 # Bash
 dsc completions --dir /usr/local/share/bash-completion/completions bash
+```
 
+``` { .bash .copy }
 # Zsh
 dsc completions --dir ~/.zfunc zsh
+```
+
+``` { .bash .copy }
 # Ensure this is in ~/.zshrc before compinit, if it is not already:
 fpath=(~/.zfunc $fpath)
-autoload -Uz compinit && compinit
+```
 
+``` { .bash .copy }
+autoload -Uz compinit
+```
+
+``` { .bash .copy }
+compinit
+```
+
+``` { .bash .copy }
 # Fish
 dsc completions --dir ~/.config/fish/completions fish
+```
 
+``` { .bash .copy }
 # PowerShell
 dsc completions --dir ~/.config/powershell/completions powershell
 ```

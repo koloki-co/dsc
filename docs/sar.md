@@ -48,15 +48,20 @@ Discourse Chat is not included yet. Chat can contain personal data relevant to a
 
 ## Examples
 
-```bash
+Preview the export without writing personal data to disk:
+
+``` { .bash .copy }
+dsc -n sar rcpch jane-doe
+```
+
+``` { .bash .copy }
 # By username, default output directory
 dsc sar rcpch jane-doe
+```
 
+``` { .bash .copy }
 # By email, to a chosen directory, including private messages
 dsc sar rcpch jane@example.com -o ./sar-jane --messages
-
-# Preview without writing anything
-dsc -n sar rcpch jane-doe
 ```
 
 For SARs spanning several forums, run `dsc sar` once per forum - multi-forum aggregation is deliberately out of scope.

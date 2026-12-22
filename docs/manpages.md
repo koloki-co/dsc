@@ -16,11 +16,23 @@ Naming follows the `git`/`cargo` convention: nested commands are joined with hyp
 
 ## For users
 
-```bash
+``` { .bash .copy }
 mkdir -p ~/.local/share/man/man1
+```
+
+``` { .bash .copy }
 dsc man --dir ~/.local/share/man/man1
-mandb 2>/dev/null || true   # rebuild the index on Linux
+```
+
+``` { .bash .copy }
+mandb   # rebuild the index on Linux
+```
+
+``` { .bash .copy }
 man dsc                     # try it
+```
+
+``` { .bash .copy }
 man dsc-tag-pull            # nested commands work too
 ```
 
@@ -28,8 +40,11 @@ man dsc-tag-pull            # nested commands work too
 
 `dsc man` is the recommended way to materialise man pages at package-build time. The pages are not committed to the repository and not bundled in release tarballs - generate them yourself with the version of `dsc` you are packaging:
 
-```bash
+``` { .bash .copy }
 dsc man --dir "${pkgdir}/usr/share/man/man1"
+```
+
+``` { .bash .copy }
 gzip -9 "${pkgdir}/usr/share/man/man1/"*.1   # if your packaging convention expects compressed pages
 ```
 

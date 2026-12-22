@@ -7,7 +7,7 @@ use crate::commands::common::{
     emit_with, ensure_api_credentials, fleet_worker_count, require_yes, run_fleet,
     select_discourse, selected_discourses, shell_quote,
 };
-use crate::commands::ssh::run_ssh_text;
+use crate::commands::ssh::{AppWrite, run_ssh_text, write_private_app_yml};
 use crate::config::{Config, DiscourseConfig};
 use anyhow::{Result, anyhow};
 use serde::Serialize;
@@ -218,7 +218,15 @@ fn change_app_env(
             discourse.name
         ));
     }
-    write_app_env(target, &path, &updated, options.backup)?;
+    write_private_app_yml(
+        target,
+        &[],
+        &path,
+        &updated,
+        AppWrite::Edit {
+            backup: options.backup,
+        },
+    )?;
     let verified = run_ssh_text(target, &format!("cat -- {}", shell_quote(&path)))?;
     let parsed = parse_app_env(&verified)?;
     if parsed.get(key).map(String::as_str) != new_value {
@@ -235,7 +243,10 @@ fn change_app_env(
                 "cd -- {} && ./launcher rebuild app",
                 shell_quote(install_dir)
             ),
-        )?;
+        )
+        .map_err(|_| {
+            anyhow!("app rebuild failed; inspect the launcher logs privately on the host")
+        })?;
         println!("Rebuilt app on {}.", discourse.name);
     } else {
         println!(
@@ -291,32 +302,6 @@ fn print_change_plan(
         "rebuild: {}",
         if rebuild { "enabled" } else { "not requested" }
     );
-}
-
-fn write_app_env(target: &str, path: &str, content: &str, backup: bool) -> Result<()> {
-    let encoded = base64_encode(content);
-    let backup_command = if backup {
-        format!(
-            "backup={}.dsc-$(date -u +%Y%m%dT%H%M%SZ).bak && cp -- {} \"$backup\" && ",
-            shell_quote(path),
-            shell_quote(path)
-        )
-    } else {
-        String::new()
-    };
-    let command = format!(
-        "set -eu; tmp=$(mktemp {dir}/.dsc-app-env.XXXXXX); {backup}printf '%s' {encoded} | base64 -d > \"$tmp\"; chmod --reference={path} \"$tmp\"; chown --reference={path} \"$tmp\"; mv -f \"$tmp\" {path}",
-        dir = shell_quote(path.rsplit_once('/').map_or(".", |(dir, _)| dir)),
-        backup = backup_command,
-        encoded = shell_quote(&encoded),
-        path = shell_quote(path),
-    );
-    run_ssh_text(target, &command).map(|_| ())
-}
-
-fn base64_encode(value: &str) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(value)
 }
 
 fn edit_app_env(raw: &str, key: &str, new_value: Option<&str>) -> Result<(String, Option<String>)> {
@@ -632,6 +617,13 @@ env:
                 .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
                 .collect();
             assert_eq!(backups.len(), 1, "expected exactly one .bak file");
+            use std::os::unix::fs::PermissionsExt;
+            for path in [&app_yml, &backups[0].path()] {
+                assert_eq!(
+                    std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
             let backup_content = std::fs::read_to_string(backups[0].path()).unwrap();
             assert_eq!(
                 backup_content, INITIAL,

@@ -33,6 +33,7 @@ use tempfile::TempDir;
 /// returns them - a real run's PUTs must not be able to change what the next
 /// request sees, or "same frozen state for both phases" would not hold.
 const SERVER_SETTINGS_JSON: &str = r#"{"site_settings":[
+    {"setting":"max_tag_length","value":20,"default":20,"type":"integer"},
     {"setting":"setting_a","value":"old_a","default":"old_a","type":"string"},
     {"setting":"setting_b","value":"same_b","default":"same_b","type":"string"},
     {"setting":"setting_c","value":"old_c","default":"old_c","type":"string"}
@@ -153,10 +154,10 @@ const SERVER_CATEGORY_JSON: &str = r#"{"category":{"name":"Docs","slug":"docs"},
 ]}}"#;
 
 const SERVER_TOPIC_101_JSON: &str = r#"{"id":101,"category_id":7,
-"post_stream":{"posts":[{"id":1001,"raw":"old alpha body"}]}}"#;
+"post_stream":{"posts":[{"id":1003,"post_number":2,"raw":"reply"},{"id":1001,"post_number":1,"raw":"old alpha body"}]}}"#;
 
 const SERVER_TOPIC_102_JSON: &str = r#"{"id":102,"category_id":7,
-"post_stream":{"posts":[{"id":1002,"raw":"same beta body"}]}}"#;
+"post_stream":{"posts":[{"id":1002,"post_number":1,"raw":"same beta body"}]}}"#;
 
 /// Frozen post 3003, as `GET /posts/3003.json?include_raw=1` always returns
 /// it: currently in topic 101, so `post move` must plan and send the move
@@ -451,8 +452,10 @@ const SERVER_SUSPEND_USER_JSON: &str =
 #[derive(Default)]
 struct Recorder {
     /// Overrides the `GET /tag_groups.json` body when set; the default is
-    /// `SERVER_TAG_GROUPS_JSON` (no groups). Frozen for the whole test.
+    /// `SERVER_TAG_GROUPS_JSON` (no groups). Writes update this for verification.
     tag_groups_json: Option<String>,
+    drop_group_writes: bool,
+    invalid_limit: bool,
     /// Overrides the `GET /tags.json` body when set; the default is
     /// `SERVER_TAGS_JSON`. Frozen for the whole test.
     tags_json: Option<String>,
@@ -521,7 +524,14 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
     let path = parts.next().unwrap_or("");
 
     let (status, out) = if method == "GET" && path == "/admin/site_settings.json" {
-        ("HTTP/1.1 200 OK", SERVER_SETTINGS_JSON.to_string())
+        if recorder.lock().unwrap().invalid_limit {
+            (
+                "HTTP/1.1 200 OK",
+                r#"{"site_settings":[{"setting":"max_tag_length","value":0}]}"#.to_string(),
+            )
+        } else {
+            ("HTTP/1.1 200 OK", SERVER_SETTINGS_JSON.to_string())
+        }
     } else if method == "GET"
         && let Some(query) = path.strip_prefix("/admin/permalinks.json")
     {
@@ -790,7 +800,31 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .flatten()
             .filter_map(|t| t.as_str())
             .collect();
-        recorder.lock().expect("recorder lock").puts.push((
+        let mut record = recorder.lock().unwrap();
+        if !record.drop_group_writes {
+            let mut state: serde_json::Value = serde_json::from_str(
+                record
+                    .tag_groups_json
+                    .as_deref()
+                    .unwrap_or(SERVER_TAG_GROUPS_JSON),
+            )
+            .unwrap();
+            let groups = state["tag_groups"].as_array_mut().unwrap();
+            let mut saved = group.clone();
+            if method == "POST" {
+                saved["id"] = 77.into();
+                groups.push(saved);
+            } else {
+                let old = groups
+                    .iter_mut()
+                    .find(|g| format!("/tag_groups/{}.json", g["id"]) == path)
+                    .unwrap();
+                saved["id"] = old["id"].clone();
+                *old = saved;
+            }
+            record.tag_groups_json = Some(state.to_string());
+        }
+        record.puts.push((
             group["name"].as_str().unwrap_or_default().to_string(),
             tags.join(", "),
         ));
@@ -1057,6 +1091,41 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "HTTP/1.1 200 OK",
             format!(r#"{{"basic_topic":{{"id":{MOVE_TOPIC_ID}}}}}"#),
         )
+    } else if method == "GET" && path == "/posts/7009.json" {
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"id":7009,"topic_id":701,"post_number":3}"#.to_owned(),
+        )
+    } else if method == "GET" && path.starts_with("/t/701.json") {
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"id":701,"post_stream":{"stream":[7007,7008,7009],"posts":[
+            {"id":7007,"post_number":1,"username":"author"},
+            {"id":7008,"post_number":2,"username":"other"}
+        ]}}"#
+                .to_owned(),
+        )
+    } else if method == "GET" && path.starts_with("/t/701/posts.json?") {
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"post_stream":{"posts":[{"id":7009,"post_number":3,"username":"third"}]}}"#
+                .to_owned(),
+        )
+    } else if method == "GET" && path == "/t/702.json" {
+        ("HTTP/1.1 200 OK", r#"{"id":702,"post_stream":{"posts":[{"id":7010,"post_number":2,"username":"reply"}]}}"#.to_owned())
+    } else if method == "POST" && path.ends_with("/change-owner.json") {
+        // Preserve repeated keys and order. A map would hide duplicate post IDs.
+        let fields = decoded_form_fields(&body)
+            .into_iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        recorder
+            .lock()
+            .unwrap()
+            .puts
+            .push((format!("POST {path}"), fields));
+        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_owned())
     } else if method == "GET" && path.starts_with("/t/101.json") {
         ("HTTP/1.1 200 OK", SERVER_TOPIC_101_JSON.to_string())
     } else if method == "GET" && path.starts_with("/t/102.json") {
@@ -1727,6 +1796,71 @@ fn parse_tag_group_planned_changes(stdout: &str) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn tag_push_refuses_truncation_and_unusable_limits_before_writes() {
+    for (name, invalid_limit) in [
+        ("abcdefghijabcdefghijone", false),
+        ("ééééééééééééééééééééé", false),
+        ("short", true),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder {
+            invalid_limit,
+            ..Recorder::default()
+        }));
+        let dir = TempDir::new().unwrap();
+        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+        let file = write_file(&dir, "tags.yaml", &TAG_GROUP_FILE.replace("green", name));
+        for flag in ["--dry-run", "--yes"] {
+            let out = run_dsc(
+                &["tag", "push", "mock", file.to_str().unwrap(), flag],
+                &config,
+            );
+            assert!(!out.status.success(), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("max_tag_length"),
+                "{out:?}"
+            );
+            assert!(recorder.lock().unwrap().puts.is_empty());
+        }
+    }
+}
+
+#[test]
+fn tag_push_verifies_group_members_before_success_or_prune() {
+    for existing in [true, false] {
+        let recorder = Arc::new(Mutex::new(Recorder {
+            tag_groups_json: existing.then(|| SERVER_TAG_GROUPS_RECONCILE_JSON.to_string()),
+            drop_group_writes: true,
+            ..Recorder::default()
+        }));
+        let dir = TempDir::new().unwrap();
+        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+        let file = write_file(
+            &dir,
+            "tags.yaml",
+            "version: 1\ncomplete: true\ntag_groups:\n  - name: colours\n    tags: [red, éééééééééééééééééééé]\n",
+        );
+        let out = run_dsc(
+            &[
+                "tag",
+                "push",
+                "mock",
+                file.to_str().unwrap(),
+                "--prune",
+                "--yes",
+            ],
+            &config,
+        );
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("verify tag group 'colours'"),
+            "{out:?}"
+        );
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(recorder.lock().unwrap().puts.len(), 1);
+    }
+}
+
+#[test]
 fn tag_push_group_plan_matches_the_real_run_against_the_same_frozen_state() {
     let recorder = Arc::new(Mutex::new(Recorder {
         tag_groups_json: Some(SERVER_TAG_GROUPS_RECONCILE_JSON.to_string()),
@@ -1974,6 +2108,48 @@ fn parse_topic_planned_changes(stdout: &str) -> BTreeMap<String, String> {
         changes.insert(format!("topic {topic}"), bytes.to_string());
     }
     changes
+}
+
+#[test]
+fn full_thread_archive_cannot_replace_a_post_or_be_overwritten_by_sync() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().unwrap();
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let docs = dir.path().join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    // An earlier pending change must not be applied before the archive is found.
+    std::fs::write(docs.join("alpha.md"), "ordinary edit").unwrap();
+    let archive = docs.join("thread.md");
+    let text = "\u{feff}---\r\ntitle: Alpha\r\ntopic_id: 101\r\nurl: https://example.org/t/alpha/101\r\nposts_count: 1\r\npulled_at: 2026-04-01T12:00:00Z\r\n---\r\n\r\n## Post 1 · alice · 2026-04-01\r\n\r\nprivate content\r\n";
+    std::fs::write(&archive, text).unwrap();
+    let file = archive.to_str().unwrap();
+    let folder = docs.to_str().unwrap();
+    for args in [
+        vec!["topic", "push", "mock", "101", file],
+        vec!["post", "push", "mock", "2002", file],
+        vec!["category", "push", "mock", "7", folder],
+        vec!["topic", "sync", "mock", "101", file, "--yes"],
+    ] {
+        for preview in [false, true] {
+            if preview && args[1] == "sync" {
+                // Sync refuses dry-run at dispatch.
+                continue;
+            }
+            let mut cmd = args.clone();
+            if preview {
+                cmd.insert(0, "--dry-run");
+            }
+            let out = run_dsc(&cmd, &config);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && err.contains("full-thread archive"),
+                "{cmd:?}: {out:?}"
+            );
+            assert!(!err.contains("private content"));
+            assert!(recorder.lock().unwrap().puts.is_empty());
+            assert_eq!(std::fs::read_to_string(&archive).unwrap(), text);
+        }
+    }
 }
 
 #[test]
@@ -3508,6 +3684,113 @@ fn group_add_and_invite_bulk_refuse_a_line_holding_more_than_one_address() {
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "a refused address list must send nothing"
     );
+}
+
+#[test]
+fn change_owner_previews_match_the_canonical_owner_and_exact_ordered_post_ids() {
+    for (args, expected) in [
+        (
+            &["topic", "change-owner", "mock", "701", "TroubleMaker"][..],
+            "post_ids[]=7007",
+        ),
+        (
+            &[
+                "topic",
+                "change-owner",
+                "mock",
+                "701",
+                "TroubleMaker",
+                "--post",
+                "7009",
+                "--post",
+                "7008",
+            ],
+            "post_ids[]=7009&post_ids[]=7008",
+        ),
+        (
+            &["post", "change-owner", "mock", "7009", "TroubleMaker"],
+            "post_ids[]=7009",
+        ),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let dir = TempDir::new().unwrap();
+        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+        let dry = [&["-n"][..], args].concat();
+        assert_dry_run_plan_matches_real_run(
+            &config,
+            &recorder,
+            &dry,
+            args,
+            |stdout| {
+                let mut request = None;
+                let mut ids = Vec::new();
+                for line in stdout.lines() {
+                    let line = line
+                        .strip_prefix("[dry-run] mock: would reassign post ")
+                        .expect("ownership preview");
+                    let (post, rest) = line.split_once(" in topic ").unwrap();
+                    let (topic, authors) = rest.split_once(": ").unwrap();
+                    let (previous, owner) = authors.split_once(" → ").unwrap();
+                    assert_eq!(
+                        previous,
+                        match post {
+                            "7007" => "author",
+                            "7008" => "other",
+                            "7009" => "third",
+                            _ => panic!("unexpected post {post}"),
+                        }
+                    );
+                    assert_eq!(*request.get_or_insert((topic, owner)), (topic, owner));
+                    ids.push(format!("post_ids[]={post}"));
+                }
+                let (topic, owner) = request.expect("at least one post");
+                BTreeMap::from([(
+                    format!("POST /t/{topic}/change-owner.json"),
+                    format!("topic_id={topic}&username={owner}&{}", ids.join("&")),
+                )])
+            },
+            &BTreeMap::from([(
+                "POST /t/701/change-owner.json".to_owned(),
+                format!("topic_id=701&username=troublemaker&{expected}"),
+            )]),
+        );
+        assert_eq!(recorder.lock().unwrap().puts.len(), 1);
+    }
+}
+
+#[test]
+fn change_owner_refuses_ambiguous_or_missing_targets_in_both_phases() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().unwrap();
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    for (args, reason) in [
+        (
+            &["701", "troublemaker", "--post", "7008", "--post", "7008"][..],
+            "more than once",
+        ),
+        (
+            &["701", "troublemaker", "--post", "9000"],
+            "does not belong",
+        ),
+        (&["701", "unknown"], "target user"),
+        (&["702", "troublemaker"], "opening post"),
+    ] {
+        for dry in [true, false] {
+            let mut command = vec!["topic", "change-owner", "mock"];
+            command.extend_from_slice(args);
+            if dry {
+                command.push("-n");
+            }
+            let out = run_dsc(&command, &config);
+            assert!(!out.status.success(), "{command:?} must fail");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{out:?}"
+            );
+            assert!(out.stdout.is_empty());
+            assert!(recorder.lock().unwrap().puts.is_empty());
+        }
+    }
 }
 
 #[test]

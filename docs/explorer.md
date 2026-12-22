@@ -15,9 +15,15 @@ dsc explorer list <discourse>
 
 The command follows every server page and deduplicates query IDs. Negative IDs identify built-in default queries and are valid throughout the command.
 
-```bash
+``` { .bash .copy }
 dsc explorer list myforum
+```
+
+``` { .bash .copy }
 dsc explorer list myforum --filter notification --order name --ascending
+```
+
+``` { .bash .copy }
 dsc explorer list myforum --format json
 ```
 
@@ -30,9 +36,15 @@ dsc explorer show <discourse> <query-id> --export <file>
 
 Normal output includes the saved SQL, parameter contract, owner, group access, timestamps, and any cached result returned by Discourse. `--export` writes the exact portable query-definition attachment returned by the server with owner-only permissions and refuses to overwrite an existing file.
 
-```bash
+``` { .bash .copy }
 dsc explorer show myforum 42
+```
+
+``` { .bash .copy }
 dsc explorer show myforum -1 --format yaml
+```
+
+``` { .bash .copy }
 dsc explorer show myforum 42 --export notification-audit.dcquery.json
 ```
 
@@ -55,13 +67,31 @@ dsc explorer run --tags <tag1,tag2> --query-name <exact-name> [options]
 
 Parameters must form one JSON object. Inline values use JSON; parameter files accept JSON or YAML. Discourse remains responsible for validating each saved query's declared parameter types, defaults, nullability, and entity lookups.
 
-```bash
+``` { .bash .copy }
 dsc explorer run myforum 42 --params '{"days":30,"category":"support"}'
+```
+
+``` { .bash .copy }
 dsc explorer run myforum 42 --params-file notification-params.yaml --format json
+```
+
+``` { .bash .copy }
 dsc explorer run myforum 42 --limit 100 --explain
+```
+
+``` { .bash .copy }
 dsc explorer run myforum 42 --params-file notification-params.yaml --csv results.csv
+```
+
+``` { .bash .copy }
 dsc explorer run myforum --query-name "Email Reachability Snapshot" --format json
+```
+
+``` { .bash .copy }
 dsc explorer run --all --query-name "Email Reachability Snapshot" --format json
+```
+
+``` { .bash .copy }
 dsc explorer run --tags production --query-name "Email Delivery Outcomes" --params '{"days":90}' --format json
 ```
 

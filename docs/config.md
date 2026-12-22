@@ -1,10 +1,10 @@
 # dsc config
 
-Inspect and validate your `dsc.toml` configuration.
+To create your first `dsc.toml`, start with [Configuration](configuration.md). Use `dsc config` to inspect the local file selection and [`dsc doctor`](#dsc-config-check) to test connections.
 
 Running `dsc config` without a subcommand prints the env-var overrides (if any), the active config file, the source it came from, and (when discovery selected it) the full search order with markers:
 
-```bash
+``` { .bash .copy }
 dsc config
 ```
 
@@ -49,10 +49,22 @@ Exits non-zero if any install fails any check, making it suitable for CI or pre-
 
 Examples:
 
-```bash
+``` { .bash .copy }
 dsc config check
+```
+
+``` { .bash .copy }
 dsc config check -p               # probe all forums in parallel (fastest-first)
+```
+
+``` { .bash .copy }
 dsc config check --format json
+```
+
+``` { .bash .copy }
 dsc config check --skip-ssh       # API-only check, much faster
+```
+
+``` { .bash .copy }
 dsc doctor --parallel              # alias, with concurrent probes
 ```

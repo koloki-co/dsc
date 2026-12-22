@@ -14,7 +14,9 @@ On 17 December 2026 an operator wanted to restore legacy Kanban views linked fro
 
 The board administration commands shipped in 0.27.0 ([#258](https://github.com/koloki-co/dsc/pull/258)). On 18 December, `dsc 0.28.0` still refused `dsc board create --dry-run <forum> admin-team.yaml` because `future` was missing from `dsc tag list`. Authenticated topic searches found all four missing names. The board index showed bindings for `future` (161), `to-do` (118), `in-progress` (117) and `completed` (109). Existing-board sort changes and `board verify` succeeded. No new board or replacement tags were created. The definition and field evidence remain in the private operational record.
 
-Creation, scope edits and individual column bindings all pass the output of `client.list_tags()` to `resolve_tag_in`. R105 needs a bounded lookup that verifies the exact name and ID with the caller's existing permissions. Keep refusing unknown, case-different, inaccessible or ambiguous names. Test an incomplete listing and request counts on each path. A dry run must never create tags or write to the board. Verify on an authorised restricted category before retrying creation.
+After 0.29.1, `list_tags` includes `extras.tag_groups[].tags` and `extras.categories[].tags`, deduplicating repeated IDs. [Discourse's tag controller](https://github.com/discourse/discourse/blob/main/app/controllers/tags_controller.rb) puts grouped tags outside the top-level list when `tags_listed_by_group` is enabled. The original response was unavailable, so the cause on the affected site is unconfirmed.
+
+Creation, scope edits and column bindings share one additional `GET /tags/list.json?only_tags=...` for up to 50 distinct missing names with the same credentials. Check `meta.total_rows_list_tags` against `list_tags` and require one exact name and positive, unambiguous ID per tag. [Offline tests](../../tests/board-admin-test.rs) check all four paths, request counts, refusal and absence of writes. On 22 December the demo returned no tags or boards. Verify on an authorised restricted category before retrying creation.
 
 ## First delivery: column create and edit
 
@@ -23,7 +25,7 @@ dsc board column create <discourse> <board-id> <title> [--tag <name>] [--sort pr
 dsc board column edit <discourse> <board-id> <column-id> [--title <title>] [--tag <name> | --clear-tag] [--sort priority|recency]
 ```
 
-Status (2026-12-07): `create` and `edit` are implemented and mock-tested. `edit` has also had a live check on koloki-demo, recorded under API evidence; tag binding and `create` have not been run against a live forum.
+Column creation and editing shipped in 0.27.0. The [7 December check](#live-check-of-column-edit---koloki-demo-2026-12-07) exercised editing. The [11 December checks](#live-checks---koloki-demo-2026-12-11) included tag-bound columns created through `board create`.
 
 - `create` appends one column. Resolve tag names exactly to an existing tag visible to the acting user. Unknown, inaccessible, ambiguous and duplicate bindings must not degrade into an unbound column. Refuse a conflicting title on create; a retry with the same verified definition is a no-op. After a timeout re-list before retrying, never blindly replay a POST.
 - `edit` changes only the requested fields. Overlay them on the current column and send the complete mutable object, including title, icon, colour and any existing move actions. Omitted flags preserve their values; clearing a tag is explicit. If the current value cannot be read reliably, refuse rather than replace it with a default. Warn that binding changes can change card membership and floater tags; do not move topic cards or edit their underlying topics.
@@ -31,7 +33,7 @@ Status (2026-12-07): `create` and `edit` are implemented and mock-tested. `edit`
 
 ## Setup blockers
 
-Status (2026-12-11): all three are delivered on branch `feat/boards-first-class`. `board column move` reorders; `board create` takes a definition file with ordered tag-bound columns, display settings and a named access list, created in one request with no grants beyond Discourse's own unless the file names them; `board edit` plans scope changes with Discourse's preview. For access, grants at creation and `board acl show` are delivered. Adding a grant after setup stays in the Discourse UI, as the access bullet requires, because no endpoint reports a board's access list without side effects.
+Version 0.27.0 shipped `board column move`, custom `board create`, `board edit` with scope preview and `board acl show`. Creation sends the board, columns and initial grants together, then applies column colours separately. Adding a grant after setup stays in the Discourse UI because no endpoint reports a complete access list without side effects.
 
 - **Column order:** add `board column move <discourse> <board-id> <column-id> <left|right>` for targeted reordering. Preview the exact old and new order; an edge move is a no-op. Creating a custom board should accept columns in their supplied order without intermediate reordering writes.
 - **Custom board creation:** add `board create <discourse> <definition-file>` for an explicit name and slug, category scope, ordered columns, tag bindings and card display settings. Use the same field validation as the column commands, but create the board and layout in one transaction. Default to restricted access and reject a conflicting slug. Preserve `scaffold` and its bundled layout. For future `board edit` support, account for Discourse removing non-matching cards on board update; refuse changes if the effect cannot be planned safely.
@@ -41,7 +43,7 @@ Status (2026-12-11): all three are delivered on branch `feat/boards-first-class`
 
 ### Migration operations to support (field follow-up, 9 December 2026)
 
-Installed `dsc` 0.26.0 includes `board column create` and `edit`. Those are not new requests. A production migration from an old tag-driven Kanban component needs the following in addition:
+The installation checked on 9 December reported 0.26.0 and included `board column create` and `edit`. The release tag `v0.26.0` predates those commands. A production migration from an old tag-driven Kanban component needed the following in addition:
 
 | Operation | Expected behaviour |
 | --- | --- |
@@ -52,7 +54,7 @@ Installed `dsc` 0.26.0 includes `board column create` and `edit`. Those are not 
 | `board verify` / migration reconciliation | Compare expected topic IDs per ordered tag column, reporting missing/extra cards, and separate read-only inventory from explicitly requested normal backfill. Check empty/missing tag bindings and do not treat an unbound column as automatic intake for untagged topics. |
 | `board archive` / `unarchive` | Reversible retirement of a staged native board by ID, with a dry-run; do not delete it or edit source topics. |
 
-Status (2026-12-11): every row is delivered on branch `feat/boards-first-class`, apart from changing an existing board's access list, which stays in the UI for the reason given under Setup blockers.
+The commands shipped in 0.27.0. `board acl show` reads the detail endpoint, which can trigger backfill and record a view. It refuses `--dry-run`. Existing access lists must still be edited in the UI.
 
 Card writes remain in R58: attach existing topic cards by explicit IDs only when requested, report any topic mutation before applying, and never manufacture a workflow status from an untagged topic. A reviewed topic-tag plan is separate from board setup and must preserve other tags and category permissions. The legacy component cutover remains a separate operation; installed `dsc` already supports theme disable, enable and delete.
 

@@ -16,10 +16,12 @@ Lists notifications newest first.
 - `--type` — only notifications of these comma-separated built-in Discourse notification type names, e.g. `liked,mentioned,private_message`. `dsc` filters normal history pages locally because Discourse applies its server-side type filter only to a different, stateful `recent` view. It scans history until it has the requested number of matches or reaches the end; unknown and custom/plugin names are rejected.
 - `--limit` — newest-first rows to fetch, default 30; must be from 1 through 60 (Discourse's own maximum). If exactly this many are returned, `dsc` warns on stderr that older matching notifications may exist.
 
-```bash
+``` { .bash .copy }
 # Recent notifications, most recent first
 dsc notification list myforum
+```
 
+``` { .bash .copy }
 # Unread likes and mentions only, as JSON
 dsc notification list myforum --filter unread --type liked,mentioned -f json
 ```
@@ -38,13 +40,17 @@ Marks notification(s) read. Exactly one selector is required:
 
 Honours `--dry-run`.
 
-```bash
+``` { .bash .copy }
 # Mark one notification read
 dsc notification read myforum --id 12345
+```
 
+``` { .bash .copy }
 # Clear every unread like/mention
 dsc notification read myforum --type liked,mentioned
+```
 
+``` { .bash .copy }
 # Clear the whole inbox
 dsc notification read myforum --all
 ```

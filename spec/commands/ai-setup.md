@@ -6,7 +6,7 @@ Spec for status and guided setup of Discourse AI's main features. Goal: an opera
 
 The maintainer runs 17 forums. Setting up Discourse AI on one of them in the admin UI means creating an AI Secret and an LLM, choosing a default LLM, then working through the Features page, agent editors, site settings, and separate embeddings and spam pages. The order is enforced only by validation errors: summarisation, the AI helper and translation cannot be enabled until `ai_default_llm_model` is set, and some features stay off until their agent has allowed groups, with nothing on the toggle to say so. Checking whether a forum's AI features actually work means opening its Features page, one forum at a time.
 
-Today `dsc` can only list LLM definitions ([R88](ai-llm-management.md) Phase 1). `dsc setting set` can flip a toggle but knows nothing about the dependencies, agents or effective LLMs behind it.
+Before 0.27.0, `dsc ai` could inspect LLM definitions ([R88](ai-llm-management.md) Phase 1). Version 0.27.0 added status, preset-based model management, shared secret creation and feature toggles. See the [command reference](../../docs/ai.md) for the available operations and the [phase checklist](#phases) for remaining work.
 
 Decisions (maintainer, 2026-12-06): deliver read-only status first, then guided setup, then a declarative profile. Reads may span the fleet; every change names exactly one forum, because each forum needs its own provider key and spend decision.
 

@@ -10,7 +10,7 @@ Spec for a read-only preflight that checks rootful/rootless Docker selection bef
 
 Before this change, nothing in `dsc update` inspected which daemon held `app`. The rootless checkout preflight (R42) ran only when `docker_rootless = true`.
 
-## Behaviour (Phase 1, implemented on branch)
+## Behaviour (Phase 1, shipped in 0.25.0)
 
 After the initial version/OS fetch and before the rootless checkout preflight, disk recovery, OS update, reboot, or rebuild, `dsc update` runs one read-only SSH probe (`DAEMON_PROBE_CMD` in `src/commands/update_daemon.rs`) and prints `Checking Docker daemon selection`.
 
@@ -64,7 +64,7 @@ A refusal is an ordinary pass failure: it exits non-zero, is recorded as `failed
 
 ## Phases
 
-### Phase 1 - blocking (implemented on branch, pending live verification)
+### Phase 1 - shipped, pending live verification
 
 - [x] Read-only probe and classification before any disruptive step
 - [x] Mixed-installation warning even without duplicate containers

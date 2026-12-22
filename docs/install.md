@@ -1,6 +1,6 @@
 # dsc install
 
-Provisions Discourse on a `dsc harden`-prepared box: clones `discourse_docker`, renders `containers/app.yml`, runs `launcher bootstrap && launcher start`, polls for a live site, and appends a `[[discourse]]` entry to `dsc.toml`.
+Provision a single-container Discourse site on a server with [rootless Docker already running](#prerequisites). `dsc harden` prepares SSH access. You still need to install Docker separately.
 
 **Phase 1** — the default single-container `standalone.yml` stack at the default path, **targeting rootless Docker only** (see [Prerequisites](#prerequisites)). Not yet implemented: a rootful-Docker target, `--image` (base image override), and `--bootstrap-admin` (create the first admin account non-interactively). See [spec/commands/install.md](https://github.com/koloki-co/dsc/blob/main/spec/commands/install.md) for the full design and remaining phases.
 
@@ -14,28 +14,28 @@ dsc install <name> --host <host>
                     [--branch <git-revision>]
 ```
 
-`--ssh-user`/`--ssh-port` default to match `dsc harden`'s own defaults (`discourse`/`2227`), so a straight `dsc harden <host> --pubkey-file … && dsc install <name> --host <host> --email …` works with no extra flags in the common case.
+`--ssh-user` and `--ssh-port` default to `discourse` and `2227`, matching `dsc harden`. For subsequent `update` and `file` commands, set `User` and `Port` for the host in `~/.ssh/config`. Those commands use [`ssh_host`](configuration.md#field-reference) without reading the separate username and port saved by `install`.
 
 ## What it does
 
 1. **Preflight and reboot protection** - checks RAM (hard floor 1 GB, warns below 2 GB) and free disk on `/var` (hard floor 5 GB, warns below 30 GB). Installs a root-owned APT hook and a systemd check ordered before the SSH user's user manager. Both reapply only `cap_net_bind_service=ep` to the package-owned `/usr/bin/rootlesskit`. The installer refuses unexpected file ownership, mode, capabilities, or conflicting hook files. It does not restart Docker or change the host's unprivileged-port threshold.
-2. **Clones `discourse_docker`** to `/var/discourse` if it isn't already there; otherwise `git pull`s it. Idempotent — safe to re-run after a partial failure.
-3. **Renders `containers/app.yml`** from a template based directly on `discourse_docker`'s own `samples/standalone.yml`: Postgres + Redis + rate-limited web, ports 80 and 443 exposed, `docker_manager` pre-installed. **SSL (Let's Encrypt) is requested unconditionally** — `templates/web.ssl.template.yml` and `templates/web.letsencrypt.ssl.template.yml` are always included, with `LETSENCRYPT_ACCOUNT_EMAIL` set to the first `--email`. There's no real downside to this even when DNS isn't pointed at the box yet: cert issuance just fails quietly and the site keeps serving plain HTTP, and re-running `dsc install`/`launcher rebuild` once DNS is ready picks the cert up with no further editing needed. `DISCOURSE_HOSTNAME` and `DISCOURSE_DEVELOPER_EMAILS` are always set; the SMTP block is included only if `--smtp-host` is given (otherwise the rendered file carries a comment noting mail is unconfigured); `params.version` is set only if `--branch` is given (omitting it keeps `discourse_docker`'s own default, `tests-passed`). Every substituted value is YAML single-quote-escaped, and the whole file is transported to the remote host base64-encoded — so a password or hostname containing `$`, backticks, or quotes can't break the shell command or the YAML structure.
-4. **Uploads it** to `/var/discourse/containers/app.yml` (`install -m 0644`, no `sudo` — see Prerequisites).
-5. **Runs `launcher bootstrap app && launcher start app`** as the plain SSH user with `DOCKER_HOST` exported explicitly for the rootless socket (no `sudo`), streaming a live spinner with the latest output line (this step routinely takes 5-20 minutes); on failure, the last 20 lines of stdout and stderr are included in the error.
-6. **Polls `http://<host>/about.json`** every 5 seconds for up to 5 minutes. Deliberately plain HTTP, not HTTPS — a freshly-bootstrapped `standalone.yml` has no SSL template enabled yet (that's a separate later step involving DNS and Let's Encrypt), so port 80 is the only thing that can answer.
+2. **Clones `discourse_docker`** into `/var/discourse` or pulls changes into the existing checkout.
+3. **Renders `containers/app.yml`** with Postgres, Redis, rate-limited web, ports 80 and 443, `docker_manager` and the SSL and Let's Encrypt templates. The first `--email` supplies `LETSENCRYPT_ACCOUNT_EMAIL`. `--smtp-host` adds mail settings and `--branch` sets `params.version`.
+4. **Replaces `/var/discourse/containers/app.yml`** as the SSH user. On `main` after 0.29.1, `dsc` sends the configuration over SSH stdin, checks the received length and replaces the file atomically with mode `0600`. Earlier installs may still have mode `0644`. Check permissions on existing files and backups separately.
+5. **Starts Discourse** as the SSH user on the rootless Docker socket. If `app` is already running, `install` runs `launcher rebuild app`, which interrupts service. Otherwise it runs `launcher bootstrap app && launcher start app`.
+6. **Polls `http://<host>/about.json`** at five-second intervals for up to five minutes. A successful response alone does not establish that HTTPS works. Check DNS and the certificate before signing in or sending API credentials.
 7. **Appends a `[[discourse]]` entry** to `dsc.toml` with the forum URL, SSH target and `docker_rootless = true`, so `dsc update` selects the same daemon. Add the API key and username separately.
 
 ## Flags
 
 - `--host` (required) — hostname or IP the box is reachable at over SSH, **and** the value written to `DISCOURSE_HOSTNAME`. Use the real public hostname if you have it; a bare IP works for a first bootstrap but you'll need to re-render before going live with a real domain.
 - `--email` (required) — one or more admin/developer emails for `DISCOURSE_DEVELOPER_EMAILS`. Comma-separated for more than one.
-- `--smtp-host`, `--smtp-port`, `--smtp-user`, `--smtp-pass-stdin` — SMTP configuration. **Not just cosmetic**: Discourse's normal signup flow sends a confirmation email before any account can log in — including the very first admin account. Without a working SMTP relay, nobody can actually get into the new site at all, even though every other step (including the `about.json` poll) succeeds fine regardless. `dsc install` prints a loud warning (twice — once up front, once in the final summary) if `--smtp-host` is omitted, but doesn't refuse to proceed: there are legitimate reasons to defer (e.g. adding SMTP to `app.yml` by hand afterwards). A personal account (Gmail, Proton Mail, etc.) with an app-specific password is a fine temporary stopgap until a dedicated transactional provider is set up. `--smtp-pass-stdin` reads the password as one line from stdin (never as a bare argument, so it can't leak into shell history or `ps`) and requires `--smtp-host`.
+- `--smtp-host`, `--smtp-port`, `--smtp-user`, `--smtp-pass-stdin` configure email. Normal signup requires a confirmation email, including for the first admin. Omitting `--smtp-host` warns but allows installation. `--smtp-pass-stdin` requires `--smtp-host` and reads one line from stdin. In 0.29.1 the SSH command still carries the rendered configuration in reversible base64. On `main`, the configuration stays out of SSH arguments and the installer hides launcher output when a password was supplied.
 - `--branch` — Discourse git revision to build. Omit to use `discourse_docker`'s own default (`tests-passed`); use `stable` for a slower-moving install.
 
 ## Dry run
 
-`dsc install --dry-run …` prints every SSH command, the fully-rendered `app.yml`'s upload plan, the launcher invocation, and the `about.json` poll it *would* perform, and refuses every actual side effect — including the local `dsc.toml` write. No SSH connection or HTTP request happens at all under `--dry-run`.
+`dsc install --dry-run …` previews the SSH steps, private upload, launcher alternatives, readiness poll and local config change. It makes no SSH connection, HTTP request or local config write.
 
 ## Errors and re-running
 

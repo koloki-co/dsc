@@ -479,6 +479,14 @@ also accepted; the form form is simpler and matches `create_category`'s existing
   complete returned hierarchy; no live test is needed because execution still
   uses the request shapes already covered by Phase 1's live verification.
 
+### Single-category reads and permission checks (R91 and R92)
+
+On 22 December 2026, `category get koloki-demo staff permissions` returned `(unset)` on a development build based on 0.29.1. Discourse `2026.12.0-latest` (`567de4f`) omitted `group_permissions` from all three `/categories.json?show_permissions=true&include_subcategories=true` entries. `/c/3/show.json` returned one grant. `dsc` had discarded it when copying custom fields.
+
+The fix keeps detail permissions and custom fields together. A read-only check with temporary request logging restricted to GETs on koloki-demo confirmed that `show` by ID and `get permissions` by slug both returned `staff:full` with one listing and one detail read. `diff` read one listing and one detail per side and showed the permission difference. A description read, a description `set --dry-run` and an unknown selector each took one listing alone. A custom-field read and a custom-field `set --dry-run` each added one detail read. No category changed.
+
+For `def push`, read details once per matched category with explicit custom fields or permissions missing from the listing that the file asks to compare. Refuse to plan a permissions change if the grants remain unavailable. New entries need no detail lookup. The [request tests](../../tests/category-custom-field-budget-test.rs) cover both response shapes and reject malformed grants.
+
 ### Phase 3 — nice to have
 
 - [ ] `--prune` for `def push` with hard guardrails (see above): explicit

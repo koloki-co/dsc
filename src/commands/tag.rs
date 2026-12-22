@@ -497,6 +497,29 @@ fn plan_tags(
     }
 }
 
+fn verify_group_members(client: &DiscourseClient, id: u64, desired: &TagGroupEntry) -> Result<()> {
+    let groups = client
+        .list_tag_groups()?
+        .context("tag groups are no longer visible")?;
+    let mut matches = groups
+        .iter()
+        .filter(|g| g.id == id || g.name == desired.name);
+    let group = matches.next().context("group missing after write")?;
+    anyhow::ensure!(
+        group.id == id && group.name == desired.name && matches.next().is_none(),
+        "group identity changed or ambiguous after write"
+    );
+    let mut actual = group.tag_names.clone();
+    let mut expected = desired.tags.clone();
+    actual.sort();
+    expected.sort();
+    anyhow::ensure!(
+        actual == expected,
+        "expected {expected:?}, found {actual:?}"
+    );
+    Ok(())
+}
+
 pub fn tag_push(
     config: &Config,
     discourse_name: &str,
@@ -552,6 +575,37 @@ pub fn tag_push(
     let server_tag_infos = client.list_tags()?;
     let server_tag_names: BTreeSet<String> =
         server_tag_infos.iter().map(|t| t.text.clone()).collect();
+    // Existing description-only edits cannot create tags and need no extra
+    // admin permission. Check all names that a group payload could create.
+    let mut names = group_tags
+        .iter()
+        .chain(
+            taxonomy
+                .tag_groups
+                .iter()
+                .filter_map(|g| g.parent_tag.as_ref()),
+        )
+        .chain(
+            explicit
+                .keys()
+                .filter(|name| !server_tag_names.contains(*name)),
+        )
+        .peekable();
+    if names.peek().is_some() {
+        let limit = client
+            .fetch_site_setting("max_tag_length")
+            .context("cannot check max_tag_length before pushing tags")?
+            .parse::<usize>()
+            .context("invalid max_tag_length")?;
+        anyhow::ensure!(limit > 0, "invalid max_tag_length: {limit}");
+        for name in names {
+            let length = name.chars().count();
+            anyhow::ensure!(
+                length <= limit,
+                "tag '{name}' has {length} characters, exceeding max_tag_length ({limit}); shorten it before pushing"
+            );
+        }
+    }
     let server_descriptions: BTreeMap<String, Option<String>> = server_tag_infos
         .iter()
         .map(|t| (t.text.clone(), t.description.clone().flatten()))
@@ -696,9 +750,15 @@ pub fn tag_push(
     for g in &groups_to_create {
         let payload = build_tag_group_payload(g, &group_ids_by_name)
             .with_context(|| format!("building payload for tag group '{}'", g.name))?;
-        client
+        let id = client
             .create_tag_group(&payload)
             .with_context(|| format!("creating tag group '{}'", g.name))?;
+        verify_group_members(&client, id, g).with_context(|| {
+            format!(
+                "could not verify tag group '{}' after creation; inspect it before retrying",
+                g.name
+            )
+        })?;
         println!("  + created group: {}", g.name);
     }
     for (g, id) in &groups_to_update {
@@ -707,32 +767,27 @@ pub fn tag_push(
         client
             .update_tag_group(*id, &payload)
             .with_context(|| format!("updating tag group '{}'", g.name))?;
+        verify_group_members(&client, *id, g).with_context(|| {
+            format!(
+                "could not verify tag group '{}' after update; inspect it before retrying",
+                g.name
+            )
+        })?;
         println!("  ~ updated group: {}", g.name);
     }
 
-    // Re-read tags only when group reconciliation could have materialised new
-    // tags. If no groups were created or updated, the existing server_tag_names
-    // set is still accurate and we save a redundant /tags.json request.
-    let groups_changed = !groups_to_create.is_empty() || !groups_to_update.is_empty();
-    let now_existing: BTreeSet<String> = if groups_changed {
-        client.list_tags()?.into_iter().map(|t| t.text).collect()
-    } else {
-        server_tag_names.clone()
-    };
+    // The group read-back proves membership even if /tags.json omits a
+    // grouped tag. Never silently skip its planned description update.
     for name in &tag_plan.created_via_group {
-        if now_existing.contains(name) {
-            println!("  + created tag: {} (via its tag group)", name);
-        }
+        println!("  + confirmed tag: {} (via its tag group)", name);
     }
 
     // Set descriptions on tags that now exist.
     for (name, desc) in &tag_plan.set_description {
-        if now_existing.contains(name) {
-            client
-                .update_tag(name, Some(desc))
-                .with_context(|| format!("setting description on tag '{}'", name))?;
-            println!("  ~ set description: {}", name);
-        }
+        client
+            .update_tag(name, Some(desc))
+            .with_context(|| format!("setting description on tag '{}'", name))?;
+        println!("  ~ set description: {}", name);
     }
 
     // Prune: delete undesired tags (singular endpoint), then undesired groups.

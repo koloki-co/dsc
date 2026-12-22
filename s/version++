@@ -7,7 +7,7 @@
 #
 # Usage: s/version++ [patch|minor|major] [--pr|--direct]   (default: patch)
 #
-# The one release action. It bumps Cargo.toml, regenerates CHANGELOG.md, and
+# The one release action. It bumps Cargo.toml, prepends to CHANGELOG.md, and
 # commits the release. On protected main it opens a release PR; otherwise it
 # pushes main directly. CI creates the tag only after the release commit lands
 # on main, then invokes cargo-dist and crates.io publishing.
@@ -97,8 +97,8 @@ if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
   exit 1
 fi
 
-# Render the in-progress changelog section under the new tag + date.
-git-cliff --tag "$tag" -o CHANGELOG.md
+# Preserve releases whose historical tags were never published.
+bash s/prepend-changelog "$tag"
 
 # Sync Cargo.lock's own version to the bump (workspace members only, external
 # deps untouched). A failure is a release failure; never continue with a stale

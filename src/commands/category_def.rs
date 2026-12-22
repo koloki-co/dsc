@@ -162,9 +162,10 @@ where
 
 fn perm_label(t: u8) -> &'static str {
     match t {
+        1 => "full",
         2 => "create_post",
         3 => "readonly",
-        _ => "full",
+        _ => "unknown",
     }
 }
 
@@ -297,45 +298,19 @@ fn def_to_entry(def: &CategoryDefinition, id_to_slug: &BTreeMap<u64, String>) ->
     }
 }
 
-/// Enrich category-list definitions with the complete custom-field maps exposed
-/// by the per-category endpoint. The list endpoint may only preload a subset.
-fn enrich_custom_fields(client: &DiscourseClient, defs: &mut [CategoryDefinition]) -> Result<()> {
-    for def in defs {
-        let id = def
-            .id
-            .ok_or_else(|| anyhow!("category definition is missing its id"))?;
-        def.custom_fields = client.fetch_category_definition(id)?.custom_fields;
+/// Reuse a single detail read for both fields the listing may omit (R91/R92).
+fn enrich_definition(client: &DiscourseClient, def: &mut CategoryDefinition) -> Result<()> {
+    let id = def.id.context("category definition is missing its id")?;
+    let detail = client.fetch_category_definition(id)?;
+    anyhow::ensure!(
+        detail.id == Some(id),
+        "category detail does not match category {id}"
+    );
+    def.custom_fields = detail.custom_fields;
+    if let Some(permissions) = detail.group_permissions {
+        def.group_permissions = Some(permissions);
     }
     Ok(())
-}
-
-/// Enrich complete custom-field maps only for the existing categories targeted
-/// by a definition push. The category listing remains sufficient for matching,
-/// hierarchy validation and every non-custom-field comparison (R92).
-fn enrich_selected_custom_fields(
-    client: &DiscourseClient,
-    defs: &mut [CategoryDefinition],
-    ids: &HashSet<u64>,
-) -> Result<()> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    for def in defs {
-        let id = def
-            .id
-            .ok_or_else(|| anyhow!("category definition is missing its id"))?;
-        if ids.contains(&id) {
-            def.custom_fields = client.fetch_category_definition(id)?.custom_fields;
-        }
-    }
-    Ok(())
-}
-
-/// Enrich one already-resolved definition with its complete custom-field map.
-/// Single-category commands use this after `find_def_index` so they issue one
-/// `/c/:id/show.json` read, not one per category on the forum (R91).
-fn enrich_one_custom_fields(client: &DiscourseClient, def: &mut CategoryDefinition) -> Result<()> {
-    enrich_custom_fields(client, std::slice::from_mut(def))
 }
 
 /// Build a JSON merge patch for category custom fields. Discourse removes a
@@ -1494,7 +1469,9 @@ pub fn category_def_pull(
     let client = DiscourseClient::new(discourse)?;
 
     let mut defs = client.fetch_category_definitions()?;
-    enrich_custom_fields(&client, &mut defs)?;
+    for def in &mut defs {
+        enrich_definition(&client, def)?;
+    }
     let id_to_slug = id_to_slug_map(&defs);
 
     let mut entries: Vec<CategoryDefEntry> =
@@ -1560,17 +1537,29 @@ pub fn category_def_push(
     let mut server_entries: Vec<CategoryDefEntry> =
         defs.iter().map(|d| def_to_entry(d, &id_to_slug)).collect();
 
-    // Match before fetching complete custom-field maps. Only existing categories
-    // whose file entry declares custom fields need the per-category endpoint;
-    // creates have no current map to compare.
+    // Match first. Creates have no current fields or permissions to compare.
     let initial_plan = plan_push(&file.categories, &server_entries)?;
-    let custom_field_ids: HashSet<u64> = file
+    let requested: BTreeMap<_, _> = file
         .categories
         .iter()
         .zip(&initial_plan)
-        .filter_map(|(entry, action)| entry.custom_fields.as_ref().and(action.server_id))
+        .filter_map(|(entry, action)| action.server_id.map(|id| (id, entry)))
         .collect();
-    enrich_selected_custom_fields(&client, &mut defs, &custom_field_ids)?;
+    for def in &mut defs {
+        let id = def.id.context("category definition is missing its id")?;
+        let Some(entry) = requested.get(&id) else {
+            continue;
+        };
+        if entry.custom_fields.is_some()
+            || (entry.permissions.is_some() && def.group_permissions.is_none())
+        {
+            enrich_definition(&client, def)?;
+        }
+        anyhow::ensure!(
+            entry.permissions.is_none() || def.group_permissions.is_some(),
+            "cannot compare permissions for category {id}: group permissions are unavailable"
+        );
+    }
     server_entries = defs.iter().map(|d| def_to_entry(d, &id_to_slug)).collect();
 
     let mut plan = plan_push(&file.categories, &server_entries)?;
@@ -1733,7 +1722,7 @@ fn load_category_diff_side(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
-    let entry = resolve_entry(&client, category, true)?;
+    let entry = resolve_entry(&client, category, None)?;
     Ok(CategoryDiffSide {
         label: format!("{} / {}", discourse.name, entry.name),
         entry,
@@ -1866,12 +1855,17 @@ fn find_def_index(defs: &[CategoryDefinition], category: &str) -> Result<usize> 
 fn resolve_entry(
     client: &DiscourseClient,
     category: &str,
-    include_custom_fields: bool,
+    field: Option<&str>,
 ) -> Result<CategoryDefEntry> {
     let mut defs = client.fetch_category_definitions()?;
     let index = find_def_index(&defs, category)?;
-    if include_custom_fields {
-        enrich_one_custom_fields(client, &mut defs[index])?;
+    if matches!(field, None | Some("custom_fields"))
+        || (field == Some("permissions") && defs[index].group_permissions.is_none())
+    {
+        enrich_definition(client, &mut defs[index])?;
+    }
+    if field == Some("permissions") && defs[index].group_permissions.is_none() {
+        anyhow::bail!("group permissions are unavailable for category '{category}'");
     }
     let id_to_slug = id_to_slug_map(&defs);
     Ok(def_to_entry(&defs[index], &id_to_slug))
@@ -1886,7 +1880,7 @@ pub fn category_show(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
-    let entry = resolve_entry(&client, category, true)?;
+    let entry = resolve_entry(&client, category, None)?;
     emit_result(format, &entry, &entry_text(&entry))
 }
 
@@ -1917,7 +1911,7 @@ pub fn category_get(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
-    let entry = resolve_entry(&client, category, field.trim() == "custom_fields")?;
+    let entry = resolve_entry(&client, category, Some(field.trim()))?;
     let (text, value) = entry_field(&entry, field)?;
     emit_result(format, &value, &text)
 }
@@ -2029,7 +2023,7 @@ pub fn category_set(
     let mut defs = client.fetch_category_definitions()?;
     let index = find_def_index(&defs, category)?;
     if field.trim() == "custom_fields" {
-        enrich_one_custom_fields(&client, &mut defs[index])?;
+        enrich_definition(&client, &mut defs[index])?;
     }
     let slug_to_ids = slug_to_ids_map(&defs);
     let name_to_ids = name_to_ids_map(&defs);

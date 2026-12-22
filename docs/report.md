@@ -18,8 +18,11 @@ dsc report --tags <tag1,tag2,...> <name> [--since <when>] [--format text|json|ya
 
 ## Examples
 
-```bash
+``` { .bash .copy }
 dsc report myforum signups
+```
+
+``` { .bash .copy }
 dsc report myforum posts --since 7d --format json
 ```
 
@@ -27,9 +30,15 @@ dsc report myforum posts --since 7d --format json
 
 `dsc report --all <name>` fetches the same report id from every configured forum and combines the results. Use `--tags` instead of `--all` to report only forums matching any comma- or semicolon-separated tag, case-insensitively. Text output prints each forum's result under a `== forum ==` header; JSON and YAML emit one ordered row per selected forum, adding `forum` to successful report views and returning `forum` plus `error` for failures. The command continues after an individual forum fails so every result still reaches stdout, logs failures to stderr, and exits non-zero after rendering if any forum could not be reported on. An empty tag filter is rejected rather than reporting on the entire fleet.
 
-```bash
+``` { .bash .copy }
 dsc report --all signups
+```
+
+``` { .bash .copy }
 dsc report --tags production signups
+```
+
+``` { .bash .copy }
 dsc report --all signups --format json | jq -r '.[] | [.forum, .total] | @tsv'
 ```
 

@@ -23,9 +23,15 @@ Installs a theme/component via the admin import API (`POST /admin/themes/import.
 - a **git repo URL** - imported by the server. Private repos work by embedding credentials in the URL (`https://user:TOKEN@github.com/org/repo.git`); the token is redacted in `--dry-run` output. `--branch`/`-b` selects a branch (defaults to the repo's default).
 - a **local bundle file** - a `.tar.gz`/zip theme export, uploaded and imported.
 
-```bash
+``` { .bash .copy }
 dsc theme install myforum https://github.com/org/theme
+```
+
+``` { .bash .copy }
 dsc theme install myforum https://user:TOKEN@github.com/org/private-theme.git -b main
+```
+
+``` { .bash .copy }
 dsc theme install myforum ./my-theme.tar.gz
 ```
 
@@ -99,8 +105,11 @@ dsc theme show <discourse> <theme-id> [--format text|json|yaml]
 
 Shows a richer view of one theme/component than `list`: whether it's a theme or component, its enabled/default/user-selectable flags, colour scheme, parent themes, attached child components, settings count, and the editable field inventory (e.g. `common/scss`). Read-only.
 
-```bash
+``` { .bash .copy }
 dsc theme show accm 11
+```
+
+``` { .bash .copy }
 dsc theme show accm 11 --format json
 ```
 
@@ -117,9 +126,15 @@ dsc theme setting set  <discourse> <theme-id> <key> <value>   [--dry-run]
 - `list` / `get` read from the theme JSON (`GET /admin/themes/:id.json`). `list` prints `key = value` per line in text mode; `json`/`yaml` include each setting's `type` and `default`.
 - `set` writes via `PUT /admin/themes/:id/setting.json`. The `<value>` is sent **verbatim** - for a JSON-schema list setting (e.g. a header-links component), pass the JSON array text directly, quoted for your shell. Honours global `-n` / `--dry-run`.
 
-```bash
+``` { .bash .copy }
 dsc theme setting get accm 11 links_position
+```
+
+``` { .bash .copy }
 dsc theme setting set accm 14 links_position left
+```
+
+``` { .bash .copy }
 dsc theme setting set accm 14 header_links '[{"id":1,"title":"Education","url":"https://..."}]'
 ```
 
@@ -137,11 +152,24 @@ dsc theme setting push <discourse> <theme-id> <local-path>   [--dry-run]
 
 This replaces the read-whole-array → change-one-field → PUT-it-back scripting that editing a header menu by hand otherwise needs.
 
-```bash
+``` { .bash .copy }
 # Snapshot the Dropdown Header component (id 17), edit, preview, apply
 dsc theme setting pull accm 17 header.yml
+```
+
+``` { .bash .copy }
 $EDITOR header.yml                                  # rename "Conference 2026" -> "2027" in the list
+```
+
+**Preview** the changed settings:
+
+``` { .bash .copy }
 dsc theme setting push accm 17 header.yml --dry-run # header_links: changed (864 -> 868 chars)
+```
+
+**Apply** them to component 17:
+
+``` { .bash .copy }
 dsc theme setting push accm 17 header.yml
 ```
 
@@ -160,11 +188,27 @@ dsc theme field push <discourse> <theme-id> <target/name> <local-path>   [--dry-
 - `push` PUTs just that one field back (a single-entry `theme_fields` upsert; other fields are untouched). Unchanged content is a no-op; `--dry-run` shows the byte delta.
 - **`push` refuses a git-backed remote component** - its fields are owned by the upstream repo, not the site. Edit upstream and `dsc theme update`, or `dsc theme duplicate` it first for an editable copy.
 
-```bash
+``` { .bash .copy }
 dsc theme field list accm 11
+```
+
+``` { .bash .copy }
 dsc theme field pull accm 11 common/scss common.scss
+```
+
+``` { .bash .copy }
 $EDITOR common.scss
+```
+
+**Preview** the size change:
+
+``` { .bash .copy }
 dsc theme field push accm 11 common/scss common.scss --dry-run
+```
+
+**Replace** the SCSS field after checking the file:
+
+``` { .bash .copy }
 dsc theme field push accm 11 common/scss common.scss
 ```
 
@@ -183,9 +227,15 @@ dsc theme asset unset <discourse> <theme-id> <name>          [--dry-run]
 - `unset` removes a binding (deletes the `theme_upload_var` field).
 - Site-wide header logos (`logo`, `logo_small`, `mobile_logo`) are **site settings**, not theme assets - set those with `dsc setting set` + `dsc upload`. `theme asset` is for theme-scoped `$var` images/fonts.
 
-```bash
+``` { .bash .copy }
 dsc theme asset set accm 11 centred_logo ./logo.png
+```
+
+``` { .bash .copy }
 dsc theme asset list accm 11
+```
+
+``` { .bash .copy }
 dsc theme asset unset accm 11 centred_logo
 ```
 
@@ -207,9 +257,12 @@ dsc theme detach <discourse> <parent-id> <component-id>
 
 Attaches or detaches a component to/from a parent theme - this is what makes a component active on a given theme (and what `dsc theme install` leaves to you). `dsc` reads the parent's current children, adds/removes the component, and writes the full replacement set, so other attached components are preserved. Detaching an id that isn't attached (or attaching one that already is) is a reported no-op. Honours `-n` / `--dry-run`.
 
-```bash
+``` { .bash .copy }
 # Make component 14 active on the default theme (id 2)
 dsc theme attach accm 2 14
+```
+
+``` { .bash .copy }
 # Retire it again
 dsc theme detach accm 2 14
 ```
@@ -230,7 +283,10 @@ dsc theme update <discourse> <theme-id> [--check]
 - Without `--check`, it pulls the latest commit and reports the old -> new short hash (or "already up to date").
 - Only git-backed remote components can be updated; a locally-authored theme reports a clear error (it has no upstream).
 
-```bash
+``` { .bash .copy }
 dsc theme update accm 17 --check   # e.g. "3 commits behind https://github.com/…"
+```
+
+``` { .bash .copy }
 dsc theme update accm 17           # pull the latest commit
 ```

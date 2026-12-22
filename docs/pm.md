@@ -10,13 +10,17 @@ dsc pm send <discourse> <recipients> --title <text> [<local-path>]
 
 Sends a PM. `<recipients>` is comma-separated (semicolon also accepted) — usernames or group names. The body is read from `<local-path>` if given, otherwise stdin (or `-`). Honours `--dry-run`.
 
-```bash
+``` { .bash .copy }
 # To one user from a file
 dsc pm send myforum alice -t "Welcome" ./welcome.md
+```
 
+``` { .bash .copy }
 # To several recipients via stdin
 echo "Sprint review notes attached." | dsc pm send myforum "alice,bob,@dev-team" -t "Sprint #42"
+```
 
+``` { .bash .copy }
 # Dry-run
 dsc -n pm send myforum alice -t "Test" ./body.md
 ```
@@ -29,9 +33,15 @@ dsc pm list <discourse> <username> [--direction inbox|sent|archive|unread|new] [
 
 Lists PM topics for a user in the given direction (default `inbox`). Default text mode prints id, title, last activity timestamp, and the username of the last poster.
 
-```bash
+``` { .bash .copy }
 dsc pm list myforum alice
+```
+
+``` { .bash .copy }
 dsc pm list myforum alice --direction sent --format json
+```
+
+``` { .bash .copy }
 dsc pm list myforum alice -d unread
 ```
 

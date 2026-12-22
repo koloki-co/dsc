@@ -14,8 +14,11 @@ dsc board list <discourse> [--format text|json|yaml]
 
 One row per board accessible to the configured API user: id, name, slug, ACL summary (`read`/`write`/`manage`, plus `anon-read` when set), and its tag/category constraints.
 
-```bash
+``` { .bash .copy }
 dsc board list myforum
+```
+
+``` { .bash .copy }
 dsc board list myforum --format json
 ```
 
@@ -38,11 +41,26 @@ Backlog is work that has been decided but has not started. Reference is outside 
 
 Before writing, `scaffold` reads only the side-effect-free board index and derives a slug from the effective name. An existing board with the same name and exact ordered columns is a no-op. Any other slug collision is refused rather than modified, adopted, or silently renamed. After a successful create, `dsc` verifies both the response and refreshed index before reporting success.
 
-```bash
+``` { .bash .copy }
 dsc board templates
+```
+
+**Preview** the template:
+
+``` { .bash .copy }
 dsc --dry-run board scaffold myforum to-do
+```
+
+**Create** the board with the default name:
+
+``` { .bash .copy }
 dsc board scaffold myforum to-do
-dsc board scaffold myforum to-do --name "Sysadmin tasks"
+```
+
+For a different board name, preview it separately:
+
+``` { .bash .copy }
+dsc --dry-run board scaffold myforum to-do --name "Sysadmin tasks"
 ```
 
 ## Create a board from a file
@@ -53,7 +71,7 @@ dsc board create <discourse> <file> [--skip-cards] [--format text|json|yaml] [--
 
 Creates a new board from a definition file: a `board pull` snapshot, or a file written to the same [schema](#file-schema-version-1). The file sets the board's name, slug, scope, display settings and access grants, and its columns in order with their tag bindings, sort orders and colours. A slug another board uses is refused, so `board create` never changes an existing board; `board edit` and the column commands do that.
 
-```yaml
+``` { .yaml .copy }
 version: 1
 board_name: Support queue
 board:
@@ -84,14 +102,28 @@ Discourse always gives the admins group `manage` and makes the API user the boar
 
 Everything in the file is checked before anything is sent. Tags must match existing tags exactly, because Discourse creates a tag it does not know. Categories, groups and users must be visible to the API user. Discourse rejects most other mistakes with a bare error, so `dsc` refuses them first: an unknown card style or sort order, a colour that is not 3 or 6 hex digits, two columns with the same title or tag, a grant to `everyone`, or more than `view` for `anonymous_users`.
 
+If `dsc` refuses a tag you can see on a topic, check [`dsc tag list`](tag.md#dsc-tag-list) using the same account. After 0.29.1, board creation, scope edits and column bindings also check grouped tags and make one filtered lookup for up to 50 missing names. An incomplete response, ambiguous ID or case mismatch blocks the write. Check visibility before retrying. Creating a replacement or dropping the scope can put the wrong topics on the board.
+
 `board create` makes a board and its columns, not cards. A file with cards, as pulled snapshots usually have, is refused unless you pass `--skip-cards`. Discourse fills tag-bound columns with topic cards when the board is first viewed; floater cards are not copied. IDs in the file belong to the board it came from and are ignored.
 
 The plan shows the board's scope, display settings, access and columns, and the exact create request. Discourse creates the board, its columns and its access list in one request. `dsc` then sets column colours with one column update each, because create ignores them. Success is reported only once a fresh index read shows every planned setting and column. If that check fails, the error gives the new board's ID so you can correct or delete it.
 
-```bash
+**Preview** the board from the file:
+
+``` { .bash .copy }
 dsc --dry-run board create myforum support.yaml
+```
+
+**Create** the reviewed board:
+
+``` { .bash .copy }
 dsc board create myforum support.yaml
-dsc board create myforum roadmap-snapshot.yaml --skip-cards
+```
+
+To omit cards from a different snapshot, preview that choice separately:
+
+``` { .bash .copy }
+dsc --dry-run board create myforum roadmap-snapshot.yaml --skip-cards
 ```
 
 ## Edit a board
@@ -109,11 +141,28 @@ Discourse removes every topic card that falls outside a board's scope whenever t
 
 The plan reads the side-effect-free board index, shows each changed setting before and after, and sends only the changed keys. A setting the index does not report is refused rather than guessed. Tag names must match an existing tag exactly, because Discourse creates a tag it does not know. Categories must be visible to the API user, and a new slug must be lowercase letters, digits and single hyphens, not used by another board. The API user must be staff, because the board index hides tags a non-staff user cannot see. Success is reported only once a fresh index read shows every planned setting.
 
-```bash
+``` { .bash .copy }
 dsc --dry-run board edit myforum 3 --category 12 --category 14
-dsc board edit myforum 3 --name "Roadmap 2027" --card-style simple
+```
+
+These are separate edits. Preview each one and check how many cards it would remove before applying it.
+
+``` { .bash .copy }
+dsc --dry-run board edit myforum 3 --name "Roadmap 2027" --card-style simple
+```
+
+``` { .bash .copy }
+dsc --dry-run board edit myforum 3 --tag needs-review
+```
+
+**Confirm the tag change and removal of any out-of-scope cards:**
+
+``` { .bash .copy }
 dsc board edit myforum 3 --tag needs-review --yes
-dsc board edit myforum 3 --clear-tags
+```
+
+``` { .bash .copy }
+dsc --dry-run board edit myforum 3 --clear-tags
 ```
 
 ## Add a column
@@ -132,8 +181,15 @@ Appends one column to an existing board, optionally bound to an existing tag. Pl
 
 Binding a tag can add the board's matching topic cards to the column on the next board sync. The command does not move cards or edit topics.
 
-```bash
-dsc --dry-run board column create myforum 3 Review --tag needs-review
+**Preview** the new column:
+
+``` { .bash .copy }
+dsc --dry-run board column create myforum 3 Review --tag needs-review --sort recency
+```
+
+**Create** the column after checking the board and tag:
+
+``` { .bash .copy }
 dsc board column create myforum 3 Review --tag needs-review --sort recency
 ```
 
@@ -154,11 +210,19 @@ Changes only the fields you name and preserves the rest. Boards treats a column 
 
 Changing a tag binding can change which topic cards the column shows and the tags on its floater cards. The command does not move cards or edit topics.
 
-```bash
+``` { .bash .copy }
 dsc --dry-run board column edit myforum 3 12 --title Review
-dsc board column edit myforum 3 12 --tag needs-review --sort recency
-dsc board column edit myforum 3 12 --clear-tag
 ```
+
+``` { .bash .copy }
+dsc --dry-run board column edit myforum 3 12 --tag needs-review --sort recency
+```
+
+``` { .bash .copy }
+dsc --dry-run board column edit myforum 3 12 --clear-tag
+```
+
+To apply one of these edits, check the planned fields and repeat that command without `--dry-run`.
 
 ## Move a column
 
@@ -168,9 +232,16 @@ dsc board column move <discourse> <board-id> <column-id> <left|right> [--format 
 
 Moves one column one place left or right; Boards has no other way to reorder columns. The plan reads only the side-effect-free board index and shows the column order before and after, and the exact request. Moving the first column left or the last column right is a no-op. Success is reported only after a fresh index read shows the planned order, by column ID.
 
-```bash
+**Preview** the column order:
+
+``` { .bash .copy }
 dsc --dry-run board column move myforum 3 12 left
-dsc board column move myforum 3 12 right
+```
+
+**Move** column 12 one place left:
+
+``` { .bash .copy }
+dsc board column move myforum 3 12 left
 ```
 
 ## Delete a column
@@ -181,8 +252,15 @@ dsc board column delete <discourse> <board-id> <column-id> [--yes] [--format tex
 
 Deletes one column and its cards. Topics behind topic cards are not changed. Review the plan with `--dry-run`, which shows the column order before and after and the exact request, then run again with `--yes`. Success is reported only after a fresh index read shows the column gone and the others in their planned order. `board column rm` is an alias.
 
-```bash
+**Preview** the deletion:
+
+``` { .bash .copy }
 dsc --dry-run board column delete myforum 3 12
+```
+
+**Delete** column 12 on board 3:
+
+``` { .bash .copy }
 dsc board column delete myforum 3 12 --yes
 ```
 
@@ -197,9 +275,19 @@ Archiving retires a board without deleting anything. Discourse makes an archived
 
 Unarchiving restores the original slug. If another board has taken it since, `dsc` refuses and asks for a new one with `--slug`. Both commands plan from the side-effect-free board index, show the exact request, and report success only once a fresh index read shows the new state. Archiving an archived board, or unarchiving an open one, is a no-op. Both need a manage grant on the board.
 
-```bash
+**Preview** archiving the board:
+
+``` { .bash .copy }
 dsc --dry-run board archive myforum 3
+```
+
+**Archive** board 3:
+
+``` { .bash .copy }
 dsc board archive myforum 3
+```
+
+``` { .bash .copy }
 dsc board unarchive myforum 3 --slug roadmap-2027
 ```
 
@@ -211,8 +299,15 @@ dsc board delete <discourse> <board-id> [--yes] [--format text|json|yaml] [--dry
 
 Deletes a board with every column and card on it. Topics behind topic cards are not changed. The plan reads only the side-effect-free board index, so `--dry-run` changes nothing, and it names the board, its slug and its columns. A real run needs `--yes`, and success is reported only once a fresh index read no longer lists the board. Discourse cannot delete an archived board, so unarchive it first. `board rm` is an alias.
 
-```bash
+**Preview** the deletion:
+
+``` { .bash .copy }
 dsc --dry-run board delete myforum 3
+```
+
+**Delete** board 3 after checking its identity:
+
+``` { .bash .copy }
 dsc board delete myforum 3 --yes
 ```
 
@@ -224,8 +319,11 @@ dsc board show <discourse> <board-id> [--format text|json|yaml]
 
 Prints the board's metadata followed by every column and its cards. A topic card shows the referenced topic's title and `topic_id`; a floater card shows its own title and notes (floater cards have no topic behind them). Fetching this detail invokes Discourse's normal board backfill and view-history behavior described above.
 
-```bash
+``` { .bash .copy }
 dsc board show myforum 3
+```
+
+``` { .bash .copy }
 dsc board show myforum 3 --format yaml
 ```
 
@@ -241,8 +339,11 @@ Lists who can view, edit and manage a board, by group name and username: the adm
 
 Changing an existing board's access list stays in the Discourse UI for now. Each change replaces the whole list, and Discourse cannot report the current list without side effects, so `dsc` could not show a complete plan for an edit under `--dry-run`.
 
-```bash
+``` { .bash .copy }
 dsc board acl show myforum 3
+```
+
+``` { .bash .copy }
 dsc board acl show myforum 3 --format yaml
 ```
 
@@ -258,9 +359,15 @@ By default `board verify` only reads the side-effect-free board index, the categ
 
 The API user must be staff, because Discourse places cards regardless of who can see a topic. Topic lists are built for the API user, so a topic that user has muted, or one in a category or tag they have muted, is not listed; verify with an API user that mutes nothing, such as `system`.
 
-```bash
+``` { .bash .copy }
 dsc board verify myforum 3
+```
+
+``` { .bash .copy }
 dsc board verify myforum 3 --sync
+```
+
+``` { .bash .copy }
 dsc board verify myforum 3 --sync --format json
 ```
 
@@ -274,15 +381,21 @@ Writes a stable snapshot of the entire board visible to the configured API user 
 
 Refuses to overwrite an existing file unless `--force` is given.
 
-```bash
+``` { .bash .copy }
 dsc board pull myforum 3 roadmap.yaml
+```
+
+``` { .bash .copy }
 dsc board pull myforum 3 roadmap.json
+```
+
+``` { .bash .copy }
 dsc board pull myforum 3 roadmap.yaml --force
 ```
 
 ### File schema (version 1)
 
-```yaml
+``` { .yaml .copy }
 version: 1
 board_id: 3
 board_name: Roadmap

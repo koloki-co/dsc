@@ -17,9 +17,9 @@ that API is undocumented in the official API docs and was invisible to
 (Discourse 2026.9.0, commit `dd4cc4f4cc`) captured the full request/response
 shape; this spec records it so implementation does not need to re-derive it.
 
-## Current state (as of 2026-12-11)
+## Released commands
 
-On `main`: `dsc board list`, `show` and `pull` (Phase 1), offline `board templates` and create-only `board scaffold` (Phase 2), and `board column create` and `edit` (R96). On branch `feat/boards-first-class`: `board create` from a definition file, `board edit`, `board archive` and `unarchive`, `board delete`, `board column move` and `delete`, `board acl show` and `board verify`. See [docs/board.md](../../docs/board.md) for each command's contract. Every write plans from the side-effect-free index and verifies its result there. The detail GET used by `show`, `pull`, `acl show` and `verify --sync` invokes Discourse's own topic-card backfill and board-view history writes.
+`dsc board list`, `show` and `pull` shipped in 0.19.0, followed by offline `board templates` and create-only `board scaffold` in 0.25.0. Version 0.27.0 added creation from a file, editing, archive and unarchive, deletion, column management, `acl show` and `verify`. See the [command reference](../../docs/board.md) and [R96 acceptance checks](board-setup.md#acceptance). Every write plans from the side-effect-free index and verifies its result there. The detail GET used by `show`, `pull`, `acl show` and `verify --sync` invokes Discourse's own topic-card backfill and board-view history writes.
 
 ## API facts (source-checked 2026-12-11)
 

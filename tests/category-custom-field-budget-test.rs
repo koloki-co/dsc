@@ -4,8 +4,8 @@
 
 //! R91/R92 request-budget tests: single-category `show`, `get`, `set` and `diff`
 //! resolve the requested category from one `/categories.json` listing, then
-//! read `/c/:id/show.json` only for that category (and only when custom
-//! fields are needed). A regression to "enrich every category first" fails
+//! read `/c/:id/show.json` only for that category (and only for custom
+//! fields or missing permissions). A regression to "enrich every category first" fails
 //! here because the mock forum carries several categories.
 
 use std::io::{BufRead, BufReader, Write};
@@ -15,12 +15,13 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
-/// Three categories: `Docs` (4), `Archive` (5) and a second `Archive` (6)
-/// nested under Docs, so the name `Archive` is ambiguous but slugs are not.
+/// Two Archive categories give an ambiguous name but distinct slugs.
+/// The viewer cannot inspect permissions for Private.
 const CATEGORIES: &[(u64, &str, &str, Option<u64>)] = &[
     (4, "Docs", "docs", None),
     (5, "Archive", "archive", None),
     (6, "Archive", "docs-archive", Some(4)),
+    (7, "Private", "private", None),
 ];
 
 fn category_json(id: u64, name: &str, slug: &str, parent: Option<u64>, full: bool) -> String {
@@ -32,8 +33,13 @@ fn category_json(id: u64, name: &str, slug: &str, parent: Option<u64>, full: boo
     } else {
         String::new()
     };
+    let permissions = if (full && id != 7) || id == 4 {
+        r#","group_permissions":[{"group_name":"staff","permission_type":1}]"#
+    } else {
+        ""
+    };
     format!(
-        r#"{{"id":{id},"name":"{name}","slug":"{slug}","parent_category_id":{parent},"color":"0088CC","text_color":"FFFFFF","position":{id},"description":"d","read_restricted":false,"permission":1,"topic_template":"","allowed_tags":[],"allowed_tag_groups":[]{custom_fields}}}"#
+        r#"{{"id":{id},"name":"{name}","slug":"{slug}","parent_category_id":{parent},"color":"0088CC","text_color":"FFFFFF","position":{id},"description":"d","read_restricted":false,"permission":1,"topic_template":"","allowed_tags":[],"allowed_tag_groups":[]{custom_fields}{permissions}}}"#
     )
 }
 
@@ -193,7 +199,83 @@ fn show_by_id_reads_only_the_selected_category() {
         "custom fields should come from /c/5/show.json: {output}"
     );
     assert_eq!(mock.list_reads(), 1);
+    assert!(output.contains("\"staff\": \"full\""), "{output}");
     assert_eq!(mock.show_reads(), vec!["GET /c/5/show.json".to_string()]);
+}
+
+#[test]
+fn invalid_category_grants_cannot_be_exported_as_full_access() {
+    for grants in [
+        r#"[{"group_name":"staff","permission_type":4}]"#,
+        r#"[{"permission_type":1}]"#,
+        r#"[{"group_name":"staff","permission_type":1},{"group_name":"staff","permission_type":2}]"#,
+    ] {
+        let body = format!(r#"{{"name":"Docs","group_permissions":{grants}}}"#);
+        assert!(serde_json::from_str::<dsc::api::CategoryDefinition>(&body).is_err());
+    }
+}
+
+#[test]
+fn hidden_permissions_block_a_comparison_before_writes() {
+    let mock = start_mock();
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("defs.yaml");
+    std::fs::write(
+        &file,
+        "version: 2\ncategories:\n  - {id: 7, name: Private, permissions: {everyone: full}}\n",
+    )
+    .unwrap();
+    for args in [
+        &["category", "get", "mock", "7", "permissions"][..],
+        &["category", "def", "push", "mock", file.to_str().unwrap()],
+    ] {
+        let (out, ok) = mock.run(args);
+        assert!(!ok && out.contains("permissions are unavailable"), "{out}");
+        assert_eq!(mock.writes(), 0);
+    }
+}
+
+#[test]
+fn permissions_use_the_listing_or_one_selected_detail_read() {
+    for id in ["4", "5"] {
+        let mock = start_mock();
+        let (out, ok) = mock.run(&["category", "get", "mock", id, "permissions", "-f", "json"]);
+        assert!(ok && out.contains("\"staff\": \"full\""), "{out}");
+        assert_eq!(mock.list_reads(), 1);
+        assert_eq!(mock.show_reads().len(), usize::from(id == "5"));
+    }
+}
+
+#[test]
+fn def_push_compares_permissions_and_custom_fields_with_one_detail_read_per_target() {
+    let mock = start_mock();
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("defs.yaml");
+    std::fs::write(
+        &file,
+        r#"version: 2
+categories:
+  - {id: 4, name: Docs, permissions: {staff: full}}
+  - {id: 5, name: Archive, permissions: {staff: full}}
+  - {id: 6, name: Archive, permissions: {staff: full}, custom_fields: {docs_index_id: "600"}}
+"#,
+    )
+    .unwrap();
+    let (out, ok) = mock.run(&[
+        "-n",
+        "category",
+        "def",
+        "push",
+        "mock",
+        file.to_str().unwrap(),
+    ]);
+    assert!(ok && !out.contains("permissions"), "{out}");
+    assert_eq!(mock.list_reads(), 1);
+    assert_eq!(
+        mock.show_reads(),
+        ["GET /c/5/show.json", "GET /c/6/show.json"]
+    );
+    assert_eq!(mock.writes(), 0);
 }
 
 #[test]

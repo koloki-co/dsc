@@ -4,13 +4,13 @@ Spec for reassigning the visible author of a topic's post(s) to a different user
 
 ## Motivation
 
-`dsc topic new` always creates a topic under the API-authenticated user. When the content actually belongs to someone else - a staff member's document, a migrated post, ghost-written material - there's currently no `dsc` command to fix authorship afterward. The only workaround today is the Discourse Admin UI: open the topic, click the wrench icon in the timeline, choose "Change owner," pick the user, and repeat per topic. That's fine for one-off, low-volume corrections (as it was here, five topics) but doesn't scale, isn't scriptable, and can't be batched across a fleet.
+`dsc topic new` creates a topic under the API user. Operators importing a staff member's work need to assign the post to the author and check the selected posts before writing.
 
-## Current state (as of 2026-08-23)
+## Current state
 
-Neither `dsc topic` nor `dsc post` has an ownership-change subcommand. `dsc post info` (R44) can resolve a post ID to metadata but is read-only and explicitly does not return author data.
+Both commands shipped in 0.16.0. The [preview tests](../../tests/dry-run-plan-fidelity-test.rs) check the canonical username, exact post IDs and refusal paths. After 0.29.1, a default reassignment requires exactly one post numbered 1. The old fallback could select a reply in a partial response. Topic and category commands that read or replace the opening post share the same check.
 
-## Proposed CLI surface
+## CLI surface
 
 ```text
 dsc topic change-owner <DISCOURSE> <TOPIC_ID> <USERNAME> [--post <POST_ID>]...
@@ -41,13 +41,13 @@ Verified against ACCM on 25 August 2026 using `dsc 0.15.0` and Discourse `2026.8
 - [x] `--post <POST_ID>` repeatable flag for reassigning specific non-OP posts.
 - [x] `dsc post change-owner <discourse> <post_id> <username>` alias for the single-post case, mirroring the `topic`/`post` split used elsewhere (e.g. `topic pull --full` vs `post pull`).
 
-### Phase 3 - nice to have
+### Deferred until requested
 
-- [ ] Bulk mode: accept a file of `topic_id,username` pairs for batch reassignment after a large content migration.
+Bulk input of `topic_id,username` pairs would need a migration use case and a separate plan for partial failures.
 
 ## Backward compatibility
 
-New subcommand; nothing existing changes.
+Explicit `--post` selection still checks topic membership separately, even when the opening post is unavailable.
 
 ## Out of scope
 

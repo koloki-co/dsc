@@ -1,18 +1,18 @@
 # `dsc topic move` - move a topic between categories
 
-Spec for moving one existing topic to a different category without recreating it. Goal: preserve the topic ID, posts, replies, revisions and links while making a reviewable category change. Driver: the private finance archive is consolidating entity-information threads into one restricted Business category. `dsc 0.24.0` can create, pull, push, rename and tag topics, but cannot move an existing topic to a category. Recreating the topic would break its identity and lose replies and revision history, so the operator must currently use the Discourse UI.
+[`dsc topic move`](../../docs/topic.md#dsc-topic-move) shipped in 0.25.0. The original driver was moving finance archive threads into one restricted Business category while preserving topic IDs, posts, replies, revisions and links.
 
 ## Motivation
 
 A category change is a normal part of forum reorganisation, especially when a private archive introduces a cross-entity category after years of entity-specific threads. The existing `category pull` and `push` commands are content-copying workflows, not safe ways to relocate one live topic. They create a replacement topic rather than retaining the original topic ID and history. A direct API call is possible, but bypasses `dsc`'s dry-run, validation and verification conventions.
 
-## Current state (as of 2026-11-19)
+## Original state (2026-11-19)
 
 `dsc 0.24.0` has no command that changes a topic's category. `dsc post move` moves a post into another topic, which is a different operation. `dsc topic title` and `dsc topic tags` already use `PUT /t/{id}.json` for topic metadata, but neither accepts a destination category.
 
-Discourse core's `TopicsController#update` accepts `category_id`. It validates the change through `TopicCategoryChangeValidator` and applies it through `PostRevisor`, rather than recreating the topic. This was inspected in the upstream Discourse source on 2026-11-19. No live category-move request has been sent for this spec, so the endpoint contract and response shape need live verification before release.
+Discourse core's `TopicsController#update` accepts `category_id`. It validates the change through `TopicCategoryChangeValidator` and applies it through `PostRevisor`. Source review and mock tests cover this contract. Verification of the response, revision and bump behaviour on a non-production forum remains open.
 
-## Proposed CLI surface
+## CLI surface
 
 ```text
 dsc topic move <DISCOURSE> <TOPIC_ID> <CATEGORY> [--format text|json|yaml]

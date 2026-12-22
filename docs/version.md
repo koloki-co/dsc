@@ -10,10 +10,19 @@ With a forum name, prints that forum's **live Discourse version and git commit**
 
 `--all` checks every configured forum. `--tags` checks forums matching any comma-separated tag. Text fleet output is an aligned `Forum` / `Version` / `Commit / error` table; JSON/YAML preserve configuration order. An unavailable or unconfigured forum is retained as an error row; other forums still complete, and the command exits non-zero after printing the complete result.
 
-```bash
-dsc version                # → 0.10.20  (dsc itself)
-dsc version accm           # → accm: Discourse 2026.6.0-latest (70aacf7…)
+``` { .bash .copy }
+dsc version                # installed CLI version
+```
+
+``` { .bash .copy }
+dsc version myforum        # live Discourse version and commit
+```
+
+``` { .bash .copy }
 dsc version --all
+```
+
+``` { .bash .copy }
 dsc version --tags production --format json
 ```
 

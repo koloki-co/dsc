@@ -6,7 +6,7 @@ Spec for checksum-driven file transfer between the operator's machine and config
 
 The fallback updater lives at `scripts/update.sh` in the administrative workspace and is installed as `/var/discourse/scripts/update.sh` on each managed host. It was deployed to all 16 hosts on 2026-08-26, then changed again on 2026-08-27 after a real update showed that plain `docker image prune` did not remove old, still-tagged `discourse/base` images. Today the operator must generate a host inventory with `dsc list --format json`, combine it with `jq`, `scp`, `ssh`, `sudo install`, timestamped backups, remote `bash -n`, and SHA-256 comparisons, then manually reconcile partial failures. The individual tools work, but the composition repeats fleet selection and SSH policy already owned by `dsc` and is easy to get subtly wrong.
 
-## Current state (as of 2026-08-27)
+## Original workflow (2026-08-27)
 
 `dsc` has no generic `file`, `copy`, `scp`, `ssh`, or `exec` command. `dsc update all` has SSH reachability and fleet fan-out machinery, but it performs a complete OS/Discourse update and cannot safely be repurposed for file deployment. `dsc app env set` demonstrates backup, atomic replacement, re-read verification, dry-run planning, and rebuild-lock checks for one constrained section of `app.yml`, but it is not a regular-file transfer primitive: it does not provide binary streaming or no-follow filesystem operations.
 
@@ -26,12 +26,14 @@ The fleet inventory currently comes from the secret-safe public representation r
 dsc list --format json | jq -r '.[] | select(.ssh_host != null and .ssh_host != "") | [.name, .ssh_host] | @tsv'
 ```
 
-## Proposed CLI surface
+## CLI surface
+
+Single-host audit and push shipped in 0.17.0. Fleet operations and pull shipped in 0.18.0. [Regression tests](../../tests/file-transfer-test.rs) cover R109 to R112 on `main` after 0.29.1. See the [command reference](../../docs/file.md) for migration notes.
 
 ```text
-dsc file audit <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [--parallel[=<N>]] [--format text|json|yaml]
-dsc file push  <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [--owner <OWNER>] [--group <GROUP>] [--mode <MODE>] [--no-backup] [--sudo] [--parallel[=<N>]] [--yes]
-dsc file pull  <DISCOURSE|all> <REMOTE_PATH> <LOCAL_PATH> [--tags <TAGS>] [--parallel[=<N>]] [--overwrite]
+dsc file audit <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [-p] [-m <N>] [--format text|json|yaml]
+dsc file push  <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [--owner <OWNER>] [--group <GROUP>] [--mode <MODE>] [--no-backup] [--sudo] [-p] [-m <N>] [--yes] [--format text|json|yaml]
+dsc file pull  <DISCOURSE|all> <REMOTE_PATH> <LOCAL_PATH> [--tags <TAGS>] [-p] [-m <N>] [--overwrite] [--format text|json|yaml]
 ```
 
 The target is the first positional argument so a fleet mutation is visually prominent: `dsc file push all ...`, not a trailing `--all` that is easy to overlook. Final selector behaviour must align with R48's shared fleet selector rather than introducing another interpretation of `all` or `--tags`. An explicitly empty tag selector must fail rather than matching the fleet.
@@ -39,21 +41,21 @@ The target is the first positional argument so a fleet mutation is visually prom
 ### `file audit`
 
 - Read-only. Compare the local SHA-256 and size with the remote regular file on each selected host without transferring remote contents.
-- Report `same`, `different`, `missing`, or `failed` per forum. Text, JSON, and YAML include the forum name, paths, checksums where available, sizes, and status.
+- Report `same`, `different`, `missing`, `symlink` or `failed` per forum. In 0.29.1, `present` covers both matching and differing checksums (R112). JSON and YAML include both paths and sizes. Text omits the local path and remote size.
 - Continue across fleet failures, print a complete summary, and exit non-zero if any target failed. A missing or different file is a successful audit result, not a transport failure.
 - Do not print file contents. This keeps fleet parity checks useful for files that may contain sensitive configuration.
 
 ### `file push`
 
 - Require a regular local file and an absolute remote destination. Directories, recursive transfer, globs, devices, sockets, and standard input are out of scope.
-- Resolve and print the complete target list under `--dry-run`, along with local checksum and size, destination, whether the remote file is missing/same/different, requested ownership and mode, privilege escalation, and backup path. Dry-run performs read-only remote inspection but no upload, backup, chmod/chown, or replacement.
-- Treat a matching remote checksum as an idempotent no-op.
+- Resolve and print the complete target list under `--dry-run`, including destination, resolved ownership and mode, privilege escalation and backup policy. Dry-run performs the same read-only inspection as apply.
+- Skip a replacement only when both contents and requested metadata match.
 - Upload to a uniquely named temporary regular file in the destination directory, verify its SHA-256, optionally preserve the existing destination with a UTC timestamp, then atomically rename the staged file over the destination on the same filesystem. Remove the staged file after any failure where possible.
 - Refuse an existing symlink destination. Do not follow it, even with `--yes`.
 - Use the configured SSH account by default. Require explicit `--sudo` before invoking non-interactive `sudo -n`; `--owner root` or another privileged ownership request must not silently imply escalation.
-- Apply `--owner`, `--group`, and octal `--mode` to the staged file before replacement. Without those flags, preserve an existing destination's metadata; for a new destination, use a conservative regular-file mode subject to the remote account's umask.
-- `--backup` is off by default per the spec's earlier draft but is now the settled default: a timestamped sibling backup is taken automatically whenever the destination already exists, and `--no-backup` opts out explicitly. Decided 2026-08-29 - "safe as houses" beats symmetry with `app env set`. The dry-run plan always shows the resolved backup path or "(new file, no backup)".
-- Require normal mutating confirmation for one host and explicit `--yes` for non-interactive use. A fleet push always requires `--yes` after a reviewed dry-run.
+- R111: apply and verify owner, group and octal mode on the staged file. Preserve unspecified attributes from the existing file. New files default to `0600`. Require explicit mode for a replacement that would inherit setuid or setgid bits. Matching contents with different permissions still require replacement.
+- Back up an existing destination by default. `--no-backup` opts out. The plan shows the backup policy.
+- A named single-host push needs no confirmation. A fleet selector requires `--yes` even with one match (R110). In 0.29.1 this check was based on the number of matches.
 - Use the shared bounded fleet executor. Continue across host failures, report every outcome, and exit non-zero for a partial result. Do not attempt fleet-wide rollback: retained per-host backups and checksums are the reconciliation evidence.
 
 Example:
@@ -66,8 +68,10 @@ dsc file push all scripts/update.sh /var/discourse/scripts/update.sh --owner roo
 ### `file pull`
 
 - Require an absolute remote regular-file path. Refuse symlinks and non-regular files.
-- For one forum, treat `LOCAL_PATH` as the exact destination file.
+- For one explicitly named forum, treat `LOCAL_PATH` as the exact destination file.
 - For `all` or a tag-selected fleet, require `LOCAL_PATH` to be a destination directory and write one flat file per forum. Name each file `<discourse>--<remote-basename>`; the double hyphen visibly separates the configured forum name from the original filename while avoiding an unexplained nested directory hierarchy.
+
+R110 changes the one-match behaviour for scripts using `all`. The selector determines the destination type. Reject zero matches, duplicate filenames and names that could escape the destination directory.
 
 Example fleet result:
 
@@ -77,7 +81,7 @@ output/yorkmusic--update.sh
 ```
 
 - Refuse collisions and existing files by default. `--overwrite` permits atomic replacement of an existing local regular file but never a symlink.
-- Stream each remote file to a same-directory local temporary file, verify the transmitted checksum, set a conservative local mode, then rename atomically.
+- Capture at most 64 MiB per remote file, verify the transmitted checksum, then write atomically through a same-directory temporary file.
 - Do not write remote file contents to stdout. Text output prints stable local paths; JSON/YAML report forum, remote path, local path, checksum, size, and status.
 
 ## Phases
@@ -89,7 +93,7 @@ output/yorkmusic--update.sh
 - [x] Add bounded binary stdin/stdout streaming suitable for transfers, with diagnostics that never include transferred bytes. `run_ssh_capture` (binary stdout, bounded) and `run_ssh_pipe` (stdin pipe, bounded stdout) are in `commands::ssh`, using `Read::take` so the byte cap bounds RSS.
 - [x] Define host identity policy before deployment. Decided below: `dsc file` inherits the existing `accept-new` default and `DSC_SSH_STRICT_HOST_KEY_CHECKING` override rather than adding a second identity surface; the dry-run visibility this implies is Phase 1 work, once `file push --dry-run` exists.
 - [x] Establish isolated SSH/process fixtures. `tests/fixtures/fake-ssh` is a local stand-in that a test resolves in place of the real `ssh` binary (by symlinking it as `ssh` into a scratch directory prepended to `PATH`); rather than pattern-matching canned responses, it really executes the received remote command via `sh -c` against a local scratch directory standing in for the remote filesystem (stripping a leading `sudo -n` there is no privilege escalation in a test sandbox), so it exercises dsc's real argument construction, stdin/stdout/stderr handling, and exit-status propagation. See `commands::ssh::fixture_tests` in `src/commands/ssh.rs`.
-- [x] Define a remote no-follow replacement protocol. Implemented as `commands::ssh::build_replace_script`, matching the decision below exactly (symlink refusal, same-directory `mktemp` staging, staged-file ownership/mode, optional timestamped backup, atomic `mv -f`, single shell invocation), and verified end-to-end against the fake-ssh fixture in `commands::ssh::fixture_tests` (missing/existing destination, symlink refusal, backup, mode). Not yet wired into a CLI command - that's Phase 1's `file push`.
+- [x] Define the remote replacement protocol. `file push` uses `commands::ssh::build_replace_script`. Fake SSH fixtures cover missing and existing destinations, symlink refusal, backup and mode.
 
 #### Host identity policy
 
@@ -99,74 +103,62 @@ The current `StrictHostKeyChecking=accept-new` default (set in `commands::ssh::s
 
 1. `dsc file` inherits the global `DSC_SSH_STRICT_HOST_KEY_CHECKING` env var and the `accept-new` default, matching every other SSH command. A host that has never been contacted will have its key accepted and recorded; a host whose key has **changed** will be rejected.
 2. `dsc file push --dry-run` reports the host-key checking mode in its plan output so the operator sees the identity posture before mutation. (Implemented 2026-08-29.)
-3. Operators who need strict pre-existing-key verification for a fleet push set `DSC_SSH_STRICT_HOST_KEY_CHECKING=yes` (or `no` to refuse even new keys) in their environment or `DSC_SSH_OPTIONS`. This is already the established mechanism and does not need a per-command flag.
+3. Operators requiring pre-existing verified keys set `DSC_SSH_STRICT_HOST_KEY_CHECKING=yes`. The value `no` weakens verification.
 4. The spec does **not** add a `--known-hosts` flag or a separate trust store. SSH's own `known_hosts` is the identity database, and `dsc` does not override it.
 
 This keeps `dsc file` on the same trust model as `dsc update` and `dsc app env`, avoiding a second identity surface that would drift. The dry-run visibility is the one addition.
 
 #### Isolated SSH/process fixtures
 
-The existing test suite uses local TCP mock servers (see `tests/request-budget-test.rs` and `tests/dry-run-mutations-test.rs`) but has no SSH fixture. SSH cannot be meaningfully mocked at the TCP level because the process spawn, argument construction, and stdin/stdout piping are the behaviours under test.
-
-**Decision: use a local fake `ssh` binary in `tests/`.** Concretely:
-
-1. A test helper compiles a tiny Rust binary (or shell script) that pretends to be `ssh`, accepts a command string on its argv, and produces deterministic stdout/stderr/exit based on the command content. The test sets `PATH` so `ssh` resolves to this fake.
-2. The fake recognises a small protocol: commands containing `sha256sum` return a fixed checksum; commands containing `test -L` return symlink-or-not; commands containing `stat` return file metadata; commands that read stdin consume it and echo a checksum; commands containing a magic string like `FAIL_ME` return exit 1 with a diagnostic.
-3. Tests cover: missing remote file, matching checksum, differing checksum, symlink destination, oversized stdout (cap enforcement), interrupted stdin pipe (write failure), sudo refusal, and successful atomic replacement.
-4. This does not require a real SSH server, network, or root privileges. It tests `dsc`'s argument construction, cap enforcement, error handling, and protocol logic - not SSH itself.
-
-This approach follows the existing test philosophy (mock the remote, test the client) and can be added incrementally as `file audit` and `file push` are implemented.
+The [fake SSH fixture](../../tests/fixtures/fake-ssh) executes the remote shell command locally, stripping the `sudo -n` prefix. Use temporary paths for every file, including absolute remote paths. This exercises argument construction, pipes, checksums and replacement without a network or root privileges. The fixture cannot verify real SSH authentication or sudo policy.
 
 #### Remote no-follow replacement protocol
 
-The core safety problem: `dsc file push` must replace a remote file atomically without following symlinks, and must not leave a stale staged file after a failure. The existing `app env` write path (`src/commands/app.rs:write_app_env`) uses `mktemp` + `chmod --reference` + `mv`, which follows symlinks in the reference and has a TOCTOU window between `test -L` and `mv`.
+`dsc file push` stages beside the destination, rejects symlinks and removes its staged file on failure. The private `app.yml` writer has a separate owner-only permissions policy.
 
 **Decision: use a single remote script that checks and replaces in one shell invocation.** The protocol:
 
-1. **Inspect** (for audit/dry-run): `stat -c '%F %s %Y' {path}` and `sha256sum {path}`. The `%F` field distinguishes regular file from symlink from missing; `stat` does not follow symlinks by default on Linux when given the path directly (it stats the link itself). For a regular file, `sha256sum` reads the target.
+1. **Inspect:** check `test -L` and `test -f`, then read the checksum, size, ownership and mode with `sha256sum` and `stat`. Refuse non-regular targets for push.
 2. **Stage and replace** (for push): one remote command that:
    a. `test -L {path} && exit 2` - refuse symlink destination, no follow.
    b. `tmp=$(mktemp {dir}/.dsc-file.XXXXXX)` - create staged file in the destination directory (same filesystem).
    c. Read uploaded bytes from stdin into `$tmp` (via `base64 -d` or `cat > "$tmp"`).
    d. `sha256sum "$tmp"` - verify the staged checksum matches the local checksum.
    e. If `--owner`/`--group`/`--mode` are set, apply `chmod`/`chown` to `$tmp` only (never to the destination or via `--reference`).
-   f. If `--backup` and `{path}` exists: `cp -a {path} {path}.dsc-$(date -u +%Y%m%dT%H%M%SZ).bak`.
-   g. `mv -f "$tmp" {path}` - atomic rename on the same filesystem.
+   f. If an existing file was found and `--no-backup` was omitted, back it up with `cp -a {path} {path}.dsc-$(date -u +%Y%m%dT%H%M%SZ).bak`.
+   g. `mv -fT "$tmp" {path}` - atomic rename on the same filesystem, refusing a directory target.
    h. On any failure in steps b-g: `rm -f "$tmp" 2>/dev/null; exit 1`.
 3. The whole script runs as one `sudo -n sh -c '...'` invocation when `--sudo` is set, or as the SSH user otherwise. The shell's `set -eu` ensures any failure aborts before the `mv`.
-4. The symlink check (step a) and the replacement (step g) run in the same shell process, closing the TOCTOU window. A symlink planted between the check and the `mv` would still not be followed because `mv -f` replaces the destination path itself rather than writing through it.
-
-This protocol is deliberately a single remote invocation: no multi-round-trip race, no `--reference` that follows links, and the staged file is cleaned up by the same shell that created it.
+4. The symlink check and rename remain separate filesystem operations. A single shell invocation cannot prevent concurrent changes. Use a trusted directory and a file destination.
 
 ### Phase 1 - safe audit and single-host push
 
-- [ ] Add `file audit` for one forum and `file push` for one forum, after Phase 0 is complete.
-- [ ] Reuse the Phase 0 SSH transport, shell quoting, dry-run, and structured-output conventions.
-- [ ] Implement checksum comparison, same-directory staging, symlink refusal, optional non-interactive sudo, backup, metadata handling, atomic replacement, and post-write verification.
-- [ ] Require a timestamped backup whenever replacing an existing destination in Phase 1. A later phase may add an explicit opt-out only after field use demonstrates it is safe and useful.
-- [ ] Cover missing, matching, differing, permission-denied, symlink, interrupted-transfer, checksum-mismatch, and failed-replacement cases with isolated SSH/process fixtures.
+- [x] Add `file audit` and `file push` using the shared SSH transport and quoting. Preview a push with `--dry-run`.
+- [x] Compare checksums, stage in the destination directory, refuse symlinks, support explicit sudo and metadata options, verify the staged checksum and replace atomically. Run `file audit` for an independent post-write check.
+- [x] Back up replaced files by default. The pilot uncovered a skipped backup, fixed in `0a7afec`.
+- [~] Fixtures cover staging, replacement, symlinks and checksum mismatch. Check permission denial and interrupted transfers explicitly before claiming full failure coverage.
 
 ### Phase 2 - fleet push and audit
 
-- [x] Add `all`, `--tags`, and bounded `--parallel` through the shared R48 selector and fleet executor. Serial by default; `-p` (default 3 workers, `-m` override, ceiling 32) for both audit and push.
-- [x] Require a complete dry-run target plan and `--yes` for fleet push. The dry-run plan prints every target with a best-effort per-forum state read (degrading to `unknown` on inspection failure so `-n` never hard-fails against an unreachable host) plus the effective host-key checking mode.
-- [x] Return structured per-forum outcomes, continue after individual failures, and exit non-zero on partial failure. JSON/YAML emit one row per forum including failures; failures are also printed to stderr as they complete.
-- [ ] Verify the real driver by auditing, piloting, and then deploying the fallback updater across authorised managed hosts, retaining redacted output and checksums but no host credentials. (Blocked on operator-run deployment window.)
+- [x] Add `all`, `--tags` and bounded `--parallel`. Serial by default. `-p` defaults to eight workers for audit and pull, three for push. `-m` overrides the default up to 32.
+- [x] The push plan reports the host-key policy and each target's state, including inspection failures. R110 requires confirmation for all fleet writes.
+- [x] R109: `file push` previews and results honour JSON and YAML. Unlike 0.29.1, stdout contains one document in configuration order even on partial failure. A failed live transfer returns a non-zero exit status after printing.
+- [x] The [September 2026 pilot](https://github.com/koloki-co/dsc/commit/907594f) deployed the fallback updater to three internal hosts. All three subsequent checksum audits and script checks passed.
 
 ### Phase 3 - pull
 
 - [x] Add single-forum pull with atomic local writes and checksum verification. `commands::ssh::build_fetch_script` is one remote invocation that refuses a symlink or non-regular source, writes the source's SHA-256 to stderr, then streams its bytes to stdout; `dsc file pull` verifies the transferred bytes against that checksum before writing the destination atomically via the existing `utils::atomic_write` (same-directory staging, symlink refusal, no clobber without `--overwrite`).
-- [x] Add fleet pull using flat `<discourse>--<remote-basename>` filenames. A fleet pull (`all`/`--tags`) requires `LOCAL_PATH` to already be a directory and rejects a remote basename that would be empty or a traversal segment (`.`/`..`); every forum's destination is validated before any forum is fetched, so one collision aborts the whole pull before the others are touched.
+- [x] All fleet pulls use flat `<discourse>--<remote-basename>` filenames in an existing directory. Preflight checks every destination before fetching files.
 - [x] Add collision, overwrite, local symlink, partial-failure, and filename-sanitisation tests. Covered in `commands::ssh`'s fixture tests (symlink/missing/non-regular remote source, checksum-on-stderr) and `commands::file`'s own tests (local collision refusal and its `--overwrite`-specific hint, `--overwrite` replacement, local symlink-destination refusal, fleet filename naming, one forum failing without affecting another's write, and `remote_basename` rejecting traversal/empty segments).
 
 ## Backward compatibility
 
-This is a new command surface and changes no existing command. It must reuse the configured `ssh_host` and established SSH option handling. The positional `all` selector is proposed before v1.0, but its final spelling must follow R48's fleet-selector decision so `dsc file` does not create a new compatibility exception.
+Keep the positional `all` selector, configured `ssh_host` and shared SSH options. Call out changes to one-match fleet selection, output formats, audit statuses and metadata handling in release notes for operators with scripts.
 
 ## Security and safety
 
 - The feature operates only against hosts explicitly selected from `dsc.toml`; it does not accept an ad hoc hostname.
-- File transfers require established host-key verification by default. A first-use or changed-key override, if retained, must be explicit in the command invocation and visible in dry-run output.
+- File transfers inherit the shared `accept-new` policy. Push plans display the effective host-key checking mode. See [host identity policy](#host-identity-policy).
 - Fleet dry-run must enumerate resolved targets before mutation.
 - Remote and local paths are data, not interpolated shell fragments. Quote every generated command argument with the existing single-pass shell-quoting helper.
 - Never print transferred contents. Checksums, sizes, paths, metadata, and status are sufficient operational evidence.

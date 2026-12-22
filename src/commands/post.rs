@@ -54,6 +54,7 @@ pub fn post_edit(
     let client = DiscourseClient::new(discourse)?;
 
     let raw = read_body(local_path)?;
+    super::topic::editable_post_parts(&raw)?;
     if raw.trim().is_empty() {
         return Err(anyhow!("post body is empty"));
     }

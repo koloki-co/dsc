@@ -10,7 +10,7 @@ dsc permalink list <discourse> [--filter <text>] [--format text|json|yaml]
 
 Lists permalinks, newest first. Discourse returns at most 100 rows and has no pagination, so `dsc` prints a note on stderr when the limit is reached. `--filter` is a case-insensitive substring match against both the permalink path and the external URL.
 
-```bash
+``` { .bash .copy }
 dsc permalink list myforum --filter t/old-slug
 ```
 
@@ -36,8 +36,11 @@ Creates a permalink from `<url>`, an old path on the forum. Give exactly one tar
 
 Running `create` again is safe. If the path already redirects to the same target, `dsc` reports it as `Unchanged` and sends nothing. If the path redirects somewhere else, `dsc` refuses and names the `update` command to use instead.
 
-```bash
+``` { .bash .copy }
 dsc permalink create myforum t/old-slug/123 --to-external-url https://example.com/blog/old-slug/
+```
+
+``` { .bash .copy }
 dsc permalink create myforum t/123 --to-external-url https://example.com/blog/old-slug/
 ```
 

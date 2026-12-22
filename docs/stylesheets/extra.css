@@ -4,23 +4,28 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-/*
- * Custom palette overrides matching the dsc logo.
- *
- * The brand orange `#f15c21` is pulled straight from the SVG. Material
- * computes hover/focus shades from `--md-primary-fg-color` automatically,
- * but we set the primary, accent, and a couple of derived shades
- * explicitly so light and dark schemes both feel tonally aligned.
- */
+/* Inter measured 7% wider than Arial on the reference page. Keep lines
+ * stable until the web font arrives, including on Linux. */
+@font-face {
+  font-family: "Inter fallback";
+  src: local("Arial"), local("Liberation Sans");
+  size-adjust: 107%;
+}
 
+body {
+  --md-text-font-family: var(--md-text-font), "Inter fallback", system-ui, sans-serif;
+}
+
+/* Keep the mark orange. Normal-sized text also needs to work on tinted
+ * selection, warning and inline-code backgrounds. */
 :root,
 [data-md-color-scheme="default"] {
-  --md-primary-fg-color: #f15c21;
+  --md-primary-fg-color: #b83e09;
   --md-primary-fg-color--light: #f47e4a;
   --md-primary-fg-color--dark: #c64810;
   --md-primary-bg-color: #ffffff;
   --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
-  --md-accent-fg-color: #f15c21;
+  --md-accent-fg-color: var(--md-primary-fg-color);
   --md-accent-fg-color--transparent: rgba(241, 92, 33, 0.1);
   --md-accent-bg-color: #ffffff;
   --md-accent-bg-color--light: rgba(255, 255, 255, 0.7);
@@ -29,27 +34,15 @@
 [data-md-color-scheme="slate"] {
   /* Slightly lifted accent in dark mode so contrast against the slate
    * background stays comfortable. */
-  --md-primary-fg-color: #f15c21;
+  --md-primary-fg-color: #f47e4a;
   --md-primary-fg-color--light: #f47e4a;
   --md-primary-fg-color--dark: #c64810;
   --md-accent-fg-color: #f47e4a;
+  --md-accent-bg-color: var(--md-default-bg-color);
   --md-accent-fg-color--transparent: rgba(244, 126, 74, 0.15);
 }
 
-/*
- * Logo: roughly 2× the Material default size, and swap the source between
- * light and dark schemes so the bubble silhouette has contrast against
- * whatever surface the header currently shows.
- *
- * - Light scheme: `logo-light.svg` (orange text on black bubble) reads
- *   cleanly against a white header.
- * - Dark scheme: `logo-dark.svg` (orange text on white bubble) reads
- *   cleanly against a slate header.
- *
- * The CSS `content:` override on `<img>` is the documented Material
- * technique for theme-conditional logos — it replaces the rendered
- * image without re-fetching, and works in every modern browser.
- */
+/* Keep the speech bubble distinct from the header in both themes. */
 .md-header__button.md-logo img,
 .md-header__button.md-logo svg {
   height: 2.4rem;
@@ -58,4 +51,210 @@
 
 [data-md-color-scheme="slate"] .md-header__button.md-logo img {
   content: url("../assets/dsc-logo-orange-on-white.svg");
+}
+
+body :is(a, button, [role="button"], pre > code):focus-visible,
+.md-header__option:has(input:focus-visible) label:not([hidden]),
+.md-typeset .tabbed-set:has(input:focus-visible) .tabbed-labels {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: -2px;
+}
+
+.md-typeset :is(p:not(.admonition-title), li) {
+  text-wrap: pretty;
+  max-width: 59ch;
+}
+
+/* The button has its own space, including when the command wraps. */
+.md-typeset .copy pre > code {
+  padding-inline-end: 3rem;
+  min-height: 2.4rem;
+}
+
+.md-typeset pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.md-typeset .md-code__nav {
+  top: .1rem;
+  right: .15rem;
+  padding: 0;
+  background: transparent;
+}
+
+.md-typeset .md-code__button {
+  width: 2.2rem;
+  height: 2.2rem;
+  color: var(--md-code-fg-color);
+  border-radius: .25rem;
+}
+
+.md-typeset .md-code__button:is(:hover, :focus-visible) {
+  color: var(--md-accent-fg-color);
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.md-typeset :is(td, th, .admonition) code {
+  font-size: .64rem;
+}
+
+.md-typeset :is(td, p, li) > code {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Let long field names set the column width where there is room. */
+@media screen and (min-width: 34.01em) {
+  :is(#field-reference, #env-var-reference, #environment-variables, #per-forum-config-keys) + .md-typeset__scrollwrap td:first-child > code {
+    white-space: nowrap;
+  }
+}
+
+/* Show every installer rather than clipping the last tab. */
+.md-typeset .tabbed-labels {
+  flex-wrap: wrap;
+}
+
+.js .md-typeset .tabbed-labels::before {
+  display: none;
+}
+
+.md-typeset .tabbed-labels > label {
+  padding-inline: .6rem;
+  min-height: 2.2rem;
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .tabbed-labels > label:has(a) {
+  padding: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.md-typeset .tabbed-set > input:nth-child(1):checked ~ .tabbed-labels > label:nth-child(1),
+.md-typeset .tabbed-set > input:nth-child(2):checked ~ .tabbed-labels > label:nth-child(2),
+.md-typeset .tabbed-set > input:nth-child(3):checked ~ .tabbed-labels > label:nth-child(3),
+.md-typeset .tabbed-set > input:nth-child(4):checked ~ .tabbed-labels > label:nth-child(4) {
+  border-bottom-color: var(--md-accent-fg-color);
+  color: var(--md-accent-fg-color);
+}
+
+@media screen and (max-width: 34em) {
+  .md-typeset .tabbed-labels::after {
+    display: none;
+  }
+  .md-typeset .tabbed-labels > label {
+    flex: 1 0 50%;
+    text-align: center;
+    white-space: normal;
+  }
+  .md-typeset .tabbed-labels > label > a {
+    padding-inline: .2rem;
+  }
+
+  /* Keep the field, requirement and description together without a
+   * horizontal pan. Retain the table headers for assistive technology. */
+  :is(#field-reference, #env-var-reference, #environment-variables, #per-forum-config-keys, #flags, #ai-modules) + .md-typeset__scrollwrap {
+    .md-typeset__table, table, tbody, tr, td {
+      display: block;
+      width: 100%;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    tr {
+      padding: .65rem;
+    }
+    tr + tr {
+      border-top: 1px solid var(--md-typeset-table-color);
+    }
+    table:not([class]) td {
+      padding: 0;
+      border: 0;
+    }
+    td:first-child {
+      font-weight: 700;
+      margin-bottom: .25rem;
+    }
+  }
+  #field-reference + .md-typeset__scrollwrap td:nth-child(2)::before {
+    content: "Required: ";
+  }
+  :is(#environment-variables, #per-forum-config-keys, #flags) + .md-typeset__scrollwrap td:nth-child(2)::before {
+    content: "Default: ";
+  }
+  #ai-modules + .md-typeset__scrollwrap td:nth-child(2)::before {
+    content: "Module/feature: ";
+  }
+  #ai-modules + .md-typeset__scrollwrap td:nth-child(3)::before {
+    content: "Switched on by: ";
+  }
+}
+
+@media screen and (max-width: 22em) {
+  /* At 320px the destination path and its continuation fit on a single
+   * line once the copy button has a separate row. */
+  .md-typeset .copy pre:has(.md-code__nav) > code {
+    padding: 2.3rem .55rem .6rem;
+  }
+}
+
+@media screen and (max-width: 59.984375em) {
+  /* Put copy feedback over the header, clear of the command just tapped. */
+  .md-dialog {
+    top: .3rem;
+    bottom: auto;
+    pointer-events: none;
+  }
+
+  .md-header label.md-header__button {
+    margin: 0;
+    padding: .6rem;
+  }
+
+  /* Keep the page index in the flow so it never covers command text. */
+  .md-main__inner {
+    display: block;
+    margin-top: 0;
+  }
+  .md-sidebar--secondary:not([hidden]) {
+    position: static;
+    width: auto;
+    margin: .6rem .8rem 0;
+  }
+  .md-sidebar--secondary .md-sidebar__scrollwrap {
+    display: block;
+  }
+  .md-sidebar--secondary .md-sidebar-button__wrapper {
+    text-align: start;
+  }
+  .md-sidebar--secondary .md-sidebar-button {
+    align-items: center;
+    min-height: 2.2rem;
+    color: var(--md-default-fg-color);
+    box-shadow: none;
+  }
+  .md-sidebar--secondary .md-sidebar-button::before {
+    content: "On this page";
+  }
+  .md-sidebar--secondary .md-sidebar__inner {
+    position: static;
+    width: auto;
+    max-height: none;
+    box-shadow: none;
+  }
+  .md-sidebar--secondary .md-nav--secondary > .md-nav__title {
+    display: none;
+  }
+  .md-sidebar--secondary input:not(:checked) ~ .md-sidebar__inner {
+    display: none;
+  }
+  .md-content__inner {
+    padding-top: 0;
+  }
 }

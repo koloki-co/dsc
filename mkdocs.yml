@@ -16,14 +16,13 @@ theme:
   logo: assets/dsc-logo-orange-on-black.svg
   favicon: assets/dsc-logo-orange-on-black.svg
   features:
-    - content.code.copy
+    # Copy is opt-in per example. A preview must never copy a live write.
     - content.code.annotate
     # Drop `navigation.tabs` to move top-level nav from the header tabs
     # into the left sidebar. `navigation.sections` keeps each top-level
     # entry rendered as a bold section heading rather than a collapsed
     # accordion.
     - navigation.sections
-    - navigation.top
     - navigation.footer
     - search.suggest
     - search.highlight
@@ -32,7 +31,7 @@ theme:
   # is the default scheme; clicking the toggle switches to the second
   # and remembers the choice via localStorage. `primary: custom` defers
   # the actual colour values to docs/stylesheets/extra.css so we can
-  # match the logo's #f15c21 exactly.
+  # keep the logo orange and use a higher-contrast shade for text.
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -52,11 +51,15 @@ theme:
 extra_css:
   - stylesheets/extra.css
 
+extra_javascript:
+  - javascripts/navigation.js
+
 nav:
   - Home: index.md
   - Getting started:
       - Configuration: configuration.md
       - Shell completions: completions.md
+      - Man pages: manpages.md
       - Compatibility: compatibility.md
   - Content commands:
       - topic: topic.md
@@ -81,7 +84,10 @@ nav:
       - add: add.md
       - import: import.md
       - open: open.md
+      - version: version.md
       - update: update.md
+      - file: file.md
+      - snapshot: snapshot.md
       - config: config.md
   - Site admin:
       - setting: setting.md
@@ -102,6 +108,7 @@ nav:
       - explorer: explorer.md
   - Provisioning:
       - harden: harden.md
+      - install: install.md
   - Development: development.md
 
 markdown_extensions:
@@ -115,8 +122,9 @@ markdown_extensions:
       permalink: true
   - pymdownx.details
   - pymdownx.highlight:
-      anchor_linenums: true
-      line_spans: __span
+      anchor_linenums: false
+      # Keep line fragments addressable without focusable, unnamed links.
+      line_spans: __codelineno
       pygments_lang_class: true
   - pymdownx.inlinehilite
   - pymdownx.keys

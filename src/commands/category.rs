@@ -134,11 +134,10 @@ pub fn category_pull(
     for topic in topics {
         let topic_detail = client.fetch_topic(topic.id, true)?;
         let raw = topic_detail
-            .post_stream
-            .posts
-            .first()
-            .and_then(|p| p.raw.clone())
-            .unwrap_or_default();
+            .opening_post(topic.id)?
+            .raw
+            .clone()
+            .ok_or_else(|| anyhow!("topic {} has no raw content", topic.id))?;
         let body = match admonition_style {
             Some(style) => convert_discourse_admonitions(&raw, style),
             None => raw,
@@ -277,7 +276,8 @@ pub fn category_push(
         } else {
             raw
         };
-        let (front, body) = strip_frontmatter(&raw);
+        let (front, body) = super::topic::editable_post_parts(&raw)
+            .with_context(|| format!("checking {}", path.display()))?;
         let body = match options.admonition_style {
             Some(style) => convert_mkdocs_admonitions(&body, style),
             None => body,
@@ -307,11 +307,7 @@ pub fn category_push(
                 let detail = client.fetch_topic(id, true)?;
                 let listed_in_category = topic_ids.contains(&id);
                 validate_topic_category(id, detail.category_id, category_id, listed_in_category)?;
-                let post = detail
-                    .post_stream
-                    .posts
-                    .first()
-                    .ok_or_else(|| anyhow!("topic {} has no posts", id))?;
+                let post = detail.opening_post(id)?;
                 let remote = post.raw.as_deref().unwrap_or_default();
                 if remote.trim_end() == body.trim_end() {
                     plan.push(PushAction::Unchanged { path, topic_id: id });

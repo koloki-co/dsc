@@ -2,7 +2,7 @@
 
 Spec for closing and reopening one existing topic. Goal: a guarded, verifiable status change that touches nothing but the `closed` flag. Driver: an operator deprecating documentation topics (R90) - after a no-bump OP notice, a `DEPRECATED:` title prefix and an additive `deprecated` tag, the topics needed closing, and `dsc 0.24.0` had no way to do it.
 
-> **Status: implemented on branch (2026-11-23), pending live verification.**
+> **Status: shipped in 0.25.0.** Live verification of the small-action post, bump and notification behaviour remains open.
 
 ## Motivation
 

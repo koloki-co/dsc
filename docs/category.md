@@ -53,6 +53,8 @@ dsc category push [OPTIONS] <discourse> <category-id-or-slug> <local-path>
 
 Pushes local Markdown files up to the category, updating existing topics and (by default) creating new ones for files with no remote match. Files are matched by `topic_id` front matter first, falling back to slug/title matching.
 
+Keep [full-thread archives](topic.md#-full-read-only-thread-snapshot) outside this directory. An archive's `topic_id` can direct 0.29.1 to replace the opening post with the whole thread.
+
 The push prints a plan with a sigil per file: `~` (update), `+` (create), `=` (unchanged, skipped). Bodies byte-identical to the remote post (ignoring trailing whitespace) are reported `=` and not re-sent.
 
 Flags:
@@ -68,8 +70,11 @@ Flags:
 
 Use `quote-callouts` when the [Quote Callouts](https://meta.discourse.org/t/quote-callouts/350962) theme component is installed and attached to the forum's active theme:
 
-```text
+``` { .bash .copy }
 dsc category push forum 34 forum-export/ --convert-admonitions=quote-callouts
+```
+
+``` { .bash .copy }
 dsc category pull forum 34 forum-export/ --convert-admonitions=quote-callouts
 ```
 
@@ -77,7 +82,7 @@ It converts `!!! warning "Title"` to `> [!warning] Title` (and reverses it), pre
 
 Choose `plain-blockquote` for a component-free target:
 
-```text
+``` { .bash .copy }
 dsc category push forum 34 forum-export/ --convert-admonitions=plain-blockquote
 ```
 
@@ -87,8 +92,11 @@ This generates a readable bold emoji lead-in inside a normal quote. It is the sa
 
 Use `--rewrite-links` to switch between a flat local category export and its same-forum topic URLs:
 
-```text
+``` { .bash .copy }
 dsc category pull forum 34 forum-export/ --rewrite-links
+```
+
+``` { .bash .copy }
 dsc category push forum 34 forum-export/ --rewrite-links
 ```
 
@@ -98,10 +106,16 @@ On push, any relative `.md` path is resolved by its final filename stem, so `../
 
 ### Recommended workflow
 
-```text
+``` { .bash .copy }
 dsc category pull forum 34 forum-export/      # snapshot (front matter embedded)
+```
+
+``` { .bash .copy }
 # edit files in forum-export/, commit to git for an offline audit trail
 dsc category push -n forum 34 forum-export/   # review the plan
+```
+
+``` { .bash .copy }
 dsc category push forum 34 forum-export/      # apply
 ```
 
@@ -155,6 +169,8 @@ dsc category set  <discourse> <category> <field> <value>
 - `custom_fields` takes a complete JSON object with string, number, or boolean values (e.g. `'{"enable_accepted_answers":"true"}'`). `def pull` reads the complete map from each category's detail endpoint; a `def push` removes keys omitted from a specified map, while omitting `custom_fields` leaves it untouched. Object and array values are rejected because Discourse stringifies them.
 - `show`/`get` honour `--format text|json|yaml`; `set` honours the global `--dry-run`.
 
+**Permissions after 0.29.1:** some forums omit group permissions from the category list. `category get myforum staff permissions` checks the selected category's detail response in that case and reports an error if the grants are unavailable. `show`, `diff` and `def pull` use the same detail response they already read for custom fields. A missing `permissions` field in an older snapshot does not prove that nobody has access. Re-pull and review it before syncing.
+
 Notes:
 
 - `description` is read from the plain-text form; on write, Discourse re-cooks it as the category's "About" topic excerpt (settles a moment after a create).
@@ -164,8 +180,11 @@ Notes:
 
 Compare the stable, editable definition fields of two explicitly selected live categories:
 
-```bash
+``` { .bash .copy }
 dsc category diff forum-a general forum-b announcements
+```
+
+``` { .bash .copy }
 dsc category diff forum-a 12 forum-b 37 --format json
 ```
 
@@ -181,9 +200,16 @@ Aliases: `df`.
 
 Rename a category, preserving its topics. Uses a safe `PUT /categories/{id}.json` by the resolved category id - the recommended path when a `categories.yaml` entry has no `id`, since `def push` can't tell a rename from a delete+create in that case (see the note above).
 
-```bash
-dsc category rename myforum old-name new-name        # rename
-dsc -n category rename myforum old-name new-name     # dry-run
+**Preview** the rename:
+
+``` { .bash .copy }
+dsc -n category rename myforum old-name new-name
+```
+
+**Rename** the category:
+
+``` { .bash .copy }
+dsc category rename myforum old-name new-name
 ```
 
 `<category>` resolves by `id`, `slug`, or `name`, same as `show`/`get`/`set`.
