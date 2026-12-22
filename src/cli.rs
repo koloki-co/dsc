@@ -4261,8 +4261,8 @@ Examples:
 
 #[derive(Subcommand)]
 pub enum FileCommand {
-    /// Report local and remote checksums without downloading the file.
-    /// Compare the digests: `present` does not imply a match.
+    /// Compare checksums without downloading the file. Reports same,
+    /// different, missing, symlink or failed for each forum.
     #[command(after_help = "Examples:
   dsc file audit myforum scripts/update.sh /var/discourse/scripts/update.sh")]
     Audit {
@@ -4328,10 +4328,10 @@ pub enum FileCommand {
         /// Use non-interactive `sudo -n` for privileged operations.
         #[arg(long)]
         sudo: bool,
-        /// Confirm a push to multiple matching forums. A single match writes without a prompt.
+        /// Required for `all`, even if only one forum matches. Preview with `--dry-run` first.
         #[arg(long, short = 'y')]
         yes: bool,
-        /// Requested output format. Currently file push emits text for all formats.
+        /// Output format. JSON and YAML include one row per forum, including failures.
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
@@ -4344,9 +4344,8 @@ pub enum FileCommand {
         discourse: String,
         /// Absolute remote file path to fetch.
         remote_path: String,
-        /// Local destination. For one matching forum, the exact destination
-        /// file (even with `all` or `--tags`). For multiple matches, an existing
-        /// directory; each forum writes `<discourse>--<remote-basename>`.
+        /// Exact destination file for a named forum. For `all`, an existing
+        /// directory, even with one match. Files use `<discourse>--<remote-basename>`.
         #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::AnyPath)]
         local_path: PathBuf,
         /// Pull from every configured forum, or those matching these tags

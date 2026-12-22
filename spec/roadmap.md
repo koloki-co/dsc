@@ -26,9 +26,6 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 - [ ] **R105 - Resolve existing workflow tags omitted from the index.** `dsc board create --dry-run <forum> admin-team.yaml` in 0.28.0 refused `future` despite a visible board binding. Verify exact identity across creation, scope changes and column bindings without broadening permissions or creating replacement tags. [Field evidence and acceptance criteria](commands/board-setup.md#workflow-tags-missing-from-the-index-r105).
 - [ ] **R102 - Check `tag push` against `max_tag_length`.** On 11 December a 0.26.0 development build reported a group created on koloki-demo (Discourse `567de4f`), but three 23-character names collapsed to their shared 20-character prefix. Refuse overlong names when planning and verify the group's tags by name after a push.
-- [ ] **R109 - Honour `file push --format`.** In 0.29.1, `dsc file push demo sample /tmp/copy --format json` prints a text success line. An unchanged file with `--format yaml` also produces text. Reproduced with fake SSH. Return structured per-forum outcomes for both formats, including partial failures, and test changed, unchanged and failed transfers. [File transfer](commands/file-transfer.md#phase-2---fleet-push-and-audit).
-- [ ] **R110 - Make `file` fleet selectors predictable with one match.** In 0.29.1, `dsc file push all sample /tmp/copy --tags test` with one match wrote without `--yes` in a fake SSH fixture. `dsc file pull all /tmp/copy out --tags test` created a file named `out`. Fleet scripts expect confirmation and a directory regardless of how many forums match. Require `--yes` for fleet writes and use `<discourse>--<basename>` in the destination directory for fleet pulls. Preserve named single-host behaviour and test zero, one and multiple matches. [File transfer](commands/file-transfer.md#file-pull).
-- [ ] **R112 - Report checksum agreement in `file audit`.** In 0.29.1, `dsc file audit demo sample /tmp/copy --format json` returned `present` for both identical and different files under fake SSH. Report `same` or `different` as specified, keep missing files and transport failures distinct and test all formats. Document the status change for scripts. [File audit](commands/file-transfer.md#file-audit).
 
 ### Fleet operations and administration
 
@@ -98,6 +95,9 @@ These need operator demand and do not block 1.0.
 
 ## Completed
 
+- [x] **R109 - Honour `file push --format` (on `main`, unreleased).** JSON and YAML include one result per host for previews, changes, no-ops and failures. [File transfer tests](../tests/file-transfer-test.rs).
+- [x] **R110 - Predictable fleet selection (on `main`, unreleased).** `all` always requires confirmation for push and a directory for pull, including when one forum matches. [Migration notes](../docs/file.md).
+- [x] **R112 - Report checksum agreement (on `main`, unreleased).** `file audit` reports `same` or `different` for regular files. Failures have a separate error field. [Audit results](../docs/file.md#dsc-file-audit).
 - [x] **R113 - Protect SMTP credentials during provisioning (on `main`, unreleased).** `install` and `app env` edits stream configuration on stdin. New files and backups are owner-only. Existing deployments need a separate permissions review. [Tests](../tests/private-app-yml-test.rs).
 - [x] **R111 - Preserve file permissions (on `main`, unreleased).** Preview and push resolve the same owner, group and mode. Matching contents no longer skip permission repairs. [Tests](../tests/file-transfer-test.rs).
 - [x] **R108 - Reject stale configuration saves (0.29.1).** All five writers check the file contents and symlink target before replacement. Unix writers also take a short advisory lock. External editors can still race the final check and rename. [Concurrency tests](../tests/config-comments-test.rs).

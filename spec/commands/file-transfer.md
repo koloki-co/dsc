@@ -28,7 +28,7 @@ dsc list --format json | jq -r '.[] | select(.ssh_host != null and .ssh_host != 
 
 ## CLI surface
 
-Single-host audit and push shipped in 0.17.0. Fleet operations and pull shipped in 0.18.0. See the [command reference](../../docs/file.md) for current behaviour. R109 to R112 record differences between 0.29.1 and the intended contract below.
+Single-host audit and push shipped in 0.17.0. Fleet operations and pull shipped in 0.18.0. [Regression tests](../../tests/file-transfer-test.rs) cover R109 to R112 on `main` after 0.29.1. See the [command reference](../../docs/file.md) for migration notes.
 
 ```text
 dsc file audit <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [-p] [-m <N>] [--format text|json|yaml]
@@ -55,7 +55,7 @@ The target is the first positional argument so a fleet mutation is visually prom
 - Use the configured SSH account by default. Require explicit `--sudo` before invoking non-interactive `sudo -n`; `--owner root` or another privileged ownership request must not silently imply escalation.
 - R111: apply and verify owner, group and octal mode on the staged file. Preserve unspecified attributes from the existing file. New files default to `0600`. Require explicit mode for a replacement that would inherit setuid or setgid bits. Matching contents with different permissions still require replacement.
 - Back up an existing destination by default. `--no-backup` opts out. The plan shows the backup policy.
-- A named single-host push needs no confirmation. A fleet selector should require `--yes` even with one match (R110). In 0.29.1 this check is based on the number of matches.
+- A named single-host push needs no confirmation. A fleet selector requires `--yes` even with one match (R110). In 0.29.1 this check was based on the number of matches.
 - Use the shared bounded fleet executor. Continue across host failures, report every outcome, and exit non-zero for a partial result. Do not attempt fleet-wide rollback: retained per-host backups and checksums are the reconciliation evidence.
 
 Example:
@@ -71,7 +71,7 @@ dsc file push all scripts/update.sh /var/discourse/scripts/update.sh --owner roo
 - For one explicitly named forum, treat `LOCAL_PATH` as the exact destination file.
 - For `all` or a tag-selected fleet, require `LOCAL_PATH` to be a destination directory and write one flat file per forum. Name each file `<discourse>--<remote-basename>`; the double hyphen visibly separates the configured forum name from the original filename while avoiding an unexplained nested directory hierarchy.
 
-R110: in 0.29.1 the destination depends on the number of matches. A tag selection that drops to one forum treats the directory argument as an exact filename. Pin the directory requirement to the fleet selector, including when one forum matches. Reject zero matches. This changes the one-match behaviour for scripts using `all`.
+R110 changes the one-match behaviour for scripts using `all`. The selector determines the destination type. Reject zero matches, duplicate filenames and names that could escape the destination directory.
 
 Example fleet result:
 
@@ -141,14 +141,14 @@ The [fake SSH fixture](../../tests/fixtures/fake-ssh) executes the remote shell 
 ### Phase 2 - fleet push and audit
 
 - [x] Add `all`, `--tags` and bounded `--parallel`. Serial by default. `-p` defaults to eight workers for audit and pull, three for push. `-m` overrides the default up to 32.
-- [~] The push plan reports the host-key policy and each target's state, including inspection failures. R110 covers the one-match confirmation gap.
-- [~] R109: `file audit` and `pull` return structured results. `file push` accepts `--format` but ignores it in 0.29.1. Cover successful, unchanged and failed hosts, including partial failure with non-zero exit and parseable stdout.
+- [x] The push plan reports the host-key policy and each target's state, including inspection failures. R110 requires confirmation for all fleet writes.
+- [x] R109: `file push` previews and results honour JSON and YAML. Unlike 0.29.1, stdout contains one document in configuration order even on partial failure. A failed live transfer returns a non-zero exit status after printing.
 - [x] The [September 2026 pilot](https://github.com/koloki-co/dsc/commit/907594f) deployed the fallback updater to three internal hosts. All three subsequent checksum audits and script checks passed.
 
 ### Phase 3 - pull
 
 - [x] Add single-forum pull with atomic local writes and checksum verification. `commands::ssh::build_fetch_script` is one remote invocation that refuses a symlink or non-regular source, writes the source's SHA-256 to stderr, then streams its bytes to stdout; `dsc file pull` verifies the transferred bytes against that checksum before writing the destination atomically via the existing `utils::atomic_write` (same-directory staging, symlink refusal, no clobber without `--overwrite`).
-- [~] Multiple matches use flat `<discourse>--<remote-basename>` filenames in an existing directory. Preflight checks every destination before fetching files. R110 covers the single-match exception.
+- [x] All fleet pulls use flat `<discourse>--<remote-basename>` filenames in an existing directory. Preflight checks every destination before fetching files.
 - [x] Add collision, overwrite, local symlink, partial-failure, and filename-sanitisation tests. Covered in `commands::ssh`'s fixture tests (symlink/missing/non-regular remote source, checksum-on-stderr) and `commands::file`'s own tests (local collision refusal and its `--overwrite`-specific hint, `--overwrite` replacement, local symlink-destination refusal, fleet filename naming, one forum failing without affecting another's write, and `remote_basename` rejecting traversal/empty segments).
 
 ## Backward compatibility
