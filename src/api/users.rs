@@ -238,7 +238,7 @@ impl DiscourseClient {
     /// Discourse accepts, like "forever"); `reason` is mandatory from the UI
     /// but Discourse accepts empty via the API.
     pub fn suspend_user(&self, user_id: i64, until: &str, reason: &str) -> Result<()> {
-        let payload = [("suspend_until", until), ("reason", reason)];
+        let payload = suspend_user_payload(until, reason);
         self.put_admin_user_action(user_id, "suspend", &payload, "suspend user request")
     }
 
@@ -412,6 +412,12 @@ pub(super) fn encode_query_value(s: &str) -> String {
         }
     }
     out
+}
+
+/// Form fields for `PUT /admin/users/{id}/suspend.json`. Shared with the
+/// `user suspend --dry-run` plan, which prints exactly these fields.
+pub fn suspend_user_payload<'a>(until: &'a str, reason: &'a str) -> [(&'static str, &'a str); 2] {
+    [("suspend_until", until), ("reason", reason)]
 }
 
 #[cfg(test)]

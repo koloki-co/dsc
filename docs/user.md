@@ -69,7 +69,7 @@ dsc user find jane@example.com --tags production
 dsc user suspend <discourse> <username> [--until <when>] [--reason <text>]
 ```
 
-Suspends a user. `--until` defaults to `forever`; otherwise pass an ISO-8601 timestamp such as `2026-12-31T00:00:00Z`. `--reason` is stored in the audit log and shown to the user. Honours `--dry-run`.
+Suspends a user. `--until` defaults to `forever`; otherwise pass an ISO-8601 timestamp such as `2026-12-31T00:00:00Z`. `--reason` is stored in the audit log and shown to the user. Honours `--dry-run`: the plan looks the account up first, so an unknown username fails, and names the resolved username, its ID and the exact request (`PUT /admin/users/{id}/suspend.json suspend_until=... reason=...`) a real run sends.
 
 ## dsc user unsuspend
 
