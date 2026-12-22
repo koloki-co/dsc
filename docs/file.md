@@ -19,7 +19,9 @@ dsc file audit myforum scripts/update.sh /var/discourse/scripts/update.sh
 ```
 
 ``` { .bash .copy }
-dsc file audit all scripts/update.sh /var/discourse/scripts/update.sh --tags production -p -f json
+dsc file audit all scripts/update.sh \
+  /var/discourse/scripts/update.sh \
+  --tags production -p -f json
 ```
 
 ## dsc file push
@@ -28,30 +30,47 @@ dsc file audit all scripts/update.sh /var/discourse/scripts/update.sh --tags pro
 dsc file push <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [-p] [-m <N>] [--owner <OWNER>] [--group <GROUP>] [--mode <MODE>] [--no-backup] [--sudo] [--yes] [--format text|json|yaml]
 ```
 
-**On `main` after 0.29.1:** a replacement preserves the destination's owner, group and mode unless overridden. New files default to `0600`. A `metadata` plan replaces the file to repair permissions even when the contents match. `unchanged` skips the upload. For setuid or setgid files, specify `--mode` explicitly before replacing them.
+!!! warning "Check your version before replacing a file"
 
-**0.29.1 warning:** a replacement can lose execute bits despite the preview, and matching contents skip metadata changes. Check permissions on previously deployed scripts.
+    **0.29.1:** replacement can lose execute bits despite the preview. Matching contents skip permission changes, and `all` can write without confirmation if only one forum matches. Check permissions on previously deployed scripts.
 
-Use an absolute destination filename in a trusted directory. Check that the path is a regular file or absent before applying the plan.
+    **Unreleased changes after 0.29.1:** replacements preserve owner, group and mode unless overridden. New files default to `0600`. `all` requires `--yes` even for one match. A named host still writes without prompting.
+
+Preview the change across **all configured forums**. Check every destination and the proposed permissions. Use an absolute filename in a trusted directory.
+
+``` { .bash .copy }
+dsc -n file push all \
+  scripts/update.sh \
+  /var/discourse/scripts/update.sh \
+  --owner root --group root \
+  --mode 0755 --sudo
+```
+
+**Apply to all forums with sudo** only if every host needs this script. `--yes` confirms the fleet write.
+
+``` { .bash .copy }
+dsc file push all \
+  scripts/update.sh \
+  /var/discourse/scripts/update.sh \
+  --owner root --group root \
+  --mode 0755 --sudo --yes
+```
+
+### Replacement checks
 
 - `dsc` checks the staged file's checksum before renaming it over the destination. A corrupted transfer leaves the destination untouched.
 - The replacement script refuses a destination it finds to be a symlink, even with `--yes`.
 - A timestamped backup of an existing destination is taken by default; `--no-backup` skips it.
 - `--owner`/`--group`/`--mode` apply to the staged file only. Ownership changes generally need `--sudo` (non-interactive `sudo -n`; no password prompt).
-- Preview with `--dry-run` first. `file push all` requires `--yes` even when one forum matches. A named single-host push writes without a prompt. In 0.29.1, `all` can also write without confirmation when only one forum matches.
+- After 0.29.1, a `metadata` plan replaces a file to repair permissions even when the contents match. `unchanged` skips the upload. For setuid or setgid files, specify `--mode` explicitly before replacing them.
 - Serial by default; `-p` uploads concurrently (default 3 workers, `-m` overrides, ceiling 32).
 
-On `main` after 0.29.1, `--format json` and `--format yaml` return one array in configuration order. `status` is `planned`, `unchanged` or `unknown` during preview and `pushed`, `unchanged` or `failed` during a real push. Check `plan` for the action, permissions and backup decision, or `error` if a host could not be inspected or updated. A preview is best effort. An apply failure returns non-zero after all results have been written. Version 0.29.1 prints text for every format.
+### Script output
 
-``` { .bash .copy }
-dsc -n file push all scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --sudo
-```
+Version 0.29.1 prints text for every format. After 0.29.1, `--format json` and `--format yaml` return an array in configuration order.
 
-Only apply the plan if every selected host needs the same file and you have checked the destinations:
-
-``` { .bash .copy }
-dsc file push all scripts/update.sh /var/discourse/scripts/update.sh --owner root --group root --mode 0755 --sudo --yes
-```
+- **Preview:** `status` is `planned`, `unchanged` or `unknown`. Check `plan` for the action, permissions and backup decision. Investigate `unknown` before applying.
+- **Apply:** `status` is `pushed`, `unchanged` or `failed`. A failure returns non-zero after all results have been written. Check `error` if a host could not be inspected or updated.
 
 ## dsc file pull
 
@@ -74,5 +93,8 @@ mkdir -p ./copies
 ```
 
 ``` { .bash .copy }
-dsc file pull all /var/discourse/scripts/update.sh ./copies --tags production -p --format json
+dsc file pull all \
+  /var/discourse/scripts/update.sh \
+  ./copies --tags production \
+  -p --format json
 ```

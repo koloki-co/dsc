@@ -21,19 +21,29 @@ dsc update report <name> <payload.md> [--yes]
 
 ## Update workflow
 
+### Before maintenance
+
+When changelog posting is enabled, `dsc` reads the configured topic before any remote change. A deleted, closed, archived or inaccessible topic stops the run. Reply permission can still change later.
+
 1. Refuse or skip if a `./launcher rebuild` is already running, unless `--force` is set.
 2. Fetch the initial Discourse version and OS details.
-3. Probe Docker daemon selection with one read-only SSH command: rootful/rootless installation and activity, and the `app` container's state under each daemon. Refuse before any disruptive action when `app` is running or restarting under the daemon `docker_rootless` does *not* select, or when the selected daemon has no `app` but the other does (a wrong or missing `docker_rootless`). Warn, and continue, when both daemons are installed, a stopped duplicate `app` exists, another user runs `rootlesskit`, or a daemon could not be inspected; an uninspectable daemon is never reported as absent. `dsc` never switches, stops, or reconfigures either daemon.
+3. Check both Docker daemons and their `app` containers over SSH. Stop if `app` runs or restarts under the wrong daemon, or exists only under the daemon that `docker_rootless` did not select.
 4. On rootless hosts, preflight `/var/discourse`: its checkout and Git directories must be writable by the launcher user, contain no foreign-owned entries outside `shared/`, be clean, and be able to fast-forward to `origin/main`. This refuses before any disruptive action and never repairs ownership automatically.
 5. Check available 1 KiB blocks on `/` and compare them without whole-GiB rounding. If space is below the configured minimum, run the [disk recovery](#disk-guard-and-recovery) sequence before making any OS or Discourse change.
-6. Run the OS package update over SSH and reboot if applicable.
-7. Verify the reboot by requiring Linux's boot ID to change, then requiring three consecutive successful SSH boot-ID probes. A reboot command that closes SSH with exit 255 is treated as indeterminate and reconciled through this check; it never skips directly to the rebuild.
-8. Check whether the running Discourse commit matches the latest commit on the configured branch (default `latest`, override with `--branch` or `discourse_branch` in `dsc.toml`). If they match, skip the rebuild.
-9. Run the Discourse rebuild (`./launcher rebuild app`) when step 8 cannot prove the running commit is current. This includes an unavailable GitHub comparison or unknown running commit, which deliberately fail open to a rebuild. A raw SSH exit 255 is not retried because it cannot prove whether launcher started.
-10. Require Discourse to serve version information again. When a newer target commit was known, refuse success if the running commit remained unchanged after the rebuild.
-11. Run Docker cleanup (`docker container prune -f && docker image prune -f`) and report root disk usage.
-12. When changelog posting is enabled, read the configured topic before any remote mutation. A deleted, closed, archived, or inaccessible configured topic stops the run before OS update, reboot, or rebuild. Reply permission can still change after this read; any resulting post failure is recorded separately.
-13. Post the changelog checklist only after maintenance verifies healthy.
+
+`dsc` warns and continues if both daemons are installed, a stopped duplicate `app` exists, another user runs `rootlesskit` or a daemon cannot be inspected. It distinguishes inaccessible daemons from absent ones. It never switches, stops or reconfigures either daemon.
+
+### Update and verify
+
+1. Update OS packages over SSH and reboot if required.
+2. Verify a reboot by checking that the Linux boot ID changed and that three consecutive SSH boot-ID probes succeed. If the reboot disconnects SSH with exit 255, this check still runs before the rebuild.
+3. Compare the running Discourse commit with the configured branch (default `latest`, overridden by `--branch` or `discourse_branch` in `dsc.toml`). Skip the rebuild if they match.
+4. Run `./launcher rebuild app` if the commits differ, GitHub is unavailable or the running commit is unknown. `dsc` cannot tell whether launcher started after an SSH exit 255, so it does not retry.
+5. Check that Discourse serves version information again. When a newer target was known, an unchanged commit fails verification.
+6. Run Docker cleanup (`docker container prune -f && docker image prune -f`) and report root disk usage.
+7. Post the changelog checklist once the site is healthy. `dsc` records a posting failure separately.
+
+### If maintenance fails
 
 If the OS update command fails, `dsc update` aborts after attempting the rollback command (when configured).
 
@@ -70,8 +80,11 @@ The changelog is posted as a checklist to the topic specified by `changelog_topi
 
 ## Parallel updates
 
+!!! warning "Fleet updates can reboot hosts"
+
+    `all` targets every configured forum with SSH access. Up to four hosts can be offline together in this example. `dsc update` refuses `--dry-run`. Check the targets with [`dsc list`](list.md) before starting. `--yes` confirms changelog posting.
+
 ``` { .bash .copy }
-# Update all installs, 4 at a time, non-interactively
 dsc update all -p 4 --yes
 ```
 
@@ -85,7 +98,11 @@ For an unattended pass that can be rerun after fixing a failed host, use:
 dsc update all -y --skip-recent
 ```
 
-`-y` confirms changelog posting without prompting. Before any update starts, `dsc` lists every target forum whose changelog will be skipped (missing `changelog_topic_id`, `apikey` or `api_username`) and validates every configured topic, so an unattended run reports a reporting gap before maintenance begins. `--skip-recent` silently skips forums successfully completed within the last 24 hours, so a rerun resumes with the failed and not-yet-started forums. A post that fails after healthy maintenance is recorded as `reporting-failed` and is deliberately not skipped. Increase or reduce that window with `--skip-recent 6h`, for example. Do not use `--force` for routine recovery: it bypasses both the recent-success guard and the pre-existing rebuild guard.
+`-y` confirms changelog posting without prompting. Before maintenance, `dsc` validates configured topics and lists any forum where missing `changelog_topic_id`, `apikey` or `api_username` prevents posting.
+
+`--skip-recent` skips successful updates from the last 24 hours. Change the window with `--skip-recent 6h`. A rerun includes failed and unstarted forums, including `reporting-failed` when maintenance succeeded but the changelog post failed.
+
+Avoid `--force` for routine recovery. It bypasses both the recent-success check and the guard against an existing rebuild.
 
 ## Rootless Docker
 
@@ -97,7 +114,7 @@ Before OS update, rootless hosts also verify that `/var/discourse` is a clean, w
 
 ## Skipping behaviour
 
-Three independent gates can skip work; each is recorded in the [update log](#update-log):
+Three checks can skip a forum. A fourth can skip just the rebuild. Each appears in the [update log](#update-log):
 
 - **No `ssh_host`:** `dsc update all` skips any Discourse instance with no `ssh_host` configured (read-only references like Discourse Meta, or instances not managed via SSH).
 - **Rebuild already running:** at the very top of a forum's update (before the reboot), `dsc` checks for an in-flight `./launcher rebuild` on the host and skips the whole forum if one is found — so re-running never reboots a box mid-rebuild. Override with `--force`.

@@ -1,6 +1,49 @@
 # Configuration
 
-If `--config <path>` is not provided, `dsc` resolves the active config in this order (first match wins):
+## Connect your first forum
+
+Create `dsc.toml` in a private directory outside version control. On Unix, the usual location is `~/.config/dsc/dsc.toml`. Replace the URL below with your forum's HTTPS address, without a trailing slash.
+
+``` { .toml .copy }
+[[discourse]]
+name = "myforum"
+baseurl = "https://forum.example.com"
+```
+
+Run these commands from the directory containing the file. **Restrict access before adding credentials.** On Unix:
+
+``` { .bash .copy }
+chmod 600 dsc.toml
+```
+
+On Windows, restrict access to your account in the file's Security properties. [Check the selected path](config.md) and confirm that `myforum` appears in the local list:
+
+``` { .bash .copy }
+dsc config
+```
+
+``` { .bash .copy }
+dsc list
+```
+
+If the selected path differs, [check the search order](#how-dsc-finds-the-file) or pass `--config` with your file's path.
+
+For authenticated commands, add these lines to the same `[[discourse]]` entry. Replace the example values with your API key and its authorised username. Add `ssh_host` only if you manage that host over SSH.
+
+``` { .toml .copy }
+apikey = "your_api_key_here"
+api_username = "system"
+```
+
+[`dsc doctor`](config.md#dsc-config-check) is an alias for `dsc config check`. It contacts every configured forum to check API access and, where configured, SSH. Expect `ok` for each connection. Use `--skip-ssh` to check the API alone.
+
+``` { .bash .copy }
+dsc doctor
+```
+
+## How dsc finds the file
+
+The first match wins:
 
 1. `--config <path>` / `-c` flag (explicit)
 2. `$DSC_CONFIG` env var (explicit)
@@ -33,17 +76,19 @@ All CLI path arguments expand a bare `~` or leading `~/` themselves, including q
 
 Run `dsc config` to see env-var state, the active config, and (when discovery applies) the full search order with markers.
 
-Each Discourse instance lives under a `[[discourse]]` table. See [dsc.example.toml](https://github.com/koloki-co/dsc/blob/main/dsc.example.toml) for a fuller template. Minimum useful fields are `name`, `baseurl`, `apikey`, and `api_username`.
+## Add another forum
+
+Use a separate `[[discourse]]` table and a unique name for each forum. Set the optional fields for your own host and changelog topic. See [dsc.example.toml](https://github.com/koloki-co/dsc/blob/main/dsc.example.toml) for a fuller template.
 
 ``` { .toml .copy }
 [[discourse]]
-name = "myforum"
-fullname = "My Forum"
-baseurl = "https://forum.example.com"
+name = "support"
+fullname = "Support Forum"
+baseurl = "https://support.example.com"
 apikey = "your_api_key_here"
 api_username = "system"
 changelog_topic_id = 123
-ssh_host = "forum.example.com"
+ssh_host = "support.example.com"
 tags = ["production", "client-a"]
 ```
 

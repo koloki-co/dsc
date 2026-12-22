@@ -1,24 +1,18 @@
 # dsc
 
-A local-first Discourse operations CLI written in Rust. Manage a fleet of forums from your terminal: persist reviewable state as files, script repeatable administration, run upgrades over SSH, manage users and groups, produce compliance exports, and sync topics and categories as local Markdown.
+Manage Discourse forums from your terminal. Compare settings across sites, edit topics as local Markdown or run upgrades over SSH.
 
-`dsc` is primarily for multi-Discourse operators and workflows that need local persistence, scripting, fleet administration, or host access. For conversational AI access to one community, use [Discourse's built-in MCP server](https://meta.discourse.org/t/connect-your-ai-apps-to-your-community-with-discourse-s-built-in-mcp-server/412755). `dsc` deliberately does not duplicate that MCP surface.
-
-Created by Marcus Baw and [Koloki Ltd](https://koloki.co/), an [official Discourse Partner](https://www.discourse.org/partners).
-
-Most functionality uses the Discourse REST API; `dsc update` runs remote rebuilds via SSH.
+[Install](#install) · [Configure](configuration.md) · [Command index](#command-index)
 
 !!! warning "Status: alpha"
 
-    `dsc` is pre-1.0. Commands may change before the [compatibility contract](compatibility.md) takes effect at `v1.0.0`. Use `--dry-run` before a write. Commands that cannot preview their effects, including `dsc update`, refuse the flag and stop before making changes.
-
-These pages follow `main`. Check `dsc version` and the [latest release](https://github.com/koloki-co/dsc/releases/latest) if your installed command behaves differently.
+    Preview writes with `--dry-run`. Commands without a preview, including `dsc update`, refuse this flag. These pages follow `main`; check `dsc version` against the [latest release](https://github.com/koloki-co/dsc/releases/latest).
 
 ## Install
 
-=== ":simple-linux: Linux / :simple-apple: macOS"
+=== "Linux / macOS"
 
-    One-liner shell installer:
+    Run the shell installer:
 
     ``` { .bash .copy }
     curl -LsSf https://dsc.koloki.co/install.sh | sh
@@ -27,7 +21,7 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
     Drops a prebuilt binary into `~/.cargo/bin` (or `$CARGO_HOME/bin`).
     Supports `x86_64` and `aarch64`.
 
-=== ":simple-homebrew: Homebrew"
+=== "Homebrew"
 
     Linux or macOS, no Rust toolchain needed:
 
@@ -39,9 +33,9 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
     brew install dsc-rs
     ```
 
-=== ":material-microsoft-windows: Windows (PowerShell)"
+=== "Windows"
 
-    One-liner:
+    In PowerShell:
 
     ``` { .powershell .copy }
     powershell -ExecutionPolicy Bypass -c "irm https://dsc.koloki.co/install.ps1 | iex"
@@ -49,15 +43,9 @@ These pages follow `main`. Check `dsc version` and the [latest release](https://
 
     Drops `dsc.exe` into `%CARGO_HOME%\bin`.
 
-=== ":material-microsoft-windows: Windows (MSI)"
+    For a graphical installer, download the `x86_64-pc-windows-msvc` `.msi` from the [latest release](https://github.com/koloki-co/dsc/releases/latest). The installer is unsigned. Check the source before proceeding past a SmartScreen warning.
 
-    Prefer a graphical installer? Download the `.msi` for
-    `x86_64-pc-windows-msvc` from the
-    [latest release](https://github.com/koloki-co/dsc/releases/latest)
-    and double-click. Unsigned, so SmartScreen will warn the first
-    time — click "More info" → "Run anyway".
-
-=== ":simple-rust: Cargo"
+=== "Cargo"
 
     Install the prebuilt archive with cargo-binstall:
 
@@ -79,29 +67,28 @@ direct-download archives and other paths in.
 
 ## A minimal config
 
-`dsc` reads `dsc.toml`. The only required fields are `name` and `baseurl`:
+Save `dsc.toml` in a private directory outside your Git checkout. Replace the example URL with your forum's HTTPS address. Only `name` and `baseurl` are required to list the forum locally.
 
 ``` { .toml .copy }
 [[discourse]]
 name = "myforum"
 baseurl = "https://forum.example.com"
-apikey = "<admin api key>"       # for authenticated API requests
-api_username = "system"
-ssh_host = "forum.example.com"   # for SSH operations such as update and file transfer
 ```
 
-Save the file privately (`chmod 600 dsc.toml` on Unix). Replace the example values before connecting. See [Configuration](configuration.md) for file locations and fields.
+From that directory, check which file `dsc` selected:
 
 ``` { .bash .copy }
-dsc config              # show which file was selected
+dsc config
 ```
 
 ``` { .bash .copy }
-dsc list                # list configured forums
+dsc list
 ```
 
+Follow [Configuration](configuration.md) to restrict file permissions and add API or SSH credentials. Then check connectivity to **every configured forum**:
+
 ``` { .bash .copy }
-dsc doctor              # check API and configured SSH connections
+dsc doctor
 ```
 
 ## What `dsc` does well
@@ -168,3 +155,8 @@ Browse by area:
 - A preview can read live data. Check the target forum and proposed changes before repeating a command without `--dry-run`.
 - Some reads have server-side effects. For example, [board detail requests](board.md) can sync topic cards and record views, so `dsc` refuses those requests under `--dry-run`.
 - Most API commands need credentials, including many reads. `user activity` can run without a key on forums that allow public reads.
+- Commands may change before the [compatibility contract](compatibility.md) takes effect at v1.0.0.
+
+## About dsc
+
+Marcus Baw and [Koloki Ltd](https://koloki.co/), an [official Discourse Partner](https://www.discourse.org/partners), created `dsc`. The Rust CLI uses the Discourse REST API for most tasks and SSH for host maintenance. For conversational AI access to one community, see [Discourse's built-in MCP server](https://meta.discourse.org/t/connect-your-ai-apps-to-your-community-with-discourse-s-built-in-mcp-server/412755).

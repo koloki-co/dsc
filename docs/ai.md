@@ -22,7 +22,7 @@ Discourse AI has many moving parts, and the admin UI spreads them over a dozen p
 
 A feature works only when its module is on, its own setting (if it has one) is on, its agent can reach the people it serves, and an LLM is available. The Features page can show a feature as enabled while its module is off or no LLM exists; `dsc ai status` checks every condition and says what is missing.
 
-Which module does what:
+### AI modules
 
 | You want | Module/feature | Switched on by |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # dsc config
 
-Inspect and validate your `dsc.toml` configuration.
+To create your first `dsc.toml`, start with [Configuration](configuration.md). Use `dsc config` to inspect the local file selection and [`dsc doctor`](#dsc-config-check) to test connections.
 
 Running `dsc config` without a subcommand prints the env-var overrides (if any), the active config file, the source it came from, and (when discovery selected it) the full search order with markers:
 

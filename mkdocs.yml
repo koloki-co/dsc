@@ -32,7 +32,7 @@ theme:
   # is the default scheme; clicking the toggle switches to the second
   # and remembers the choice via localStorage. `primary: custom` defers
   # the actual colour values to docs/stylesheets/extra.css so we can
-  # match the logo's #f15c21 exactly.
+  # keep the logo orange and use a higher-contrast shade for text.
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -51,6 +51,9 @@ theme:
 
 extra_css:
   - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/navigation.js
 
 nav:
   - Home: index.md
