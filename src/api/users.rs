@@ -416,7 +416,10 @@ pub(super) fn encode_query_value(s: &str) -> String {
 
 /// Form fields for `PUT /admin/users/{id}/suspend.json`. Shared with the
 /// `user suspend --dry-run` plan, which prints exactly these fields.
-pub fn suspend_user_payload<'a>(until: &'a str, reason: &'a str) -> [(&'static str, &'a str); 2] {
+pub(crate) fn suspend_user_payload<'a>(
+    until: &'a str,
+    reason: &'a str,
+) -> [(&'static str, &'a str); 2] {
     [("suspend_until", until), ("reason", reason)]
 }
 
