@@ -4,7 +4,7 @@ This is the work queue for `dsc`. [Planned](#planned) includes open decisions an
 
 Legend: [x] done, [~] partially done, [ ] not started. Keep each `R` number when an item moves. Never renumber or reuse one. Record work merged since the last release as implemented on `main` until it ships.
 
-**Review baseline, 22 December 2026:** [v0.29.1](https://github.com/koloki-co/dsc/releases/tag/v0.29.1) is the latest release at this review. Since that tag, [#280](https://github.com/koloki-co/dsc/pull/280) recorded the board tag issue (R105) and [#279](https://github.com/koloki-co/dsc/pull/279) changed the `user suspend` preview (R73). The board lookup still needs a fix.
+**Review baseline, 22 December 2026:** [v0.29.1](https://github.com/koloki-co/dsc/releases/tag/v0.29.1) is the latest release at this review. Since that tag, [#280](https://github.com/koloki-co/dsc/pull/280) recorded the board tag issue (R105) and [#279](https://github.com/koloki-co/dsc/pull/279) changed the `user suspend` preview (R73).
 
 **Product boundary:** `dsc` serves operators who manage Discourse installations from local files and scripts. Favour fleet operations, reviewable state, guarded writes, compliance exports and host administration. [Discourse's built-in MCP server](https://meta.discourse.org/t/connect-your-ai-apps-to-your-community-with-discourse-s-built-in-mcp-server/412755) already covers conversational access to a single forum. Overlap needs a concrete reason such as deterministic export, a dry run, unattended operation or stronger verification. Existing commands remain supported.
 
@@ -21,11 +21,6 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 - [ ] **R97 - Decide how to handle credentials in `baseurl`.** Credentials embedded in the URL can reach SAR links, Markdown exports, `{{forum_baseurl}}` in published posts, admin URLs and `open`. [Configuration](../docs/configuration.md#field-reference) warns against this. Either reject user-info at load time (breaking HTTP basic auth for existing users) or retain it for requests and strip it from every output through a shared helper. R71 already strips it from snapshot provenance and `user-field` source.
 - [ ] **R100 - Markdown maintenance run records for `dsc update`.** A dated record should cover every selected forum and attempt, preserve operator notes and exclude secrets. Decide storage and TSV compatibility, run IDs, locking, configuration, reporting retries, retention and recovery after interrupted writes. R101 settled rejection of unknown sections. Coordinate with R42, R85 and R65. [Design questions](commands/update-run-record.md) · [Issue #212](https://github.com/koloki-co/dsc/issues/212).
-
-### Open defects
-
-- [ ] **R105 - Resolve existing workflow tags omitted from the index.** `dsc board create --dry-run <forum> admin-team.yaml` in 0.28.0 refused `future` despite a visible board binding. Verify exact identity across creation, scope changes and column bindings without broadening permissions or creating replacement tags. [Field evidence and acceptance criteria](commands/board-setup.md#workflow-tags-missing-from-the-index-r105).
-- [ ] **R102 - Check `tag push` against `max_tag_length`.** On 11 December a 0.26.0 development build reported a group created on koloki-demo (Discourse `567de4f`), but three 23-character names collapsed to their shared 20-character prefix. Refuse overlong names when planning and verify the group's tags by name after a push.
 
 ### Fleet operations and administration
 
@@ -54,6 +49,7 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 ### Content and sync
 
+- [~] **R105 - Resolve existing workflow tags omitted from the index.** Grouped tags and a bounded lookup now cover board creation, scope changes and both column commands. Offline checks passed. Confirm on an authorised restricted category before retrying creation. [Evidence and remaining check](commands/board-setup.md#workflow-tags-missing-from-the-index-r105).
 - [~] **R58 - Boards inspection, administration and sync.** Inspection and snapshots shipped in 0.19.0, templates and scaffolding in 0.25.0, and direct administration in 0.27.0. Check non-staff scaffold access. Remaining: explicit topic and standalone card writes, named ACL export, guarded `board push` and prune. Existing ACL edits stay in the UI until a complete read without side effects is available. [Boards API](commands/boards.md#api-facts-source-checked-2026-12-11).
 - [~] **R96 - Custom board setup.** [#258](https://github.com/koloki-co/dsc/pull/258) shipped in 0.27.0. Creation sets scope, ordered columns and initial grants together; column colours require follow-up updates. Demo checks covered creation, order and topic IDs after sync. Finish the restricted six-column exercise, including unchanged source topics, group-member move rights and denial of access to signed-in and signed-out outsiders. [Acceptance](commands/board-setup.md#acceptance) · R105 covers missing tags.
 - [~] **R84 - Deleted-topic discovery and tag response compatibility.** 0.25.0 handles string and object tags in deleted-topic listings, searches and single-topic tag reads. Fixtures reproduce the 0.24.0 parsing error and protect existing tags against accidental removal. Confirm both response shapes on a live forum. The original failing response was not retained. [Deleted topics](commands/topic-delete.md).
@@ -93,6 +89,7 @@ These need operator demand and do not block 1.0.
 
 ## Completed
 
+- [x] **R102 - Check `tag push` against `max_tag_length` (unreleased).** Refuse overlong names in both phases and verify each group's members before continuing. [Evidence](commands/tag-sync.md#dsc-tag-push-discourse-local_path).
 - [x] **R49 - Reassign topic and post authors.** Both commands shipped in 0.16.0. Topic reassignment was verified live. R73 covers both previews, including a missing opening post. Bulk file input remains deferred until requested. [Ownership](commands/topic-post-ownership.md).
 - [x] **R61 - Review lifecycle coverage.** The [PR checklist](../.github/pull_request_template.md) asks for supported verbs and reasons for omissions. The review found [full permalink coverage](commands/permalink.md#lifecycle-completeness-r61), [board operations and the ACL read limitation](https://github.com/koloki-co/dsc/pull/258) and [AI setup](commands/ai-setup.md#out-of-scope) with no secret rotation. PR descriptions did not consistently record the check. Keep tracking gaps under R11, R58, R68, R69, R70, R76, R88 and R98.
 - [x] **R109 - Honour `file push --format` (on `main`, unreleased).** JSON and YAML include one result per host for previews, changes, no-ops and failures. [File transfer tests](../tests/file-transfer-test.rs).

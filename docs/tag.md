@@ -63,7 +63,9 @@ dsc tag push <discourse> <path> [--prune] [--dry-run] [--yes]
 
 Reads a taxonomy file and reconciles server state toward it.
 
-**Check name lengths before pushing.** Discourse can truncate new tags to `max_tag_length`. Two names with the same prefix can then collapse into a single tag without `dsc` reporting an error. Check the limit with `dsc setting get myforum max_tag_length` and verify the group's tags after a push.
+After 0.29.1, preview and apply check new tag names, group members and parent tags against the forum's `max_tag_length`. This requires access to the admin site settings. Existing description-only edits skip the check. After each group write, `dsc` checks the group's ID, name and exact membership. A mismatch stops the push before pruning. Pull again and inspect the group before retrying, as the server may already have applied the write.
+
+In 0.29.1, Discourse can truncate names to a shared prefix without `dsc` reporting an error. Check the limit with `dsc setting get myforum max_tag_length`. Re-pull older snapshots and review the diff before using `--prune`: older clients could omit grouped tags and group members returned as objects.
 
 - **Default (upsert)**: creates missing tags/groups, updates changed ones, never deletes.
 - **`--prune`**: additionally deletes tags and tag groups present on the server but absent from the file. Because deleting the wrong tags is destructive, `--prune` requires a *complete* taxonomy snapshot - one pulled with an admin key, so tag groups were readable - and refuses to run otherwise. When the plan contains any deletion, the push also requires `--yes` after you review it with `--dry-run`.

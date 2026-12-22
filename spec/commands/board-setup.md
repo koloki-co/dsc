@@ -14,7 +14,9 @@ On 17 December 2026 an operator wanted to restore legacy Kanban views linked fro
 
 The board administration commands shipped in 0.27.0 ([#258](https://github.com/koloki-co/dsc/pull/258)). On 18 December, `dsc 0.28.0` still refused `dsc board create --dry-run <forum> admin-team.yaml` because `future` was missing from `dsc tag list`. Authenticated topic searches found all four missing names. The board index showed bindings for `future` (161), `to-do` (118), `in-progress` (117) and `completed` (109). Existing-board sort changes and `board verify` succeeded. No new board or replacement tags were created. The definition and field evidence remain in the private operational record.
 
-Creation, scope edits and individual column bindings all pass the output of `client.list_tags()` to `resolve_tag_in`. R105 needs a bounded lookup that verifies the exact name and ID with the caller's existing permissions. Keep refusing unknown, case-different, inaccessible or ambiguous names. Test an incomplete listing and request counts on each path. A dry run must never create tags or write to the board. Verify on an authorised restricted category before retrying creation.
+After 0.29.1, `list_tags` includes `extras.tag_groups[].tags` and `extras.categories[].tags`, deduplicating repeated IDs. [Discourse's tag controller](https://github.com/discourse/discourse/blob/main/app/controllers/tags_controller.rb) puts grouped tags outside the top-level list when `tags_listed_by_group` is enabled. The original response was unavailable, so the cause on the affected site is unconfirmed.
+
+Creation, scope edits and column bindings share one additional `GET /tags/list.json?only_tags=...` for up to 50 distinct missing names with the same credentials. Check `meta.total_rows_list_tags` against `list_tags` and require one exact name and positive, unambiguous ID per tag. [Offline tests](../../tests/board-admin-test.rs) check all four paths, request counts, refusal and absence of writes. On 22 December the demo returned no tags or boards. Verify on an authorised restricted category before retrying creation.
 
 ## First delivery: column create and edit
 

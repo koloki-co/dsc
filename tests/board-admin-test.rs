@@ -35,6 +35,8 @@ struct Fake {
     boards: Vec<Value>,
     /// Tag names, as `/tags.json` lists them.
     tags: Vec<&'static str>,
+    tag_lookup: Option<Value>,
+    tag_extras: Value,
     /// Categories as `(id, name)`, as `/categories.json` lists them.
     categories: Vec<(i64, &'static str)>,
     /// Groups as `(id, name)`, as `/admin/groups.json` lists them.
@@ -202,7 +204,16 @@ fn respond(fake: &mut Fake, method: &str, path: &str, body: &str) -> (u16, Strin
                 .zip(&fake.tags)
                 .map(|(id, name)| json!({ "id": id, "text": name, "count": 0, "pm_count": 0 }))
                 .collect();
-            return (200, json!({ "tags": tags }).to_string());
+            return (
+                200,
+                json!({ "tags": tags, "extras": fake.tag_extras }).to_string(),
+            );
+        }
+        ("GET", "/tags/list.json") => {
+            return match &fake.tag_lookup {
+                Some(reply) => (200, reply.to_string()),
+                None => (403, "{}".into()),
+            };
         }
         ("GET", "/session/current.json") => {
             let user = json!({ "id": 1, "username": "system", "admin": fake.staff });
@@ -1161,6 +1172,93 @@ fn write_definition(dir: &TempDir, yaml: &str) -> String {
     let path = dir.path().join("board.yaml");
     std::fs::write(&path, yaml).expect("write board definition");
     path.display().to_string()
+}
+
+#[test]
+fn board_tag_plans_resolve_grouped_and_missing_names_once_without_writes() {
+    for grouped in [true, false] {
+        let mut state = Fake::with_boards(vec![roadmap()]);
+        if grouped {
+            let group = json!({"tags":[{"text":"future","id":161}]});
+            state.tag_extras = json!({"tag_groups":[group,group]});
+        } else {
+            state.tag_lookup = Some(
+                json!({"list_tags":[{"id":161,"name":"future"}],"meta":{"total_rows_list_tags":1}}),
+            );
+        }
+        let (url, fake) = start(state);
+        let dir = TempDir::new().unwrap();
+        let config = config(&url, &dir);
+        let file = write_definition(
+            &dir,
+            &SUPPORT_DEFINITION
+                .replace("tag_name: beta", "tag_name: future")
+                .replace("tag_names: []", "tag_names: [future]"),
+        );
+        for args in [
+            &["-n", "board", "create", "mock", &file][..],
+            &["-n", "board", "edit", "mock", "3", "--tag", "future"],
+            &[
+                "-n", "board", "column", "create", "mock", "3", "Next", "--tag", "future",
+            ],
+            &[
+                "-n", "board", "column", "edit", "mock", "3", "1", "--tag", "future",
+            ],
+        ] {
+            let (out, err, ok) = run(&config, args);
+            assert!(ok && out.contains("future"), "{args:?}: {out} {err}");
+            let mut f = fake.lock().unwrap();
+            assert!(f.writes().is_empty());
+            assert_eq!(f.detail_gets, 0);
+            let gets: Vec<_> = f
+                .requests
+                .iter()
+                .filter(|r| r.starts_with("GET /tags"))
+                .map(String::as_str)
+                .collect();
+            let mut expected = vec!["GET /tags.json"];
+            if !grouped {
+                expected.push("GET /tags/list.json?only_tags=future");
+            }
+            assert_eq!(gets, expected);
+            f.requests.clear();
+        }
+    }
+}
+
+#[test]
+fn board_tag_fallback_refuses_hidden_ambiguous_or_incomplete_matches() {
+    for (rows, total) in [
+        (json!([]), 0),
+        (json!([{"name":"Future","id":161}]), 1),
+        (
+            json!([{"name":"future","id":161},{"name":"future","id":162}]),
+            2,
+        ),
+        (json!([{"name":"future","id":161}]), 2),
+        (json!([{"name":"future","id":1}]), 1),
+        (json!([{"name":"future","id":0}]), 1),
+    ] {
+        let mut state = Fake::with_boards(vec![roadmap()]);
+        state.tag_lookup = Some(json!({"list_tags":rows,"meta":{"total_rows_list_tags":total}}));
+        let (url, fake) = start(state);
+        let dir = TempDir::new().unwrap();
+        let (_, err, ok) = run(
+            &config(&url, &dir),
+            &["board", "edit", "mock", "3", "--tag", "future"],
+        );
+        assert!(!ok, "{err}");
+        let state = fake.lock().unwrap();
+        assert!(state.writes().is_empty() && state.previews().is_empty());
+        assert_eq!(
+            state
+                .requests
+                .iter()
+                .filter(|r| r.starts_with("GET /tags/list"))
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]

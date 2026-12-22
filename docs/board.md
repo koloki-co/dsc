@@ -84,7 +84,7 @@ Discourse always gives the admins group `manage` and makes the API user the boar
 
 Everything in the file is checked before anything is sent. Tags must match existing tags exactly, because Discourse creates a tag it does not know. Categories, groups and users must be visible to the API user. Discourse rejects most other mistakes with a bare error, so `dsc` refuses them first: an unknown card style or sort order, a colour that is not 3 or 6 hex digits, two columns with the same title or tag, a grant to `everyone`, or more than `view` for `anonymous_users`.
 
-If `dsc` refuses a tag you can see on a topic, check [`dsc tag list`](tag.md#dsc-tag-list) using the same account. The index can omit existing tags. Board creation, scope edits and column bindings need an exact match there. Stop and check the tag and its visibility before retrying. Creating a replacement or dropping the scope can put the wrong topics on the board.
+If `dsc` refuses a tag you can see on a topic, check [`dsc tag list`](tag.md#dsc-tag-list) using the same account. After 0.29.1, board creation, scope edits and column bindings also check grouped tags and make one filtered lookup for up to 50 missing names. An incomplete response, ambiguous ID or case mismatch blocks the write. Check visibility before retrying. Creating a replacement or dropping the scope can put the wrong topics on the board.
 
 `board create` makes a board and its columns, not cards. A file with cards, as pulled snapshots usually have, is refused unless you pass `--skip-cards`. Discourse fills tag-bound columns with topic cards when the board is first viewed; floater cards are not copied. IDs in the file belong to the board it came from and are ignored.
 

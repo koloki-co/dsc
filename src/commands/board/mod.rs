@@ -29,7 +29,7 @@ pub use snapshot::{
 };
 pub use verify::board_verify;
 
-use crate::api::{Board, CategoryInfo, DiscourseClient, TagInfo};
+use crate::api::{Board, CategoryInfo, DiscourseClient};
 use crate::cli::ListFormat;
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
@@ -132,23 +132,52 @@ fn find_indexed_board(boards: &[Board], board_id: i64) -> Result<Board> {
         })
 }
 
+/// Fetch at most one additional page per plan, shared across scope and columns.
+fn board_tags<'a>(
+    client: &DiscourseClient,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<ResolvedTag>> {
+    let mut tags: Vec<_> = client
+        .list_tags()?
+        .into_iter()
+        .map(|tag| ResolvedTag {
+            id: tag.id,
+            name: tag.text,
+        })
+        .collect();
+    let missing: std::collections::BTreeSet<_> = names
+        .into_iter()
+        .filter(|name| !tags.iter().any(|t| t.name.eq_ignore_ascii_case(name)))
+        .collect();
+    if !missing.is_empty() {
+        let names: Vec<_> = missing.into_iter().collect();
+        for (id, name) in client.lookup_tags(&names)? {
+            if id == 0 || !names.contains(&name.as_str()) || tags.iter().any(|t| t.id == id) {
+                bail!("filtered tag lookup did not return unique IDs and exact requested names");
+            }
+            tags.push(ResolvedTag { id, name });
+        }
+    }
+    Ok(tags)
+}
+
 /// Resolve a tag name to exactly one tag visible to the API user, for a
 /// column binding. See [`resolve_tag_in`].
 fn resolve_tag_exactly(client: &DiscourseClient, name: &str) -> Result<ResolvedTag> {
     resolve_tag_in(
-        &client.list_tags()?,
+        &board_tags(client, [name])?,
         name,
         "an unbound column or a replacement tag",
     )
 }
 
-/// Resolve every name in `names` exactly, with one tag-list read, for a
+/// Resolve every name in `names` exactly, with a shared lookup, for a
 /// board's tag scope. See [`resolve_tag_in`].
 fn resolve_scope_tags(client: &DiscourseClient, names: &[String]) -> Result<Vec<ResolvedTag>> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let tags = client.list_tags()?;
+    let tags = board_tags(client, names.iter().map(String::as_str))?;
     names
         .iter()
         .map(|name| resolve_tag_in(&tags, name, "a new tag through the board's scope"))
@@ -159,21 +188,21 @@ fn resolve_scope_tags(client: &DiscourseClient, names: &[String]) -> Result<Vec<
 /// ambiguous match is refused: given an unknown name, Discourse creates the tag
 /// on the fly, so the request must never reach it. `refused` names what the
 /// refusal prevents.
-fn resolve_tag_in(tags: &[TagInfo], name: &str, refused: &str) -> Result<ResolvedTag> {
+fn resolve_tag_in(tags: &[ResolvedTag], name: &str, refused: &str) -> Result<ResolvedTag> {
     let exact = tags
         .iter()
-        .filter(|tag| tag.text == name)
+        .filter(|tag| tag.name == name)
         .collect::<Vec<_>>();
     match exact.as_slice() {
         [tag] => Ok(ResolvedTag {
             id: tag.id,
-            name: tag.text.clone(),
+            name: tag.name.clone(),
         }),
         [] => {
             let near = tags
                 .iter()
-                .filter(|tag| tag.text.eq_ignore_ascii_case(name))
-                .map(|tag| tag.text.as_str())
+                .filter(|tag| tag.name.eq_ignore_ascii_case(name))
+                .map(|tag| tag.name.as_str())
                 .collect::<Vec<_>>();
             let hint = if near.is_empty() {
                 String::new()

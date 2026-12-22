@@ -33,6 +33,7 @@ use tempfile::TempDir;
 /// returns them - a real run's PUTs must not be able to change what the next
 /// request sees, or "same frozen state for both phases" would not hold.
 const SERVER_SETTINGS_JSON: &str = r#"{"site_settings":[
+    {"setting":"max_tag_length","value":20,"default":20,"type":"integer"},
     {"setting":"setting_a","value":"old_a","default":"old_a","type":"string"},
     {"setting":"setting_b","value":"same_b","default":"same_b","type":"string"},
     {"setting":"setting_c","value":"old_c","default":"old_c","type":"string"}
@@ -451,8 +452,10 @@ const SERVER_SUSPEND_USER_JSON: &str =
 #[derive(Default)]
 struct Recorder {
     /// Overrides the `GET /tag_groups.json` body when set; the default is
-    /// `SERVER_TAG_GROUPS_JSON` (no groups). Frozen for the whole test.
+    /// `SERVER_TAG_GROUPS_JSON` (no groups). Writes update this for verification.
     tag_groups_json: Option<String>,
+    drop_group_writes: bool,
+    invalid_limit: bool,
     /// Overrides the `GET /tags.json` body when set; the default is
     /// `SERVER_TAGS_JSON`. Frozen for the whole test.
     tags_json: Option<String>,
@@ -521,7 +524,14 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
     let path = parts.next().unwrap_or("");
 
     let (status, out) = if method == "GET" && path == "/admin/site_settings.json" {
-        ("HTTP/1.1 200 OK", SERVER_SETTINGS_JSON.to_string())
+        if recorder.lock().unwrap().invalid_limit {
+            (
+                "HTTP/1.1 200 OK",
+                r#"{"site_settings":[{"setting":"max_tag_length","value":0}]}"#.to_string(),
+            )
+        } else {
+            ("HTTP/1.1 200 OK", SERVER_SETTINGS_JSON.to_string())
+        }
     } else if method == "GET"
         && let Some(query) = path.strip_prefix("/admin/permalinks.json")
     {
@@ -790,7 +800,31 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .flatten()
             .filter_map(|t| t.as_str())
             .collect();
-        recorder.lock().expect("recorder lock").puts.push((
+        let mut record = recorder.lock().unwrap();
+        if !record.drop_group_writes {
+            let mut state: serde_json::Value = serde_json::from_str(
+                record
+                    .tag_groups_json
+                    .as_deref()
+                    .unwrap_or(SERVER_TAG_GROUPS_JSON),
+            )
+            .unwrap();
+            let groups = state["tag_groups"].as_array_mut().unwrap();
+            let mut saved = group.clone();
+            if method == "POST" {
+                saved["id"] = 77.into();
+                groups.push(saved);
+            } else {
+                let old = groups
+                    .iter_mut()
+                    .find(|g| format!("/tag_groups/{}.json", g["id"]) == path)
+                    .unwrap();
+                saved["id"] = old["id"].clone();
+                *old = saved;
+            }
+            record.tag_groups_json = Some(state.to_string());
+        }
+        record.puts.push((
             group["name"].as_str().unwrap_or_default().to_string(),
             tags.join(", "),
         ));
@@ -1759,6 +1793,71 @@ fn parse_tag_group_planned_changes(stdout: &str) -> BTreeMap<String, String> {
         changes.insert(name.to_string(), tags.to_string());
     }
     changes
+}
+
+#[test]
+fn tag_push_refuses_truncation_and_unusable_limits_before_writes() {
+    for (name, invalid_limit) in [
+        ("abcdefghijabcdefghijone", false),
+        ("ééééééééééééééééééééé", false),
+        ("short", true),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder {
+            invalid_limit,
+            ..Recorder::default()
+        }));
+        let dir = TempDir::new().unwrap();
+        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+        let file = write_file(&dir, "tags.yaml", &TAG_GROUP_FILE.replace("green", name));
+        for flag in ["--dry-run", "--yes"] {
+            let out = run_dsc(
+                &["tag", "push", "mock", file.to_str().unwrap(), flag],
+                &config,
+            );
+            assert!(!out.status.success(), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("max_tag_length"),
+                "{out:?}"
+            );
+            assert!(recorder.lock().unwrap().puts.is_empty());
+        }
+    }
+}
+
+#[test]
+fn tag_push_verifies_group_members_before_success_or_prune() {
+    for existing in [true, false] {
+        let recorder = Arc::new(Mutex::new(Recorder {
+            tag_groups_json: existing.then(|| SERVER_TAG_GROUPS_RECONCILE_JSON.to_string()),
+            drop_group_writes: true,
+            ..Recorder::default()
+        }));
+        let dir = TempDir::new().unwrap();
+        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+        let file = write_file(
+            &dir,
+            "tags.yaml",
+            "version: 1\ncomplete: true\ntag_groups:\n  - name: colours\n    tags: [red, éééééééééééééééééééé]\n",
+        );
+        let out = run_dsc(
+            &[
+                "tag",
+                "push",
+                "mock",
+                file.to_str().unwrap(),
+                "--prune",
+                "--yes",
+            ],
+            &config,
+        );
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("verify tag group 'colours'"),
+            "{out:?}"
+        );
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(recorder.lock().unwrap().puts.len(), 1);
+    }
 }
 
 #[test]

@@ -3941,6 +3941,8 @@ pub enum TagCommand {
         force: bool,
     },
     /// Push a local taxonomy file to the server (upsert; optionally prune).
+    /// Check new and grouped names against max_tag_length before writing.
+    /// Verify each changed group's members before continuing.
     #[command(visible_alias = "ps")]
     Push {
         /// Discourse name.

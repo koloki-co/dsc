@@ -25,6 +25,9 @@ dsc tag push <discourse> <path>    # apply file → server
 
 ### `dsc tag push <DISCOURSE> <LOCAL_PATH>`
 
+- R102: on 11 December 2026, a 0.26.0 development build reported a group created on koloki-demo (Discourse `567de4f`), but three 23-character names collapsed to their shared 20-character prefix. Check new names, group members and parent names against a positive `max_tag_length` before preview or apply. Count characters. Stop on missing or invalid settings.
+- Re-read groups after each create or update. Require the expected ID, name and exact membership in any order before reporting success or continuing to prune. Accept legacy `tag_names` and current [`tags` objects](https://github.com/discourse/discourse/blob/main/app/serializers/tag_group_serializer.rb), including both parent formats. A slug alone cannot prove a name.
+- On 22 December 2026 the development binary refused a 23-character name during a demo dry run with `max_tag_length` 20 (`567de4f`). The demo taxonomy was empty. [Offline tests](../../tests/dry-run-plan-fidelity-test.rs) cover changed membership, ignored writes and the Unicode character boundary.
 - Reads the file and reconciles server state toward it.
 - **Default semantics: upsert** — create missing tags/groups, update changed ones, never delete.
 - `--prune`: additionally delete tags and tag groups present on the server but absent from the file. Off by default.
