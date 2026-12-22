@@ -31,6 +31,7 @@ The [test suite](../tests/dry-run-plan-fidelity-test.rs) defines the exact cases
 - **Themes:** `theme setting push`, `theme palette push` (create and update), `theme push` (create, update and dark palette follow-up) and `theme field push` (create, update and unchanged).
 - **Tags:** `tag push` (descriptions, groups, creation through a group and prune) and `tag rename` (including merge refusal).
 - **Content:** `category push`, `topic push`, `post push`, `post move`, `topic move`, `topic close`, `topic reopen`, `topic tags` (replace and clear) and `topic title`. Move, status and title cases include no-ops.
+- **Authorship:** `topic change-owner` and `post change-owner` send the canonical username and exactly the previewed post IDs, including replies beyond page one. Unknown users, missing opening posts, duplicates and posts outside the topic fail before writing.
 - **Administration:** `emoji delete`, `permalink create` and `update` (including no-ops and path conflicts), and `webhook create` with and without a secret on stdin.
 - **Users and groups:** `group destroy` (including automatic-group refusal), `group add` with and without `--notify`, and `user suspend` with explicit and default values, including unknown-user refusal.
 

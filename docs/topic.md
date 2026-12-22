@@ -279,6 +279,8 @@ Reassigns the visible author of one or more posts in a topic (`POST /t/{id}/chan
 dsc topic change-owner myforum 723 janedoe
 ```
 
+After 0.29.1, the default selection requires exactly one post numbered 1. If the response contains only replies, `dsc` refuses to guess. This check also applies to opening-post reads and edits through `topic` and `category`.
+
 Example output:
 
 ``` { .text .no-copy }

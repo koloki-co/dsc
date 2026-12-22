@@ -51,6 +51,26 @@ pub struct TopicResponse {
     pub post_stream: PostStream,
 }
 
+impl TopicResponse {
+    /// A partial response can start with a reply. Never infer authorship or
+    /// an edit target from the order of the returned posts.
+    pub(crate) fn opening_post(&self, topic_id: u64) -> anyhow::Result<&Post> {
+        let mut candidates = self
+            .post_stream
+            .posts
+            .iter()
+            .filter(|p| p.post_number == Some(1));
+        let post = candidates
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("topic {topic_id} has no identifiable opening post"))?;
+        anyhow::ensure!(
+            candidates.next().is_none(),
+            "topic {topic_id} has multiple opening posts"
+        );
+        Ok(post)
+    }
+}
+
 /// Topic post stream.
 #[derive(Debug, Deserialize, Default)]
 pub struct PostStream {

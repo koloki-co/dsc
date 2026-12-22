@@ -51,10 +51,9 @@ pub fn topic_pull(
 
     let topic = client.fetch_topic(topic_id, true)?;
     let raw = topic
-        .post_stream
-        .posts
-        .first()
-        .and_then(|p| p.raw.clone())
+        .opening_post(topic_id)?
+        .raw
+        .clone()
         .ok_or_else(|| anyhow!("topic has no raw content"))?;
     let title = topic_display_title(&topic, topic_id);
     let target = resolve_topic_path(local_path, &title, &std::env::current_dir()?)?;
@@ -154,11 +153,7 @@ pub fn topic_push(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
     let topic = client.fetch_topic(topic_id, true)?;
-    let post = topic
-        .post_stream
-        .posts
-        .first()
-        .ok_or_else(|| anyhow!("topic has no posts"))?;
+    let post = topic.opening_post(topic_id)?;
     let raw = read_markdown(local_path)?;
     let raw = if render {
         crate::commands::render::render_content(config, discourse, &raw)?
@@ -195,11 +190,7 @@ pub fn topic_sync(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
     let topic = client.fetch_topic(topic_id, true)?;
-    let post = topic
-        .post_stream
-        .posts
-        .first()
-        .ok_or_else(|| anyhow!("topic has no posts"))?;
+    let post = topic.opening_post(topic_id)?;
     let local_meta =
         fs::metadata(local_path).with_context(|| format!("reading {}", local_path.display()))?;
     let local_mtime = local_meta.modified()?;
@@ -973,13 +964,7 @@ fn change_owner_targets(
     topic_id: u64,
 ) -> Result<Vec<(u64, String)>> {
     if post_ids.is_empty() {
-        let op = topic
-            .post_stream
-            .posts
-            .iter()
-            .find(|post| post.post_number == Some(1))
-            .or_else(|| topic.post_stream.posts.first())
-            .ok_or_else(|| anyhow!("topic {} has no posts", topic_id))?;
+        let op = topic.opening_post(topic_id)?;
         return Ok(vec![(op.id, op.username.clone().unwrap_or_default())]);
     }
 
