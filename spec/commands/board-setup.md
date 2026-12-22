@@ -8,6 +8,14 @@ Rechecked on 27 November 2026 with a `dsc` build from `main` (before 0.25.0) aga
 
 On 8 December 2026, installed `dsc` 0.25.0 was checked on another production forum with four restricted legacy views. `board list` returned no native boards, and installed `board --help` exposed only the fixed scaffold for creation. The legacy views require distinct category scopes, ordered workflow tags and explicit group grants. Two also use `@untagged`, which must be handled separately from existing-tag bindings because unbound native columns do not auto-fill. The legacy listing can include narrower-access subcategories. No production writes were performed; no raw API write was used as a fallback.
 
+### Workflow tags missing from the index (R105)
+
+On 17 December 2026 an operator wanted to restore legacy Kanban views linked from an administrative Docs index. The installed `dsc` 0.26.0 could scaffold a board and bind columns, but could not set category and tag constraints or grant a named group access at creation. No board, topic or setting changed. Do not substitute an unscoped board. Some committee categories had few workflow tags, so confirm which source lists to use before defining columns.
+
+The board administration commands shipped in 0.27.0 ([#258](https://github.com/koloki-co/dsc/pull/258)). On 18 December, `dsc 0.28.0` still refused `dsc board create --dry-run <forum> admin-team.yaml` because `future` was missing from `dsc tag list`. Authenticated topic searches found all four missing names. The board index showed bindings for `future` (161), `to-do` (118), `in-progress` (117) and `completed` (109). Existing-board sort changes and `board verify` succeeded. No new board or replacement tags were created. The definition and field evidence remain in the private operational record.
+
+Creation, scope edits and individual column bindings all pass the output of `client.list_tags()` to `resolve_tag_in`. R105 needs a bounded lookup that verifies the exact name and ID with the caller's existing permissions. Keep refusing unknown, case-different, inaccessible or ambiguous names. Test an incomplete listing and request counts on each path. A dry run must never create tags or write to the board. Verify on an authorised restricted category before retrying creation.
+
 ## First delivery: column create and edit
 
 ```text
