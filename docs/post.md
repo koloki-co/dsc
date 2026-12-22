@@ -30,6 +30,12 @@ dsc post push <discourse> <post-id> [<local-path>]
 
 Replaces the body of the specified post with the contents of `<local-path>` (or stdin if omitted, or `-`). Requires either an admin API key or a key whose user is the post author. (Alias: `dsc post edit`.)
 
+Preview the replacement. Use a single post, never a [full-thread archive](topic.md#-full-read-only-thread-snapshot).
+
+``` { .bash .copy }
+dsc -n post push myforum 98765 ./corrected.md
+```
+
 ``` { .bash .copy }
 dsc post push myforum 98765 ./corrected.md
 ```

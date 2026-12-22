@@ -19,6 +19,7 @@ use crate::utils::{
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -140,6 +141,24 @@ fn format_date_only(ts: &str) -> String {
     }
 }
 
+/// Split editable Markdown while rejecting the existing `topic pull --full`
+/// format. Category exports share the topic metadata but lack `posts_count`.
+pub(super) fn editable_post_parts(raw: &str) -> Result<(HashMap<String, String>, String)> {
+    let (front, body) = strip_frontmatter(raw);
+    let first_heading = body.trim_start().lines().next().unwrap_or_default();
+    let post_heading = first_heading.starts_with("## Post ") && first_heading.contains(" · ");
+    if let Some(count) = front.get("posts_count")
+        && front.contains_key("topic_id")
+        && front.contains_key("pulled_at")
+        && (post_heading || (count == "0" && first_heading.is_empty()))
+    {
+        return Err(anyhow!(
+            "refusing a full-thread archive: use `dsc topic pull` without `--full` to edit the opening post in a separate file"
+        ));
+    }
+    Ok((front, body))
+}
+
 pub fn topic_push(
     config: &Config,
     discourse_name: &str,
@@ -163,7 +182,7 @@ pub fn topic_push(
     // Strip any YAML front matter so a manually-annotated file (or one carried
     // over from a `category pull`) pushes a clean body — the `---` block is
     // local-only metadata and must never reach the published post.
-    let (_front, body) = strip_frontmatter(&raw);
+    let (_front, body) = editable_post_parts(&raw)?;
     if dry_run {
         println!(
             "[dry-run] {}: would replace OP of topic {} (post id {}) with {} bytes from {}",
@@ -194,6 +213,9 @@ pub fn topic_sync(
     let local_meta =
         fs::metadata(local_path).with_context(|| format!("reading {}", local_path.display()))?;
     let local_mtime = local_meta.modified()?;
+    // Protect both directions: a newer remote post could erase the archive.
+    let local = read_markdown(local_path)?;
+    editable_post_parts(&local)?;
 
     let remote_ts = post
         .updated_at
@@ -222,8 +244,7 @@ pub fn topic_sync(
             .ok_or_else(|| anyhow!("missing raw content"))?;
         write_markdown(local_path, &raw)?;
     } else {
-        let raw = read_markdown(local_path)?;
-        client.update_post(post.id, &raw, PostEditOptions::default())?;
+        client.update_post(post.id, &local, PostEditOptions::default())?;
     }
 
     Ok(())
@@ -1219,6 +1240,7 @@ mod tests {
         ];
         let topic = make_topic(Some("Hello World"), posts, vec![101, 102]);
         let out = render_full_thread(&topic, 42, "https://forum.example.com/");
+        assert!(super::editable_post_parts(&out).is_err());
 
         assert!(out.starts_with("---\n"));
         assert!(out.contains("title: Hello World\n"));
@@ -1230,6 +1252,16 @@ mod tests {
         assert!(out.contains("hello"));
         assert!(out.contains("hi back"));
         assert!(out.contains("\n---\n"), "horizontal rule between posts");
+    }
+
+    #[test]
+    fn archive_check_distinguishes_category_exports_and_ordinary_post_headings() {
+        let body = "## Post 1 · alice · 2026-03-24\n\nHello\n";
+        let header = "---\ntopic_id: 42\npulled_at: 2026-03-24\n";
+        let category = format!("{header}---\n\n{body}");
+        assert_eq!(super::editable_post_parts(&category).unwrap().1, body);
+        assert!(super::editable_post_parts(&format!("{header}posts_count: 0\n---\n")).is_err());
+        assert!(super::editable_post_parts(&format!("{header}posts_count: 1\n---\nHello")).is_ok());
     }
 
     #[test]

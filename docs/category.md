@@ -53,6 +53,8 @@ dsc category push [OPTIONS] <discourse> <category-id-or-slug> <local-path>
 
 Pushes local Markdown files up to the category, updating existing topics and (by default) creating new ones for files with no remote match. Files are matched by `topic_id` front matter first, falling back to slug/title matching.
 
+Keep [full-thread archives](topic.md#-full-read-only-thread-snapshot) outside this directory. An archive's `topic_id` can direct 0.29.1 to replace the opening post with the whole thread.
+
 The push prints a plan with a sigil per file: `~` (update), `+` (create), `=` (unchanged, skipped). Bodies byte-identical to the remote post (ignoring trailing whitespace) are reported `=` and not re-sent.
 
 Flags:

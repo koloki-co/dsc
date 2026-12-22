@@ -8,20 +8,26 @@ Pull, push, sync, delete, restore, move, close, reopen, and tag individual topic
 dsc topic pull <discourse> <topic-id> [<local-path>] [--full|-F] [--force]
 ```
 
-Pulls the specified topic into a local Markdown file.
+For an edit, pull just the opening post. Save full-thread archives in a different directory.
 
-By default writes only the topic's first post (the OP), suitable for the `pull → edit → push` round-trip with `dsc topic push`.
+``` { .bash .copy }
+dsc topic pull myforum 364 ./draft.md
+```
+
+Edit `draft.md`, then [preview the replacement](#dsc-topic-push).
 
 If `<local-path>` is omitted, the topic is written to a new file in the current directory (named from the topic title). Directories are created as needed. Use `--force` only if you intend to replace an existing file. `--dry-run` refuses this local write.
 
-### `--full` (read-only thread snapshot)
+### `--full` (thread archive) { #-full-read-only-thread-snapshot }
+
+!!! warning "Keep archives out of edit workflows"
+
+    In 0.29.1, pushing or syncing a full thread can replace the opening post with every reply. A sync in the other direction can erase your archive. Keep archives outside any directory you use for `category push`.
+
+    **Unreleased:** `topic push`, `topic sync`, `post push` and `category push` refuse recognisable archives. Editing the metadata or post headings can defeat this check. Always pull a fresh draft without `--full` for edits.
 
 ``` { .bash .copy }
-dsc topic pull myforum 364 --full
-```
-
-``` { .bash .copy }
-dsc topic pull myforum 364 thread.md --full
+dsc topic pull myforum 364 ./archive/thread.md --full
 ```
 
 Pulls every post in the thread (paginating internally as needed) into a single Markdown file with YAML frontmatter and per-post headings:
@@ -46,17 +52,25 @@ pulled_at: 2026-06-10T11:34:00Z
 [raw markdown of post 2]
 ```
 
-A full-thread file is a read-only snapshot. `dsc topic push` still operates on the OP only and does not consume the full-thread format.
-
-Useful for archiving long discussions, feeding a complete conversation to an LLM, or producing a human-readable export.
-
 ## dsc topic push
 
 ```text
 dsc topic push [OPTIONS] <discourse> <topic-id> <local-path>
 ```
 
-Pushes the local Markdown file up to the specified topic, updating its first post with the file contents. Any leading YAML front matter is stripped before sending, so a file annotated with a `---` block (or one carried over from `category pull`) pushes a clean body.
+**This replaces the opening post.** Use an edited draft, never a `--full` archive. `dsc` strips leading YAML front matter, including metadata from `category pull`.
+
+Preview the forum, topic, post ID and byte count. Review the file yourself: the preview does not show a diff.
+
+``` { .bash .copy }
+dsc -n topic push myforum 364 ./draft.md
+```
+
+Replace the opening post after checking the preview:
+
+``` { .bash .copy }
+dsc topic push myforum 364 ./draft.md
+```
 
 Flags:
 
@@ -70,9 +84,7 @@ Flags:
 dsc topic sync <discourse> <topic-id> <local-path> [--yes]
 ```
 
-Intelligently syncs the topic with the local Markdown file, using the most recently modified version as the source of truth.
-
-Timestamps of both copies are shown before proceeding. Pass `--yes` (or `-y`) to skip the confirmation prompt.
+Check both timestamps before confirming. A newer opening post overwrites the local file. Otherwise the entire local file replaces the opening post, including any front matter. **Never sync a `--full` archive.** `--yes` (or `-y`) skips confirmation. Sync refuses `--dry-run`.
 
 ## dsc topic reply
 
@@ -82,14 +94,20 @@ dsc topic reply <discourse> <topic-id> [<local-path>] [--format text|json|yaml]
 
 Posts a new reply at the end of the topic. Reads from `<local-path>` if given, otherwise from stdin (equivalent to passing `-`). `--format json` emits `{"topic_id": ..., "post_id": ...}` for scripting. Honours `-n` / `--dry-run`, which prints a `[dry-run] … would reply …` preview without posting.
 
-Examples:
+Preview the reply:
+
+``` { .bash .copy }
+dsc -n topic reply myforum 1525 ./note.md
+```
+
+Post it after checking the file and topic:
 
 ``` { .bash .copy }
 dsc topic reply myforum 1525 ./note.md
 ```
 
 ``` { .bash .copy }
-git log --since=yesterday --oneline | dsc topic reply myforum 1525
+git log --since=yesterday --oneline | dsc -n topic reply myforum 1525
 ```
 
 ## dsc topic new
@@ -100,14 +118,20 @@ dsc topic new <discourse> <category-id> --title <title> [<local-path>] [--format
 
 Creates a new topic in the given category with the specified title. Reads the body from `<local-path>` if given, otherwise from stdin. `--format json` emits `{"topic_id": ..., "category_id": ...}` for scripting.
 
-Examples:
+Preview the new topic:
+
+``` { .bash .copy }
+dsc -n topic new myforum 42 --title "Release notes" ./notes.md
+```
+
+Publish it after checking the category and file:
 
 ``` { .bash .copy }
 dsc topic new myforum 42 --title "Release notes" ./notes.md
 ```
 
 ``` { .bash .copy }
-df -h | dsc topic new myforum 42 -t "Disk report $(date -I)"
+df -h | dsc -n topic new myforum 42 -t "Disk report $(date -I)"
 ```
 
 ## dsc topic delete
@@ -154,6 +178,12 @@ dsc topic rm myforum 1178 969
 !!! danger "Permanent deletion"
 
     `--purge` destroys the trashed topic. Staff cannot restore it. Check the archive and the topic ID again before proceeding.
+
+``` { .bash .copy }
+dsc -n topic delete myforum 1178 --purge
+```
+
+**Permanently delete the trashed topic:**
 
 ``` { .bash .copy }
 dsc topic delete myforum 1178 --purge

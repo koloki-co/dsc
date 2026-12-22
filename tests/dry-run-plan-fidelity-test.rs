@@ -2111,6 +2111,48 @@ fn parse_topic_planned_changes(stdout: &str) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn full_thread_archive_cannot_replace_a_post_or_be_overwritten_by_sync() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().unwrap();
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let docs = dir.path().join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    // An earlier pending change must not be applied before the archive is found.
+    std::fs::write(docs.join("alpha.md"), "ordinary edit").unwrap();
+    let archive = docs.join("thread.md");
+    let text = "\u{feff}---\r\ntitle: Alpha\r\ntopic_id: 101\r\nurl: https://example.org/t/alpha/101\r\nposts_count: 1\r\npulled_at: 2026-04-01T12:00:00Z\r\n---\r\n\r\n## Post 1 · alice · 2026-04-01\r\n\r\nprivate content\r\n";
+    std::fs::write(&archive, text).unwrap();
+    let file = archive.to_str().unwrap();
+    let folder = docs.to_str().unwrap();
+    for args in [
+        vec!["topic", "push", "mock", "101", file],
+        vec!["post", "push", "mock", "2002", file],
+        vec!["category", "push", "mock", "7", folder],
+        vec!["topic", "sync", "mock", "101", file, "--yes"],
+    ] {
+        for preview in [false, true] {
+            if preview && args[1] == "sync" {
+                // Sync refuses dry-run at dispatch.
+                continue;
+            }
+            let mut cmd = args.clone();
+            if preview {
+                cmd.insert(0, "--dry-run");
+            }
+            let out = run_dsc(&cmd, &config);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && err.contains("full-thread archive"),
+                "{cmd:?}: {out:?}"
+            );
+            assert!(!err.contains("private content"));
+            assert!(recorder.lock().unwrap().puts.is_empty());
+            assert_eq!(std::fs::read_to_string(&archive).unwrap(), text);
+        }
+    }
+}
+
+#[test]
 fn topic_push_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let url = start_mock(Arc::clone(&recorder));

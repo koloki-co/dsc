@@ -276,7 +276,8 @@ pub fn category_push(
         } else {
             raw
         };
-        let (front, body) = strip_frontmatter(&raw);
+        let (front, body) = super::topic::editable_post_parts(&raw)
+            .with_context(|| format!("checking {}", path.display()))?;
         let body = match options.admonition_style {
             Some(style) => convert_mkdocs_admonitions(&body, style),
             None => body,

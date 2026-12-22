@@ -69,6 +69,12 @@ pulled_at: 2026-06-10T11:34:00Z
 
 No `push` counterpart is needed or in scope for `--full`. A full-thread file is read-only output.
 
+### Archive protection (R114)
+
+In 0.29.1, `topic push` strips the archive metadata and writes the entire thread into the opening post. `category push` can route the same file by `topic_id`. `post push` and an outbound `topic sync` can send the metadata as well. An inbound sync can overwrite the local archive.
+
+Refuse these operations for the existing export format, including during planning and with `--yes`. Recognise the combination of `topic_id`, `posts_count`, `pulled_at` and the first generated post heading (or a zero count and empty body). Preserve ordinary annotated Markdown and category exports. This catches accidental reuse of intact files. It cannot recognise arbitrary edits to those markers. No change to the export format or to creating a new topic or reply.
+
 ## Reference: API calls observed in the field
 
 Tested against forum.rcpch.tech (Discourse 3.x), topic 364, 27 posts.
