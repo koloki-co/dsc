@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Internal step of s/version++. Work on a copy beside the original so a
+# failed render or check never replaces the published history.
+set -euo pipefail
+tag="${1:?missing release tag}"
+file=CHANGELOG.md
+tmp=$(mktemp -d .changelog.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+
+previous=$(awk '/^## \[/ {print $2; exit}' "$file")
+latest=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+if [[ "$previous" != "[${latest#v}]" || "$tag" == "$latest" ]]; then
+  echo "Latest local tag $latest disagrees with $previous or the proposed release $tag. Check release tags before continuing." >&2
+  exit 1
+fi
+
+cp -p "$file" "$tmp/new"
+git-cliff --unreleased --tag "$tag" --prepend "$tmp/new"
+
+# Compare the original header and the entire old body byte for byte.
+sed '/^## \[/,$d' "$file" > "$tmp/header"
+sed '/^## \[/,$d' "$tmp/new" > "$tmp/new-header"
+sed -n '/^## \[/,$p' "$file" > "$tmp/history"
+sed -n '/^## \[/,$p' "$tmp/new" | sed '1d; /^## \[/,$!d' > "$tmp/new-history"
+if ! cmp -s "$tmp/header" "$tmp/new-header" ||
+   ! cmp -s "$tmp/history" "$tmp/new-history" ||
+   [[ $(grep -c '^# Changelog$' "$tmp/new") != 1 ]] ||
+   [[ $(awk '/^## \[/ {print $2; exit}' "$tmp/new") != "[${tag#v}]" ]]; then
+  echo "Refusing changelog: expected one new $tag section and unchanged release history." >&2
+  exit 1
+fi
+mv "$tmp/new" "$file"

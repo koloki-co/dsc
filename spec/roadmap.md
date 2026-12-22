@@ -1,6 +1,6 @@
 # Roadmap
 
-This is the work queue for `dsc`. [Planned](#planned) includes open decisions and defects. [In progress](#in-progress) includes released commands that still need field checks or further work. [Completed](#completed) records recent closures. See the [changelog](../CHANGELOG.md) for releases and the [previous roadmap](https://github.com/koloki-co/dsc/blob/1b27cee3be0815221e22e53a905ff5ecbbd2a300/spec/roadmap.md) for the detailed incident reports, implementation notes and mutation checks through 22 December 2026.
+Finish [work in progress](#in-progress) before starting [planned features](#planned). Fix defects first, then prioritise outstanding checks on shipped commands. Keep items that need an author decision or an authorised test environment visible. [Completed](#completed) records recent closures. See the [changelog](../CHANGELOG.md) for releases and the [previous roadmap](https://github.com/koloki-co/dsc/blob/1b27cee3be0815221e22e53a905ff5ecbbd2a300/spec/roadmap.md) for the detailed incident reports, implementation notes and mutation checks through 22 December 2026.
 
 Legend: [x] done, [~] partially done, [ ] not started. Keep each `R` number when an item moves. Never renumber or reuse one. Record work merged since the last release as implemented on `main` until it ships.
 
@@ -12,8 +12,7 @@ Legend: [x] done, [~] partially done, [ ] not started. Keep each `R` number when
 
 The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-cli-for-managing-multiple-discourses/410968) went ahead during alpha. The [compatibility contract](../docs/compatibility.md) takes effect at v1.0.0. Strict configuration loading (R101) shipped in 0.29.0.
 
-- [ ] **R107 - Preserve old changelog sections when releasing from a fresh clone.** `s/version++` regenerates the full changelog. The first 0.29.0 attempt in a fresh clone removed 33 lines because tags `v0.1.1`, `v0.1.3`, `v0.1.5`, `v0.1.6` and `v0.1.7` exist only in the maintainer's checkout. Do not push them: a `v*` tag can trigger publication under the old crate name. Test `git-cliff --unreleased --tag "$tag" --prepend CHANGELOG.md` with the existing header, reject deletion of history and rehearse in a fresh clone.
-- [ ] **R2 - Cut v1.0.0.** Settle R107 and review the compatibility commitments first. Rehearse from a clean, synchronised `main` with `s/test-fmt-clippy`, a strict docs build, `cargo audit`, `cargo publish --dry-run` and a review of the generated changelog.
+- [ ] **R2 - Cut v1.0.0.** Review the compatibility commitments first. Rehearse from a clean, synchronised `main` with `s/test-fmt-clippy`, a strict docs build, `cargo audit`, `cargo publish --dry-run` and a review of the generated changelog.
 
 ## Planned
 
@@ -89,6 +88,7 @@ These need operator demand and do not block 1.0.
 
 ## Completed
 
+- [x] **R107 - Preserve changelog history in a fresh clone.** A full regeneration lost 33 lines during the first 0.29.0 attempt. The [release helper](../s/prepend-changelog) now checks the header and every previous section before replacement. A fresh clone with only `v0.29.1` retained all 71 sections byte for byte with git-cliff 2.13.1. [Tests](../tests/changelog-test.rs) · [Local-only tag warning](spec.md).
 - [x] **R102 - Check `tag push` against `max_tag_length` (unreleased).** Refuse overlong names in both phases and verify each group's members before continuing. [Evidence](commands/tag-sync.md#dsc-tag-push-discourse-local_path).
 - [x] **R49 - Reassign topic and post authors.** Both commands shipped in 0.16.0. Topic reassignment was verified live. R73 covers both previews, including a missing opening post. Bulk file input remains deferred until requested. [Ownership](commands/topic-post-ownership.md).
 - [x] **R61 - Review lifecycle coverage.** The [PR checklist](../.github/pull_request_template.md) asks for supported verbs and reasons for omissions. The review found [full permalink coverage](commands/permalink.md#lifecycle-completeness-r61), [board operations and the ACL read limitation](https://github.com/koloki-co/dsc/pull/258) and [AI setup](commands/ai-setup.md#out-of-scope) with no secret rotation. PR descriptions did not consistently record the check. Keep tracking gaps under R11, R58, R68, R69, R70, R76, R88 and R98.
