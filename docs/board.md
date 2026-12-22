@@ -133,16 +133,24 @@ The plan reads the side-effect-free board index, shows each changed setting befo
 dsc --dry-run board edit myforum 3 --category 12 --category 14
 ```
 
+These are separate edits. Preview each one and check how many cards it would remove before applying it.
+
 ``` { .bash .copy }
-dsc board edit myforum 3 --name "Roadmap 2027" --card-style simple
+dsc --dry-run board edit myforum 3 --name "Roadmap 2027" --card-style simple
 ```
+
+``` { .bash .copy }
+dsc --dry-run board edit myforum 3 --tag needs-review
+```
+
+**Confirm the tag change and removal of any out-of-scope cards:**
 
 ``` { .bash .copy }
 dsc board edit myforum 3 --tag needs-review --yes
 ```
 
 ``` { .bash .copy }
-dsc board edit myforum 3 --clear-tags
+dsc --dry-run board edit myforum 3 --clear-tags
 ```
 
 ## Add a column
@@ -191,12 +199,14 @@ dsc --dry-run board column edit myforum 3 12 --title Review
 ```
 
 ``` { .bash .copy }
-dsc board column edit myforum 3 12 --tag needs-review --sort recency
+dsc --dry-run board column edit myforum 3 12 --tag needs-review --sort recency
 ```
 
 ``` { .bash .copy }
-dsc board column edit myforum 3 12 --clear-tag
+dsc --dry-run board column edit myforum 3 12 --clear-tag
 ```
+
+To apply one of these edits, check the planned fields and repeat that command without `--dry-run`.
 
 ## Move a column
 

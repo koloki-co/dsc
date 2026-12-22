@@ -142,16 +142,18 @@ dsc --dry-run ai enable myforum summarization ai_helper search/ask_ai
 ```
 
 ``` { .bash .copy }
-dsc ai enable myforum spam --llm "Claude Sonnet 5"
+dsc --dry-run ai enable myforum spam --llm "Claude Sonnet 5"
 ```
 
 ``` { .bash .copy }
-dsc ai enable myforum ai_helper --groups trust_level_1
+dsc --dry-run ai enable myforum ai_helper --groups trust_level_1
 ```
 
 ``` { .bash .copy }
-dsc ai disable myforum summarization/gists
+dsc --dry-run ai disable myforum summarization/gists
 ```
+
+Each example previews a separate change. Check the affected agents, groups and settings, then repeat only the command you want without `--dry-run`.
 
 Targets use the names `dsc ai status` shows: a module such as `summarization`, or one feature such as `search/ask_ai`. `enable` plans in dependency order and refuses up front, with the reason, if Discourse would reject a step: for example, summarization and the AI helper need a default LLM first.
 

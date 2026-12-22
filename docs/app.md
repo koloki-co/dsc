@@ -64,11 +64,23 @@ On `main` after 0.29.1, edits send the updated file over SSH stdin and restrict 
 Use `--dry-run` to inspect the before/after plan. A live edit requires `--yes`. The setting does not take effect until a rebuild; add `--rebuild` to run `./launcher rebuild app` after a successful edit. `dsc` refuses to start that rebuild if another launcher rebuild is already running.
 
 ``` { .bash .copy }
-dsc app env set myforum DISCOURSE_MAX_ADMIN_API_REQS_PER_MINUTE 120 --dry-run
+dsc app env set myforum \
+  DISCOURSE_MAX_ADMIN_API_REQS_PER_MINUTE 120 \
+  --rebuild --dry-run
 ```
 
+**The rebuild interrupts service.** Check the host and the proposed value before confirming:
+
 ``` { .bash .copy }
-dsc app env set myforum DISCOURSE_MAX_ADMIN_API_REQS_PER_MINUTE 120 --rebuild --yes
+dsc app env set myforum \
+  DISCOURSE_MAX_ADMIN_API_REQS_PER_MINUTE 120 \
+  --rebuild --yes
+```
+
+To remove a different setting without rebuilding, preview that change separately:
+
+``` { .bash .copy }
+dsc app env unset myforum DISCOURSE_CDN_URL --dry-run
 ```
 
 ``` { .bash .copy }
