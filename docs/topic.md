@@ -198,6 +198,10 @@ dsc topic restore <discourse> <topic-id>
 Restores a soft-deleted topic via Discourse's topic recovery endpoint. Supports global `-n` / `--dry-run`.
 
 ``` { .bash .copy }
+dsc -n topic restore myforum 1178
+```
+
+``` { .bash .copy }
 dsc topic restore myforum 1178
 ```
 
@@ -220,24 +224,35 @@ Discourse side effects you should expect:
 - **Reopen** adds a small-action "opened" post that *does* bump the topic, and re-applies the category's auto-close rule if one is set.
 
 ``` { .bash .copy }
-# Deprecate a documentation topic quietly
-dsc topic push myforum 1178 ./deprecated-notice.md --no-bump
-```
-
-``` { .bash .copy }
-dsc topic title myforum 1178 "DEPRECATED: Old install guide"
-```
-
-``` { .bash .copy }
-dsc topic tag myforum 1178 deprecated
-```
-
-``` { .bash .copy }
 dsc -n topic close myforum 1178
 ```
 
+Close the topic after checking its ID and current state:
+
 ``` { .bash .copy }
 dsc topic close myforum 1178
+```
+
+To allow replies again, preview reopening the topic:
+
+``` { .bash .copy }
+dsc -n topic reopen myforum 1178
+```
+
+### Deprecate a guide
+
+These optional edits replace the opening post, change the title and add a tag. Preview each change separately and check the replacement file. Remove `-n` only for the changes you want.
+
+``` { .bash .copy }
+dsc -n topic push myforum 1178 ./deprecated-notice.md --no-bump
+```
+
+``` { .bash .copy }
+dsc -n topic title myforum 1178 "DEPRECATED: Old install guide"
+```
+
+``` { .bash .copy }
+dsc -n topic tag myforum 1178 deprecated
 ```
 
 ## dsc topic move
@@ -294,6 +309,20 @@ dsc topic tag <discourse> <topic-id> <tag>
 
 Adds the given tag to the specified topic, preserving any existing tags. No-op (and prints a message) if the topic already has the tag. Supports `--dry-run` (`-n`).
 
+``` { .bash .copy }
+dsc -n topic tag myforum 1525 triage
+```
+
+### Preview tagging search results
+
+Check each matching topic before adding `triage`. Search results can change between runs. Apply the tag to the reviewed IDs individually.
+
+``` { .bash .copy }
+dsc search myforum "status:open category:bugs" --format json \
+  | jq -r '.[].id' \
+  | xargs -I{} dsc -n topic tag myforum {} triage
+```
+
 ## dsc topic untag
 
 ```text
@@ -303,15 +332,13 @@ dsc topic untag <discourse> <topic-id> <tag>
 Removes the given tag from the specified topic, leaving the others intact. No-op if the tag isn't present. Supports `--dry-run`.
 
 ``` { .bash .copy }
-# Tag every search hit with "triage"
-dsc search myforum "status:open category:bugs" --format json \
-  | jq -r '.[].id' \
-  | xargs -I{} dsc topic tag myforum {} triage
+dsc -n topic untag myforum 1525 archived
 ```
 
+Remove `archived` from the reviewed topic:
+
 ``` { .bash .copy }
-# Preview removal without committing
-dsc -n topic untag myforum 1525 archived
+dsc topic untag myforum 1525 archived
 ```
 
 ## dsc topic title
@@ -323,6 +350,10 @@ dsc topic title <discourse> <topic-id> <title>
 Renames a topic's title in place (`PUT /t/{id}.json`). Prints the old and new title, and - because the title drives the URL slug - a note when the topic URL changes. Supports `--dry-run`, which reads the topic and prints the current and target titles, the exact request (`PUT /t/{id}.json title=<new title>`) and the URL note without sending anything. If the topic already has exactly that title, `dsc` says so and sends nothing, with or without `--dry-run`.
 
 Useful after a `dsc category push` that created topics with slug-derived titles (e.g. `git-overview`):
+
+``` { .bash .copy }
+dsc -n topic title myforum 723 "Get Git: an overview of our workflow"
+```
 
 ``` { .bash .copy }
 dsc topic title myforum 723 "Get Git: an overview of our workflow"
@@ -346,13 +377,13 @@ dsc topic tags <discourse> <topic-id> [<tag>...]
 Sets a topic's **full** tag list atomically, replacing any existing tags (`PUT /t/{id}.json`). Pass no tags to clear all tags. This differs from `topic tag`/`topic untag`, which add or remove a single tag. Supports `--dry-run`, which reads the topic and prints the current and target lists plus the exact request without sending it (clearing is sent as a single empty `tags[]=` field).
 
 ``` { .bash .copy }
-# Initialise tags on a freshly-created topic
-dsc topic tags myforum 723 git developer-guide
+# Preview replacing the complete tag list
+dsc -n topic tags myforum 723 git developer-guide
 ```
 
 ``` { .bash .copy }
-# Clear all tags
-dsc topic tags myforum 723
+# Preview clearing every tag
+dsc -n topic tags myforum 723
 ```
 
 ## dsc topic change-owner
@@ -364,7 +395,12 @@ dsc topic change-owner <discourse> <topic-id> <username> [--post <post-id>]...
 Reassigns the visible author of one or more posts in a topic (`POST /t/{id}/change-owner.json`). With no `--post` flags, reassigns just the topic's first post (the OP) - what most people mean by "change the topic's owner". Pass one or more `--post <post-id>` flags to reassign specific replies instead. `<username>` is validated against the target Discourse before the mutating request is sent, so a typo fails fast rather than as a confusing Discourse error. Supports `--dry-run`, which prints the resolved post ID(s), current author(s), and target username without writing anything.
 
 ``` { .bash .copy }
-# Reassign a topic compiled on someone's behalf back to its actual author
+dsc -n topic change-owner myforum 723 janedoe
+```
+
+Reassign the opening post after checking the current and proposed authors:
+
+``` { .bash .copy }
 dsc topic change-owner myforum 723 janedoe
 ```
 
@@ -377,6 +413,6 @@ post 1001 in topic 723 reassigned: opsadmin → janedoe
 ```
 
 ``` { .bash .copy }
-# Reassign specific replies rather than the OP
-dsc topic change-owner myforum 723 janedoe --post 1002 --post 1005
+# Preview reassigning only these replies
+dsc -n topic change-owner myforum 723 janedoe --post 1002 --post 1005
 ```

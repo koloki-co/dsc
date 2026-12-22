@@ -2,8 +2,6 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Zensical adds the button before the code in reading order. Identify the
-// operation, including any final flags, when navigating directly by button.
 document.addEventListener("DOMContentLoaded", () => {
   // Keep the return link in the reading flow so it cannot cover a command.
   const article = document.querySelector("article.md-typeset");
@@ -13,6 +11,8 @@ document.addEventListener("DOMContentLoaded", () => {
     top.textContent = "Back to top";
     article.append(top);
   }
+  // Zensical puts the button before the code in reading order. Include
+  // the operation and final flags when navigating directly by button.
   for (const button of document.querySelectorAll('article button[data-md-type="copy"]')) {
     const code = button.closest("pre")?.querySelector("code");
     if (!code) continue;
@@ -24,6 +24,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const label = config ? `configuration starting with ${lines[0]}` :
       `${preview ? "preview " : ""}${command}`;
     button.setAttribute("aria-label", `Copy to clipboard: ${label}`);
+  }
+});
+
+// Search lives in its own shadow root. Match public control labels so a
+// theme change can fall back to the original styling without breaking search.
+window.addEventListener("load", () => {
+  for (const child of document.body.children) {
+    const root = child.shadowRoot;
+    if (!root?.querySelector('dialog[aria-label="Search"]')) continue;
+    const style = document.createElement("style");
+    style.textContent = `
+      button[aria-label="Close search"] {
+        min-width: 44px;
+        min-height: 44px;
+        color: var(--md-default-fg-color);
+      }
+      button[aria-label="Close search"] svg { display: none; }
+      button[aria-label="Close search"]::after { content: "Close"; font-size: 14px; }
+      [role="status"]:not(:empty):has(+ [role="listbox"]:empty)::after {
+        content: ". Try a command name, such as topic.";
+      }
+    `;
+    root.append(style);
   }
 });
 

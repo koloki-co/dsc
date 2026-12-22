@@ -64,6 +64,36 @@ fn copy_is_opt_in_and_shell_examples_copy_one_command() {
 }
 
 #[test]
+fn topic_edits_lead_with_a_preview_of_the_named_action() {
+    let topic = include_str!("../docs/topic.md");
+    for action in [
+        "push",
+        "reply",
+        "new",
+        "restore",
+        "close",
+        "move",
+        "tag",
+        "untag",
+        "title",
+        "tags",
+        "change-owner",
+    ] {
+        let section = topic
+            .split("\n## dsc topic ")
+            .find(|section| section.split_whitespace().next() == Some(action))
+            .unwrap();
+        let (_, example) = section.split_once("``` { .bash .copy }\n").unwrap();
+        let command = example.lines().find(|line| !line.starts_with('#')).unwrap();
+        assert!(
+            command.starts_with(&format!("dsc -n topic {action} ")),
+            "topic {action} starts with {command}"
+        );
+    }
+    assert!(!topic.contains("xargs -I{} dsc topic tag "));
+}
+
+#[test]
 fn preview_and_write_cannot_share_a_button() {
     assert!(!single_command(
         "dsc -n topic delete demo 1\ndsc topic delete demo 1"

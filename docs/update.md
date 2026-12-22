@@ -165,7 +165,7 @@ This command only reads the configured topic and creates the reply. It refuses u
 | `DSC_SSH_OS_UPDATE_CMD` | `sudo -n DEBIAN_FRONTEND=noninteractive apt update && sudo -n DEBIAN_FRONTEND=noninteractive apt upgrade -y` | OS update command. |
 | `DSC_SSH_OS_UPDATE_ROLLBACK_CMD` | *(none)* | Rollback command if OS update fails. |
 | `DSC_SSH_REBOOT_CMD` | `sudo -n reboot` | Reboot command. |
-| `DSC_SSH_OS_VERSION_CMD` | `lsb_release -d \| cut -f2` | OS version detection (fallback: `/etc/os-release`). |
+| `DSC_SSH_OS_VERSION_CMD` | <code>lsb_release -d &#124; cut -f2</code> | OS version detection (fallback: `/etc/os-release`). |
 | `DSC_SSH_UPDATE_CMD` | `cd /var/discourse && sudo -n ./launcher rebuild app` | Discourse rebuild command. |
 | `DSC_SSH_CLEANUP_CMD` | `sudo -n docker container prune -f && sudo -n docker image prune -f` | Post-rebuild cleanup command. Rootless installs omit `sudo -n`; preflight always uses the fixed, narrower `docker image prune -f`. |
 | `DSC_SSH_STRICT_HOST_KEY_CHECKING` | `accept-new` | SSH host key checking mode (set empty to omit). |

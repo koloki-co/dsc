@@ -62,7 +62,7 @@ body :is(a, button, [role="button"], pre > code):focus-visible,
 
 .md-typeset :is(p:not(.admonition-title), li) {
   text-wrap: pretty;
-  max-width: 74ch;
+  max-width: 59ch;
 }
 
 /* The button has its own space, including when the command wraps. */
