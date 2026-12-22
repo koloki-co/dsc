@@ -5,7 +5,7 @@
 use crate::api::{DiscourseClient, UserAction, UserSummary};
 use crate::cli::ListFormat;
 use crate::commands::common::{
-    emit_with, ensure_api_credentials, select_discourse, selected_discourses,
+    emit_with, ensure_api_credentials, render_form_fields, select_discourse, selected_discourses,
 };
 use crate::config::{Config, DiscourseConfig};
 use crate::utils::{normalize_baseurl, parse_since_cutoff};
@@ -406,18 +406,24 @@ pub fn user_suspend(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
+    // Both phases resolve the account first, so the plan names the same ID
+    // the real run sends to, and an unknown username fails the dry-run too.
+    let detail = client.fetch_user_detail(username)?;
+
     if dry_run {
         println!(
-            "[dry-run] {}: would suspend {} until {} (reason: {})",
+            "[dry-run] {}: would suspend {} (id:{}) until {} (reason: {}) (PUT /admin/users/{}/suspend.json {})",
             discourse.name,
-            username,
+            detail.username,
+            detail.id,
             until,
-            if reason.is_empty() { "<none>" } else { reason }
+            if reason.is_empty() { "<none>" } else { reason },
+            detail.id,
+            render_form_fields(&crate::api::suspend_user_payload(until, reason))
         );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     client.suspend_user(detail.id, until, reason)?;
     println!(
         "Suspended {} (id:{}) until {}",

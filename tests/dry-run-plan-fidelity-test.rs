@@ -444,6 +444,10 @@ const SERVER_WEBHOOKS_JSON: &str = r#"{"web_hooks":[],
 "extras":{"default_event_types":[5,{"id":1,"name":"topic_event"},3,5,0]},
 "total_rows_web_hooks":0}"#;
 
+/// The server returns the canonical spelling even for mixed-case lookups.
+const SERVER_SUSPEND_USER_JSON: &str =
+    r#"{"user":{"id":4242,"username":"troublemaker","suspended_till":null}}"#;
+
 #[derive(Default)]
 struct Recorder {
     /// Overrides the `GET /tag_groups.json` body when set; the default is
@@ -1199,6 +1203,31 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .expect("recorder lock")
             .puts
             .push((field("name"), field("value")));
+        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+    } else if method == "GET"
+        && path
+            .strip_prefix("/u/")
+            .and_then(|rest| rest.strip_suffix(".json?skip_track_visit=true"))
+            .is_some_and(|name| name.eq_ignore_ascii_case("troublemaker"))
+    {
+        ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
+    } else if method == "PUT"
+        && path.starts_with("/admin/users/")
+        && path.ends_with("/suspend.json")
+    {
+        // `user suspend`: recorded as `PUT <path>` -> every decoded form
+        // field in wire order, space-separated as the plan prints them, so an
+        // extra, missing, reordered or differently valued field is a mismatch.
+        let joined = decoded_form_fields(&body)
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("PUT {path}"), joined));
         ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
     } else if method == "PUT" {
         if let Some(name) = path
@@ -3478,5 +3507,78 @@ fn group_add_and_invite_bulk_refuse_a_line_holding_more_than_one_address() {
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "a refused address list must send nothing"
+    );
+}
+
+#[test]
+fn user_suspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // The reason can itself contain the request delimiter, spaces and form punctuation.
+    let reason = " Spam & abuse = 100% + more, café (PUT /example) ";
+    let until = "2026-12-31T00:00:00Z";
+    let flags = ["--until", until, "--reason", reason];
+    for (flags, until, reason) in [(&flags[..], until, reason), (&[][..], "forever", "")] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+
+        let mut dry_args = vec!["--dry-run", "user", "suspend", "mock", "TroubleMaker"];
+        dry_args.extend_from_slice(flags);
+        let note = if reason.is_empty() { "<none>" } else { reason };
+        let prefix = format!(
+            "[dry-run] mock: would suspend troublemaker (id:4242) until {until} (reason: {note}) (PUT "
+        );
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &dry_args,
+            &dry_args[1..],
+            |stdout| {
+                let request = stdout
+                    .trim_end()
+                    .strip_prefix(&prefix)
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or_else(|| panic!("unexpected suspension plan: {stdout}"));
+                let (path, fields) = request.split_once(' ').expect("PUT path and form fields");
+                BTreeMap::from([(format!("PUT {path}"), fields.to_string())])
+            },
+            &BTreeMap::from([(
+                "PUT /admin/users/4242/suspend.json".to_string(),
+                format!("suspend_until={until} reason={reason}"),
+            )]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `user suspend {flags:?}` run must send exactly one PUT"
+        );
+    }
+}
+
+#[test]
+fn user_suspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // The mock has no `nobody`, so both phases must stop at the lookup.
+    for args in [
+        &["--dry-run", "user", "suspend", "mock", "nobody"][..],
+        &["user", "suspend", "mock", "nobody"][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(!output.status.success(), "{args:?} must fail");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.is_empty(),
+            "{args:?} must not plan a suspension: {stdout}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("user detail request"), "{args:?}: {stderr}");
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "an unknown user must receive no suspension PUT"
     );
 }

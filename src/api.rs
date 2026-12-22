@@ -81,6 +81,7 @@ pub use upcoming_changes::{
 };
 pub use uploads::UploadInfo;
 pub use user_actions::UserAction;
+pub(crate) use users::suspend_user_payload;
 pub use users::{UserDetail, UserSummary};
 pub use webhooks::WebhookSummary;
 pub(crate) use webhooks::redact_webhook_url;
