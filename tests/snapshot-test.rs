@@ -209,6 +209,30 @@ esac
 }
 
 #[test]
+fn existing_manifest_timestamps_round_trip_through_verify_and_inventory() {
+    let f = Fixture::new();
+    let bundle = f.pull();
+    let path = bundle.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (stored, expected) in [
+        ("2026-07-01T12:34:56Z", "2026-07-01T12:34:56Z"),
+        ("2026-07-01T12:34:56.120Z", "2026-07-01T12:34:56.120Z"),
+        (
+            "2026-07-01T13:34:56.123456700+01:00",
+            "2026-07-01T12:34:56.123456700Z",
+        ),
+    ] {
+        manifest["captured_at"] = stored.into();
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let verified = json(f.run(&["snapshot", "verify", bundle.to_str().unwrap(), "-f", "json"]));
+        assert_eq!(verified["manifest"]["captured_at"], expected);
+        let list = json(f.run(&["snapshot", "list", "-f", "json"]));
+        assert_eq!(list[0]["captured_at"], expected);
+    }
+}
+
+#[test]
 fn snapshot_inventory_lists_locally_and_filters_by_manifest_source() {
     let f = Fixture::new();
     let bundle = f.pull();
@@ -357,9 +381,11 @@ fn pull_verify_and_fresh_install_preserve_the_tree_and_its_metadata() {
     let f = Fixture::new();
     let bundle = f.pull();
     let name = bundle.file_name().unwrap().to_str().unwrap();
-    chrono::NaiveDateTime::parse_from_str(
+    time::PlainDateTime::parse(
         name.strip_prefix("koloki-demo-").unwrap(),
-        "%Y%m%dT%H%M%S%.9fZ",
+        time::macros::format_description!(
+            "[year][month][day]T[hour][minute][second].[subsecond digits:9]Z"
+        ),
     )
     .unwrap();
     assert_eq!(bundle.parent().unwrap(), f.path("local"));

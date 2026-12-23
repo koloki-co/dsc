@@ -10,7 +10,7 @@ use crate::commands::common::{
 };
 use crate::commands::ssh::run_ssh_text;
 use crate::config::{Config, DiscourseConfig};
-use crate::utils::{atomic_write_private, is_json_path, slugify};
+use crate::utils::{atomic_write_private, current_utc_iso8601, is_json_path, slugify};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -782,7 +782,7 @@ pub fn theme_setting_pull(
         discourse_version: client.fetch_version().ok().flatten(),
         theme_id,
         theme_name,
-        pulled_at: Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+        pulled_at: Some(current_utc_iso8601()),
         settings,
     };
 

@@ -8,7 +8,8 @@
 //! See spec/update-log.md.
 
 use crate::cli::UpdateLogFormat;
-use crate::utils::{env_path, xdg_base_dir};
+use crate::timestamps::parse_utc;
+use crate::utils::{current_utc_iso8601, env_path, xdg_base_dir};
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -17,16 +18,12 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-fn now_iso() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
 fn now_epoch() -> i64 {
-    chrono::Utc::now().timestamp()
+    time::UtcDateTime::now().unix_timestamp()
 }
+
 fn iso_to_epoch(s: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|dt| dt.timestamp())
+    parse_utc(s).ok().map(|dt| dt.unix_timestamp())
 }
 
 /// Outcome category recorded for one forum's update pass.
@@ -121,7 +118,7 @@ fn field(s: &str) -> String {
 /// Append one record. Best-effort: a logging failure must never break an update,
 /// so errors are swallowed (with a one-line stderr note).
 pub fn append(forum: &str, kind: LogKind, from: &str, to: &str, detail: &str) {
-    let ts = now_iso();
+    let ts = current_utc_iso8601();
     let line = format!(
         "{}\t{}\t{}\t{}\t{}\t{}\n",
         ts,
@@ -341,6 +338,13 @@ mod tests {
         assert_eq!(parse_duration("90s").unwrap(), Duration::from_secs(90));
         assert!(parse_duration("5y").is_err());
         assert!(parse_duration("abc").is_err());
+    }
+
+    #[test]
+    fn existing_log_timestamps_compare_by_instant() {
+        assert_eq!(iso_to_epoch("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso_to_epoch("1970-01-01T01:00:00.999+01:00"), Some(0));
+        assert_eq!(iso_to_epoch("bad timestamp"), None);
     }
 
     #[test]

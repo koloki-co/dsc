@@ -8,8 +8,8 @@ use super::common::{emit_with, require_yes, select_discourse, shell_quote};
 use super::ssh::{build_ssh_command, run_ssh_capture_command};
 use crate::cli::{ListFormat, SnapshotCommand};
 use crate::config::{Config, DiscourseConfig};
+use crate::timestamps::{parse_utc, snapshot_timestamp};
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -17,6 +17,7 @@ use std::io::ErrorKind;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use time::{UtcDateTime, macros::format_description};
 
 const REMOTE_PARENT: &str = "/var";
 const REMOTE_TREE: &str = "/var/discourse";
@@ -42,6 +43,25 @@ impl CaptureMode {
     }
 }
 
+/// Manifests and inventory rows share a string format, but sort by instant.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+struct CapturedAt(UtcDateTime);
+
+impl TryFrom<String> for CapturedAt {
+    type Error = anyhow::Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        parse_utc(&value).map(Self)
+    }
+}
+
+impl From<CapturedAt> for String {
+    fn from(value: CapturedAt) -> Self {
+        snapshot_timestamp(value.0)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
@@ -49,7 +69,7 @@ pub(super) struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture_mode: Option<CaptureMode>,
     pub(super) source: String,
-    captured_at: DateTime<Utc>,
+    captured_at: CapturedAt,
     exporter_version: String,
     docker_mode: String,
     pub(super) architecture: String,
@@ -368,13 +388,16 @@ fn valid_spool(path: &str) -> bool {
         .is_some_and(|name| name.len() == 10 && name.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-fn snapshot_name(name: &str, time: DateTime<Utc>) -> String {
+fn snapshot_name(name: &str, time: UtcDateTime) -> String {
     let slug = crate::utils::slugify(name);
     let prefix: String = slug.chars().take(80).collect();
     format!(
         "{}-{}",
         prefix.trim_end_matches('-'),
-        time.format("%Y%m%dT%H%M%S%.9fZ")
+        time.format(format_description!(
+            "[year][month][day]T[hour][minute][second].[subsecond digits:9]Z"
+        ))
+        .expect("UTC timestamp has all snapshot name components")
     )
 }
 
@@ -431,7 +454,7 @@ fn snapshot_directory(
 struct InventoryEntry {
     path: PathBuf,
     source: Option<String>,
-    captured_at: Option<DateTime<Utc>>,
+    captured_at: Option<CapturedAt>,
     mode: &'static str,
     archive_bytes: Option<u64>,
 }
@@ -609,7 +632,7 @@ fn pull(
             "snapshot basis is from a different configured forum"
         );
     }
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let name = snapshot_name(&site.name, now);
     if dry_run {
         let parent = match fs::symlink_metadata(parent) {
@@ -681,7 +704,7 @@ fn pull(
                 version: if live { 2 } else { 1 },
                 capture_mode: live.then_some(mode),
                 source: site.name.clone(),
-                captured_at: now,
+                captured_at: CapturedAt(now),
                 exporter_version: env!("CARGO_PKG_VERSION").into(),
                 docker_mode: "rootful".into(),
                 architecture: (*arch).into(),
