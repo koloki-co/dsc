@@ -1281,9 +1281,11 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
     {
         ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
     } else if method == "PUT" && path.starts_with("/admin/users/") {
-        // Suspend prints decoded fields in wire order. Unsuspend expects an
-        // empty body, so keep even payloads the form decoder would discard.
-        let payload = if path.ends_with("/suspend.json") {
+        // The preview prints decoded fields in wire order. Keep malformed
+        // bodies visible, even when the form decoder would discard them.
+        let payload = if (path.ends_with("/suspend.json") || path.ends_with("/silence.json"))
+            && body.split('&').all(|field| field.contains('='))
+        {
             decoded_form_fields(&body)
                 .iter()
                 .map(|(key, value)| format!("{key}={value}"))
@@ -3905,4 +3907,47 @@ fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
 #[test]
 fn user_unsuspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
     assert_unknown_user_refused("unsuspend");
+}
+
+#[test]
+fn user_silence_previews_only_the_fields_sent_to_the_resolved_account() {
+    let until = "2026-12-31T12:00:00+01:00";
+    let reason = " Spam & abuse = 100% + café (PUT /example) ";
+    for (flags, fields) in [
+        (vec![], String::new()),
+        (vec!["--until", until], format!("silenced_till={until}")),
+        (vec!["--reason", reason], format!("reason={reason}")),
+        (
+            vec!["--until", until, "--reason", reason],
+            format!("silenced_till={until} reason={reason}"),
+        ),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let dir = TempDir::new().unwrap();
+        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+        let mut args = vec!["-n", "user", "silence", "mock", "TroubleMaker"];
+        args.extend(flags);
+        assert_dry_run_plan_matches_real_run(
+            &config,
+            &recorder,
+            &args,
+            &args[1..],
+            |stdout| {
+                let request = stdout
+                    .trim_end()
+                    .strip_prefix("[dry-run] mock: would silence troublemaker (id:4242) (PUT ")
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or_else(|| panic!("unexpected silence plan: {stdout}"));
+                let (path, body) = request.split_once(' ').unwrap_or((request, ""));
+                BTreeMap::from([(format!("PUT {path}"), body.to_string())])
+            },
+            &BTreeMap::from([("PUT /admin/users/4242/silence.json".to_string(), fields)]),
+        );
+        assert_eq!(recorder.lock().unwrap().puts.len(), 1);
+    }
+}
+
+#[test]
+fn user_silence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused("silence");
 }
