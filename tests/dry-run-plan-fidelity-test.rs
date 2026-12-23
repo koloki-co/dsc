@@ -1282,9 +1282,9 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
         ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
     } else if method == "PUT"
         && path.starts_with("/admin/users/")
-        && path.ends_with("/suspend.json")
+        && (path.ends_with("/suspend.json") || path.ends_with("/unsuspend.json"))
     {
-        // `user suspend`: recorded as `PUT <path>` -> every decoded form
+        // `user suspend` and `user unsuspend`: recorded as `PUT <path>` -> every decoded form
         // field in wire order, space-separated as the plan prints them, so an
         // extra, missing, reordered or differently valued field is a mismatch.
         let joined = decoded_form_fields(&body)
@@ -3863,5 +3863,73 @@ fn user_suspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run()
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "an unknown user must receive no suspension PUT"
+    );
+}
+
+#[test]
+fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // The typed casing differs from the server's, so the plan must name the
+    // resolved account, and the request must carry no form fields at all.
+    let dry_args = ["--dry-run", "user", "unsuspend", "mock", "TroubleMaker"];
+    let prefix = "[dry-run] mock: would unsuspend troublemaker (id:4242) (PUT ";
+    assert_dry_run_plan_matches_real_run(
+        &config_path,
+        &recorder,
+        &dry_args,
+        &dry_args[1..],
+        |stdout| {
+            let path = stdout
+                .trim_end()
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("unexpected unsuspension plan: {stdout}"));
+            assert!(
+                !path.contains(' '),
+                "the plan must list no form fields: {stdout}"
+            );
+            BTreeMap::from([(format!("PUT {path}"), String::new())])
+        },
+        &BTreeMap::from([(
+            "PUT /admin/users/4242/unsuspend.json".to_string(),
+            String::new(),
+        )]),
+    );
+    assert_eq!(
+        recorder.lock().expect("recorder lock").puts.len(),
+        1,
+        "the real `user unsuspend` run must send exactly one PUT"
+    );
+}
+
+#[test]
+fn user_unsuspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    // The mock has no `nobody`, so both phases must stop at the lookup.
+    for args in [
+        &["--dry-run", "user", "unsuspend", "mock", "nobody"][..],
+        &["user", "unsuspend", "mock", "nobody"][..],
+    ] {
+        let output = run_dsc(args, &config_path);
+        assert!(!output.status.success(), "{args:?} must fail");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.is_empty(),
+            "{args:?} must not plan an unsuspension: {stdout}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("user detail request"), "{args:?}: {stderr}");
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "an unknown user must receive no unsuspension PUT"
     );
 }

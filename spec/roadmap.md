@@ -74,8 +74,8 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 ### Regression coverage
 
 - [~] **R73 - Check dry-run plans against actual execution.** Compare printed targets and values with the requests a real invocation sends against the same frozen mock state. [Coverage by command](guarantees.md#r73-coverage) · [Tests](../tests/dry-run-plan-fidelity-test.rs) · [Nightly queue](nightly.md#queue). The comparison cannot guarantee that a live server stays unchanged between invocations.
-  - `topic title` shipped its exact request preview and same-title no-op in 0.29.1. `user suspend` on `main` now resolves the account and shows the request, including the reason. An unknown user fails before any write.
-  - Continue one API-backed mutation per run until covered. Candidates include `user unsuspend`, `silence`, `unsilence`, `promote`, `demote` and `user groups add|remove`. Keep the command inventory in the guarantee index.
+  - `topic title` shipped its exact request preview and same-title no-op in 0.29.1. `user suspend` and `user unsuspend` on `main` now resolve the account and show the request, including the suspension reason. An unknown user fails before any write.
+  - Continue one API-backed mutation per run until covered. Candidates include `user silence`, `unsilence`, `unsilence`, `promote`, `demote` and `user groups add|remove`. Keep the command inventory in the guarantee index.
 
 ## Stretch / exploratory
 
