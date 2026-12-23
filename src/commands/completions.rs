@@ -5,12 +5,12 @@
 use crate::cli::{Cli, CompletionCommand, CompletionShell};
 use crate::utils::{ensure_dir, env_base_dir};
 use anyhow::{Context, Result, anyhow};
-use clap::CommandFactory;
+use clap::{Command, CommandFactory};
 use clap_complete::{Shell, generate};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub fn run(
@@ -38,45 +38,89 @@ pub fn run(
     }
 }
 
+/// Render the same script for stdout, packaging and per-user installs.
 pub fn write_completions(shell: CompletionShell, dir: Option<&Path>) -> Result<()> {
     let mut cmd = Cli::command();
     let name = cmd.get_name().to_string();
+    let generator: Shell = shell.into();
+    let mut buffer = Vec::new();
+    generate(generator, &mut cmd, name, &mut buffer);
+    let script = String::from_utf8(buffer).context("decoding completions")?;
+    let script = match shell {
+        CompletionShell::Zsh => {
+            inject_zsh_dynamic_discourse_completion(inject_zsh_sort_style(script))
+        }
+        CompletionShell::Fish => complete_nested_fish_commands(&cmd, script)?,
+        _ => script,
+    };
     match dir {
         Some(dir) => {
             ensure_dir(dir)?;
-            let filename = completion_filename(shell);
-            let path = dir.join(filename);
-            let generator: Shell = shell.into();
-            if matches!(shell, CompletionShell::Zsh) {
-                let mut buffer = Vec::new();
-                generate(generator, &mut cmd, name, &mut buffer);
-                let content = String::from_utf8(buffer).context("decoding zsh completions")?;
-                let content = inject_zsh_sort_style(content);
-                let content = inject_zsh_dynamic_discourse_completion(content);
-                fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
-            } else {
-                let mut file = fs::File::create(&path)
-                    .with_context(|| format!("creating {}", path.display()))?;
-                generate(generator, &mut cmd, name, &mut file);
-            }
+            let path = dir.join(completion_filename(shell));
+            fs::write(&path, script).with_context(|| format!("writing {}", path.display()))?;
             println!("Completion script written to: {}", path.display());
         }
-        None => {
-            let generator: Shell = shell.into();
-            if matches!(shell, CompletionShell::Zsh) {
-                let mut buffer = Vec::new();
-                generate(generator, &mut cmd, name, &mut buffer);
-                let content = String::from_utf8(buffer).context("decoding zsh completions")?;
-                let content = inject_zsh_sort_style(content);
-                let content = inject_zsh_dynamic_discourse_completion(content);
-                print!("{}", content);
-            } else {
-                let mut stdout = io::stdout();
-                generate(generator, &mut cmd, name, &mut stdout);
+        None => io::stdout().lock().write_all(script.as_bytes())?,
+    }
+    Ok(())
+}
+
+fn fish_subcommands(cmd: &Command) -> impl Iterator<Item = (&str, &Command)> {
+    cmd.get_subcommands()
+        .filter(|sub| sub.get_name() != "help")
+        .flat_map(|sub| {
+            sub.get_name_and_visible_aliases()
+                .into_iter()
+                .map(move |name| (name, sub))
+        })
+}
+
+// clap_complete 4.6 stops after two subcommands. Generate each third-level
+// command in isolation so clap still owns quoting, value hints and choices.
+fn complete_nested_fish_commands(root: &Command, mut script: String) -> Result<String> {
+    // Parse options only up to the next command. A config path or positional
+    // named "edit" must not enable the options of `board edit`.
+    script.push_str(
+        r#"
+function __fish_dsc_using_path
+    set -l path $argv
+    set -l cmd (commandline -opc)
+    set -l specs (__fish_dsc_global_optspecs)
+    for part in $path
+        argparse -s $specs -- $cmd[2..] 2>/dev/null; or return 1
+        test "$argv[1]" = "$part"; or return 1
+        set cmd $argv
+    end
+    return 0
+end
+
+"#,
+    );
+    for (family, cmd) in fish_subcommands(root) {
+        if !fish_subcommands(cmd).any(|(_, sub)| sub.has_subcommands()) {
+            continue;
+        }
+        // A loose word match also offers `board edit` flags on `board column edit`.
+        script = script.replace(
+            &format!("__fish_dsc_using_subcommand {family}; and __fish_seen_subcommand_from "),
+            &format!("__fish_dsc_using_path {family} "),
+        );
+        for (group, sub) in fish_subcommands(cmd).filter(|(_, sub)| sub.has_subcommands()) {
+            let scope = format!("__fish_dsc_using_path {family} {group}");
+            // The empty final word matches only until the user picks a verb.
+            script = script.replace(&format!("{scope}\""), &format!("{scope} ''\""));
+            for (verb, leaf) in fish_subcommands(sub) {
+                let mut rules = Vec::new();
+                generate(Shell::Fish, &mut leaf.clone(), "dsc", &mut rules);
+                let rules = String::from_utf8(rules).context("decoding nested Fish completions")?;
+                script.push_str(&rules.replace(
+                    "complete -c dsc ",
+                    &format!("complete -c dsc -n \"{scope} {verb}\" "),
+                ));
             }
         }
     }
-    Ok(())
+    Ok(script)
 }
 
 fn completion_filename(shell: CompletionShell) -> &'static str {

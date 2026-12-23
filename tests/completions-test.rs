@@ -9,6 +9,67 @@ use std::process::Command;
 use tempfile::TempDir;
 
 #[test]
+fn fish_scopes_nested_options_to_the_full_command_path() {
+    use clap::CommandFactory;
+
+    fn check(cmd: &clap::Command, path: &str, rules: &[&str]) {
+        if path.split_whitespace().count() >= 3 {
+            let guard = format!("-n \"__fish_dsc_using_path {path}\"");
+            for option in cmd.get_arguments().filter_map(|arg| arg.get_long()) {
+                let flag = format!(" -l {option} ");
+                assert!(
+                    rules
+                        .iter()
+                        .any(|line| line.contains(&guard) && line.contains(&flag)),
+                    "Fish did not offer --{option} for dsc {path}"
+                );
+            }
+        }
+        for sub in cmd.get_subcommands().filter(|sub| sub.get_name() != "help") {
+            for name in sub.get_name_and_visible_aliases() {
+                check(sub, format!("{path} {name}").trim_start(), rules);
+            }
+        }
+    }
+
+    let dir = TempDir::new().unwrap();
+    let config = write_temp_config(&dir, "");
+    let output = run_dsc(&["completions", "fish"], &config);
+    assert!(output.status.success());
+    let script = String::from_utf8(output.stdout).unwrap();
+    let installed = run_dsc(
+        &[
+            "completions",
+            "install",
+            "--shell",
+            "fish",
+            "--dir",
+            dir.path().to_str().unwrap(),
+        ],
+        &config,
+    );
+    assert!(installed.status.success());
+    assert!(
+        fs::read_to_string(dir.path().join("dsc.fish")).unwrap() == script,
+        "installed Fish script differs from stdout"
+    );
+
+    let rules: Vec<_> = script
+        .lines()
+        .filter(|line| line.contains("__fish_dsc_using_path "))
+        .collect();
+    let mut cli = dsc::cli::Cli::command();
+    cli.build();
+    check(&cli, "", &rules);
+    // `board edit` must not match the last word of `board column edit`.
+    assert!(script.contains("__fish_dsc_using_path board edit\""));
+    assert!(
+        !script
+            .contains("__fish_dsc_using_subcommand board; and __fish_seen_subcommand_from edit\"")
+    );
+}
+
+#[test]
 fn completions_generate() {
     vprintln("e2e_completions: generate completions");
     let dir = TempDir::new().expect("tempdir");
