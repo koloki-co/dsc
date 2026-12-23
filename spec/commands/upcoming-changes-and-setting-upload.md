@@ -1,6 +1,6 @@
 # `dsc upcoming-change` and `dsc setting upload`
 
-> **Status: R59 Phases 1-2 implemented on `main`.** Discovery completed on 3 September 2026 against current Discourse source and a 16-forum fleet audit, then revalidated on 6 September 2026 against Discourse commit [`a6ade3e`](https://github.com/discourse/discourse/commit/a6ade3e9915f427d115f082a2ddbc6c208c5f3c1). `dsc upcoming-change list/show` (read-only) is implemented against fixture/unit tests; Phase 2 (enable/disable) is also implemented against a stateful mock; Phases 3-4 (`setting upload`, live compatibility capture) remain.
+> **Status: R59 phases 1-3 implemented.** Discovery on 3 September 2026 covered Discourse source and a 16-forum fleet audit. Phases 1-2 cover Upcoming Changes. Phase 3 adds `setting upload` (unreleased). [Upload tests](../../tests/setting-upload-test.rs) check the request sequence and recovery messages offline. Phase 4 still needs a resettable forum.
 
 ## Problem
 
@@ -8,7 +8,7 @@ Two supported Discourse administration workflows are not representable safely in
 
 1. Hidden Upcoming Changes cannot be listed, inspected, enabled, or disabled. `dsc setting get` cannot retrieve them because they are intentionally absent from the ordinary site-settings API.
 2. `dsc upload` creates composer-style uploads but cannot perform the validated upload-and-bind workflow required by upload-type site settings such as `llms_txt`, logos, and favicons.
-3. The existing upload client still sends Discourse's deprecated multipart field `type`; supported Discourse versions require its replacement, `upload_type`.
+3. The upload client in 0.18.0 sends Discourse's deprecated multipart field `type`. Its replacement is `upload_type`.
 
 The immediate driver is core Discourse's `enable_generated_llms_txt` Upcoming Change and the need to replace a third-party LLM-index plugin with reviewed native custom files. The commands must remain general rather than embedding `llms.txt` policy in `dsc`.
 
@@ -95,7 +95,7 @@ llms_txt=/uploads/default/original/.../llms.txt
 
 The setting value is the upload URL, not the upload ID or `upload://` short URL. Supplying `site_setting_name` during upload allows Discourse's `UploadValidator` to apply setting-specific type and extension rules.
 
-`upload_type` is the supported multipart field. Discourse deprecated the old `type` field in 3.4 with removal targeted for 3.5. Phase 3 must update the shared upload client to send `upload_type` for both `dsc upload` and `dsc setting upload`; no fallback to `type` is required under `dsc`'s current-stable-only Discourse compatibility policy.
+Discourse deprecated the old `type` field in 3.4. The [shared upload client](../../src/api/uploads.rs) sends `upload_type` for both `dsc upload` and `dsc setting upload`. The [multipart tests](../../tests/multipart-upload-test.rs) check that a retry sends the complete file and omits `type`.
 
 ## Data Model
 
@@ -173,7 +173,7 @@ The server validates the effective target when enabling and records the change. 
 4. Under `--dry-run`, report the local file, size, setting, previous value, upload request context, and intended bind/verification steps. Do not upload.
 5. Upload with `upload_type=site_setting`, `for_site_setting=true`, and `site_setting_name=<setting>`.
 6. Require a non-empty raw `url` and upload ID in the response.
-7. Compare the canonical returned URL with the current setting. If they already match, skip the PUT and report `unchanged`; Discourse may reuse an existing upload by digest.
+7. Read the current setting again after the upload. If its URL matches the returned URL, skip the PUT and report `unchanged`; Discourse may reuse an existing upload by digest. If another value has replaced the previous one, refuse the PUT. Discourse does not offer an atomic compare-and-set, so a change between this read and the PUT is still possible.
 8. Otherwise update the setting using the returned raw URL.
 9. Re-fetch the setting and require it to resolve to the new upload URL.
 10. Emit the previous value and new upload details in structured output.
@@ -203,7 +203,13 @@ If upload succeeds but binding fails, re-fetch when possible, return non-zero, a
 - Upload succeeds but setting update fails.
 - Setting update succeeds but post-verification differs because of serialization, CDN URL rewriting, or a concurrent administrator change.
 
-For URL verification, compare the canonical setting value returned by Discourse rather than assuming byte-for-byte equivalence with a CDN-decorated upload response. Discovery tests must establish the exact response representation before implementation.
+### Source check, 23 December 2026
+
+Discourse stable `93e3861`: [UploadsController](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/app/controllers/uploads_controller.rb) accepts `upload_type`, `for_site_setting` and `site_setting_name`. [UploadValidator](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/lib/validators/upload_validator.rb) checks staff status, extension and size for the named setting. [UploadSerializer](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/app/serializers/upload_serializer.rb) returns `object.url` directly for a setting upload. [SiteSettingExtension](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/lib/site_setting_extension.rb) serialises the setting with `value.to_s`; [Upload#to_s](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/app/models/upload.rb) returns `url`. Compare the raw strings exactly. Do not infer a match from a shared filename or strip a storage host. [Admin::SiteSettingsController](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/app/controllers/admin/site_settings_controller.rb) uses the setting name as the form key and returns 204 on success.
+
+Accept root-relative, protocol-relative and HTTP(S) asset URLs. Refuse user-info, queries and fragments so a plan, result or recovery message cannot publish credentials or signed links. Keep an existing empty string or null in the result. These are source and fixture checks; the disposable-forum exercise remains separate.
+
+[SiteSetting::Update](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/app/services/site_setting/update.rb) resolves the URL with `Upload.get_from_url(raw_value) || ""`. A successful PUT can therefore clear a setting if the URL no longer resolves. Verify the stored URL after each bind and check that the previous upload still exists before restoring it.
 
 ## Tests
 
@@ -249,9 +255,9 @@ Do not add this upload mutation to the standard `s/test-live` suite until a prea
 
 | Phase | Deliverable | Effort |
 | --- | --- | --- |
-| 1 | Upcoming Change list/show and typed API response | Small - **implemented on `main`** |
-| 2 | Explicit enable/disable with dry-run and post-verification | Small |
-| 3 | `setting upload` validated upload, binding, output, and failure recovery | Medium |
+| 1 | Upcoming Change list/show and typed API response | Small - implemented |
+| 2 | Explicit enable/disable with dry-run and post-verification | Small - implemented |
+| 3 | `setting upload` validated upload, binding, output, and failure recovery | Medium - implemented, unreleased |
 | 4 | Resettable-forum compatibility capture and documentation; automate only after cleanup is prearmable | Small |
 
 ## Backward compatibility

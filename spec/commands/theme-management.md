@@ -109,7 +109,7 @@ dsc theme asset list <discourse> <theme-id>
 ```
 
 - Uploads `<file>` (reusing the existing `dsc upload` path), then writes a `theme_upload_var` `theme_field` named `<name>` bound to the resulting upload. Needed for ACCM's centred-logo image and brand imagery.
-- Note: the site-wide header logos (`logo`, `logo_small`, `mobile_logo`) are **site settings**, already settable via `dsc setting set` + `dsc upload`; `theme asset` is specifically for theme-scoped `$var` assets.
+- Use [`dsc setting upload`](upcoming-changes-and-setting-upload.md) for site-wide header logos (`logo`, `logo_small`, `mobile_logo`). `theme asset` handles theme-scoped `$var` assets.
 
 ## Phase 3 - nice to have (implemented)
 

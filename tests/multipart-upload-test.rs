@@ -83,7 +83,18 @@ fn mock(steps: Vec<(&'static str, u16)>) -> (DiscourseClient, JoinHandle<()>) {
             assert!(body.starts_with(format!("--{boundary}\r\n").as_bytes()));
             assert!(body.ends_with(format!("\r\n--{boundary}--\r\n").as_bytes()));
             let (field, mime, text_fields): (&str, &str, &[(&str, &str)]) = match path {
-                "/uploads.json" => ("file", "", &[("type", "composer"), ("synchronous", "true")]),
+                "/uploads.json" => {
+                    assert!(
+                        !body
+                            .windows(b"name=\"type\"".len())
+                            .any(|part| part == b"name=\"type\"")
+                    );
+                    (
+                        "file",
+                        "",
+                        &[("upload_type", "composer"), ("synchronous", "true")],
+                    )
+                }
                 "/admin/themes/import.json" => ("bundle", "", &[]),
                 CURRENT => ("file", "Content-Type: image/png\r\n", &[("name", "sample")]),
                 LEGACY_JSON | LEGACY_PATH => (

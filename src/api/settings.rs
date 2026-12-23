@@ -4,10 +4,17 @@
 
 use super::client::{DiscourseClient, ResponseBody};
 use super::error::http_error;
+use super::uploads::setting_upload_response;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+pub(crate) const SITE_SETTINGS_PATH: &str = "/admin/site_settings.json";
+
+pub(crate) fn site_setting_path(setting: &str) -> String {
+    format!("/admin/site_settings/{setting}.json")
+}
 
 /// A single site setting with its full metadata, as returned by
 /// `GET /admin/site_settings.json`.
@@ -33,8 +40,7 @@ struct SiteSettingsResponse {
 }
 
 impl DiscourseClient {
-    /// Update a site setting by name (admin only).
-    pub fn update_site_setting(&self, setting: &str, value: &str) -> Result<()> {
+    fn put_site_setting(&self, setting: &str, value: &str) -> Result<reqwest::blocking::Response> {
         let setting = setting.trim();
         if setting.is_empty() {
             return Err(anyhow!("missing site setting name for site setting update"));
@@ -45,9 +51,29 @@ impl DiscourseClient {
                 setting
             ));
         }
-        let path = format!("/admin/site_settings/{}.json", setting);
+        let path = site_setting_path(setting);
         let payload = site_setting_form(setting, value);
-        let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
+        self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))
+    }
+
+    /// Bind a setting upload without including the server's error body in diagnostics.
+    pub(crate) fn bind_setting_upload(&self, setting: &str, url: &str) -> Result<()> {
+        setting_upload_response(
+            self.put_site_setting(setting, url),
+            "setting upload binding",
+        )?;
+        Ok(())
+    }
+
+    /// Read the ordinary catalogue with the same privacy rules as upload and bind.
+    pub(crate) fn setting_upload_catalogue(&self) -> Result<Value> {
+        let text = setting_upload_response(self.get(SITE_SETTINGS_PATH), "site settings lookup")?;
+        serde_json::from_str(&text).context("parsing site settings list response")
+    }
+
+    /// Update a site setting by name (admin only).
+    pub fn update_site_setting(&self, setting: &str, value: &str) -> Result<()> {
+        let response = self.put_site_setting(setting, value)?;
         let status = response.status();
         let text = response
             .text_capped()
@@ -60,7 +86,7 @@ impl DiscourseClient {
 
     /// Fetch all site settings (admin only). Returns raw JSON value.
     pub fn list_site_settings(&self) -> Result<Value> {
-        let response = self.get("/admin/site_settings.json")?;
+        let response = self.get(SITE_SETTINGS_PATH)?;
         let status = response.status();
         let text = response
             .text_capped()
@@ -77,7 +103,7 @@ impl DiscourseClient {
     /// Returns one `SiteSettingDetail` per setting, preserving the
     /// `default`, `description`, `category`, and `type` fields.
     pub fn list_site_settings_detailed(&self) -> Result<Vec<SiteSettingDetail>> {
-        let response = self.get("/admin/site_settings.json")?;
+        let response = self.get(SITE_SETTINGS_PATH)?;
         let status = response.status();
         let text = response
             .text_capped()

@@ -225,7 +225,7 @@ dsc theme asset unset <discourse> <theme-id> <name>          [--dry-run]
 - `set` uploads `<file>`, then binds it as a `theme_upload_var` field named `<name>` on the `common` target - referenceable as `$name` in the theme's SCSS.
 - `list` shows the theme's bound upload assets (name, filename, URL).
 - `unset` removes a binding (deletes the `theme_upload_var` field).
-- Site-wide header logos (`logo`, `logo_small`, `mobile_logo`) are **site settings**, not theme assets - set those with `dsc setting set` + `dsc upload`. `theme asset` is for theme-scoped `$var` images/fonts.
+- For site-wide header logos (`logo`, `logo_small`, `mobile_logo`), use [`dsc setting upload`](setting.md#dsc-setting-upload) so Discourse checks the file against the setting's rules. `theme asset` manages images and fonts referenced by a theme's `$var` names.
 
 ``` { .bash .copy }
 dsc theme asset set accm 11 centred_logo ./logo.png

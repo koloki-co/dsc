@@ -1621,6 +1621,18 @@ fn main() -> Result<()> {
 
         Commands::Setting {
             command:
+                SettingCommand::Upload {
+                    discourse,
+                    setting,
+                    file,
+                    format,
+                },
+        } => commands::setting::upload_site_setting(
+            &config, &discourse, &setting, &file, format, dry_run,
+        ),
+
+        Commands::Setting {
+            command:
                 SettingCommand::Get {
                     discourse,
                     setting,
