@@ -2,9 +2,10 @@
 
 Runs remote OS and Discourse update workflows over SSH.
 
-`dsc update` can reboot hosts and interrupt service. Both `update` and `update report` refuse `--dry-run` before doing any work. `update log` reads local history. Use [`dsc version`](version.md) to check the current Discourse version without starting an update.
+`dsc update` can reboot hosts and interrupt service. Run [`dsc update check`](#check-before-updating) first to see which forums are ready. `update report` refuses `--dry-run`. `update log` reads local history.
 
 ```
+dsc update check <name|all> [options] [--format text|json|yaml]
 dsc update <name|all> [-p [N]] [--skip-recent [DUR]] [--force] [--no-changelog] [--yes] [--branch <BRANCH>]
 dsc update log [--latest] [--since <DUR>] [--format text|md|json]
 dsc update report <name> <payload.md> [--yes]
@@ -18,6 +19,41 @@ dsc update report <name> <payload.md> [--yes]
 - `--no-changelog` — skip changelog posting.
 - `--yes` (or `-y`) — auto-confirm the changelog post prompt (non-interactive mode).
 - `--branch <branch>` — Discourse branch to compare against (default: per-forum `discourse_branch` config key, or `latest` when unset). Use `stable` for sites that track the Discourse stable branch.
+
+## Check before updating
+
+``` { .bash .copy }
+dsc update check all
+```
+
+`dsc update check` reports whether each forum is ready and lists the steps an update would take. `dsc --dry-run update` does the same. Neither changes the host, the forum or the update log. Both accept the flags above, plus `--format text|json|yaml`, and check three forums at a time unless `-p` says otherwise.
+
+Every selected forum is checked, even after one fails. Each gets one result:
+
+- `ready`: nothing needs attention.
+- `warn`: an update can start, but read the warnings first.
+- `blocked`: an update would fail or be unsafe, or a required check gave no answer.
+- `skipped`: a rebuild is already running, or `--skip-recent` applies.
+
+The command exits non-zero if any forum is `blocked`. Warnings alone exit zero.
+
+| Check | Problem found |
+| --- | --- |
+| `http`: `/srv/status` answers | blocked |
+| `ssh`: the host accepts a connection | blocked |
+| `rebuild`: no `./launcher rebuild` is running | skipped, or warn with `--force` |
+| `docker`: `app` is under the configured daemon | blocked or warn |
+| `checkout`: `/var/discourse` is safe to update (rootless hosts) | blocked |
+| `disk`: `/` has the minimum free space | blocked. Warns if the next base image still has to be downloaded and less than 5 GiB would remain above the minimum |
+| `changelog`: the configured topic is open | blocked. Warns if posting is not configured |
+| `version`: running and target commits | warn if unknown |
+| `reboot`: none already pending | warn |
+| `packages`: pending kernel or Docker packages | warn |
+| `backup`: newest backup against `backup_frequency`, and whether uploads are included | warn |
+
+A check describes the forum at that moment. Package counts come from the host's cached lists, because refreshing them would change the host. The branch tip, disk space and SSH access can all change before the update runs. A listed backup has not been tested by restoring it.
+
+On rootless hosts, `checkout` often shows `unknown` because `origin/main` has moved since the last fetch. That is a warning. The update itself fetches and decides.
 
 ## Update workflow
 
@@ -89,7 +125,7 @@ The changelog is posted as a checklist to the topic specified by `changelog_topi
 
 !!! warning "Fleet updates can reboot hosts"
 
-    `all` targets every configured forum with SSH access. Up to four hosts can be offline together in this example. `dsc update` refuses `--dry-run`. Check the targets with [`dsc list`](list.md) before starting. `--yes` confirms changelog posting.
+    `all` targets every configured forum with SSH access. Up to four hosts can be offline together in this example. Run [`dsc update check all`](#check-before-updating) before starting. `--yes` confirms changelog posting.
 
 ``` { .bash .copy }
 dsc update all -p 4 --yes
