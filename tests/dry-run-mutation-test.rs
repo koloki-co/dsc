@@ -94,6 +94,12 @@ fn get_body(path: &str) -> String {
     if p == "/posts/999.json" {
         return r#"{"id":999,"topic_id":888,"post_number":3,"raw":"hello","cooked":"<p>hello</p>","username":"tester","created_at":"2026-01-01T00:00:00.000Z","category_id":4,"deleted_at":"2026-06-30T14:31:08Z"}"#.to_string();
     }
+    if matches!(
+        p,
+        "/posts/1/revisions/2.json" | "/posts/1/revisions/latest.json"
+    ) {
+        return r#"{"post_id":1,"current_revision":2}"#.to_string();
+    }
     if p.starts_with("/posts/") {
         return post.to_string();
     }
@@ -290,7 +296,9 @@ fn run_dsc_with_input(args: &[&str], config: &Path, input: Option<&str>) -> (Str
         // The SSH-templated commands render these into their dry-run plan.
         .env("DSC_SSH_PLUGIN_INSTALL_CMD", "echo plugin install {url}")
         .env("DSC_SSH_PLUGIN_REMOVE_CMD", "echo plugin remove {name}")
-        .env("DSC_SSH_THEME_REMOVE_CMD", "echo theme remove {name}");
+        .env("DSC_SSH_THEME_REMOVE_CMD", "echo theme remove {name}")
+        // Keep `update check` off the real GitHub.
+        .env("DSC_TEST_GITHUB_BASE", "http://127.0.0.1:9");
     let out = if let Some(input) = input {
         let mut child = command
             .stdin(Stdio::piped())
@@ -774,7 +782,9 @@ const CASES: &[Case] = &[
         &["user-field", "push", "mock", "USERFIELDS"],
         false,
     ),
-    ("update", &["update", "mock"], true),
+    // A read-only check, so it prints a report without the [dry-run] marker.
+    ("update", &["update", "mock"], false),
+    ("update check", &["update", "check", "mock"], false),
     ("update report", &["update", "report", "mock", "BODY"], true),
     // SSH-driven mutations: a dry run must describe the remote command only.
     (

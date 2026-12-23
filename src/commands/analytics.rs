@@ -19,15 +19,16 @@ use crate::api::{AdminReport, DiscourseClient};
 use crate::cli::AnalyticsFormat;
 use crate::commands::common::{ensure_api_credentials, select_discourse};
 use crate::config::Config;
-use crate::utils::parse_since_cutoff;
-use anyhow::Result;
-use chrono::{DateTime, Datelike, Duration, Utc};
+use crate::timestamps::report_timestamp;
+use crate::utils::parse_since_at;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::io::{self, IsTerminal};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use time::{SignedDuration, UtcDateTime};
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -90,7 +91,7 @@ pub fn analytics(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
-    let now = Utc::now();
+    let now = UtcDateTime::now();
 
     // Resolve windows per mode. Order matters: position 0 is the
     // "primary" column (the one shown alone in single-window mode); the
@@ -100,7 +101,7 @@ pub fn analytics(
         parse_periods(raw, now)?
     } else if compare {
         let cur = window_from_since(since, now)?;
-        let prev = previous_window_of(&cur);
+        let prev = previous_window_of(&cur)?;
         vec![cur, prev]
     } else {
         vec![window_from_since(since, now)?]
@@ -138,8 +139,8 @@ pub fn analytics(
 // Window helpers
 // ---------------------------------------------------------------------------
 
-fn window_from_since(since: &str, now: DateTime<Utc>) -> Result<Window> {
-    let cutoff = parse_since_cutoff(since)?;
+fn window_from_since(since: &str, now: UtcDateTime) -> Result<Window> {
+    let cutoff = parse_since_at(since, now)?;
     let (start, end) = if cutoff <= now {
         (cutoff, now)
     } else {
@@ -153,17 +154,19 @@ fn window_from_since(since: &str, now: DateTime<Utc>) -> Result<Window> {
     })
 }
 
-fn previous_window_of(w: &Window) -> Window {
-    let len = w.duration();
-    Window {
-        since: w.since - len,
+fn previous_window_of(w: &Window) -> Result<Window> {
+    Ok(Window {
+        since: w
+            .since
+            .checked_sub(w.duration())
+            .context("previous window is outside the supported date range")?,
         until: w.since,
         label: w.label.clone(),
         clamped: false,
-    }
+    })
 }
 
-fn parse_periods(raw: &str, now: DateTime<Utc>) -> Result<Vec<Window>> {
+fn parse_periods(raw: &str, now: UtcDateTime) -> Result<Vec<Window>> {
     let mut out = Vec::new();
     for piece in raw.split(',') {
         let p = piece.trim();
@@ -190,22 +193,22 @@ pub enum SectionFilter {
     Health,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 struct Window {
-    since: DateTime<Utc>,
-    until: DateTime<Utc>,
+    since: UtcDateTime,
+    until: UtcDateTime,
     label: String,
     clamped: bool,
 }
 
 impl Window {
     fn iso_date_since(&self) -> String {
-        format_yyyy_mm_dd(&self.since)
+        self.since.date().to_string()
     }
     fn iso_date_until(&self) -> String {
-        format_yyyy_mm_dd(&self.until)
+        self.until.date().to_string()
     }
-    fn duration(&self) -> Duration {
+    fn duration(&self) -> SignedDuration {
         self.until - self.since
     }
 }
@@ -273,7 +276,7 @@ impl Metric {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 struct AnalyticsReport {
     schema: u32,
     discourse: String,
@@ -786,11 +789,10 @@ fn render_table(report: &AnalyticsReport) -> Result<()> {
 
 fn print_header_text(report: &AnalyticsReport) {
     if report.snapshot {
-        let now = Utc::now();
         println!(
             "analytics for {} — snapshot at {} UTC",
             report.discourse,
-            now.format("%Y-%m-%d %H:%M")
+            snapshot_minute()
         );
     } else {
         let w = &report.windows[0];
@@ -823,10 +825,7 @@ fn render_markdown(report: &AnalyticsReport, table: bool) -> Result<()> {
     println!("# analytics for {}", report.discourse);
     println!();
     if report.snapshot {
-        println!(
-            "Snapshot at **{}**",
-            Utc::now().format("%Y-%m-%d %H:%M UTC")
-        );
+        println!("Snapshot at **{} UTC**", snapshot_minute());
     } else {
         let w = &report.windows[0];
         println!(
@@ -1115,8 +1114,9 @@ fn format_minutes(x: f64) -> String {
     }
 }
 
-fn format_yyyy_mm_dd(d: &DateTime<Utc>) -> String {
-    format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+fn snapshot_minute() -> String {
+    let now = UtcDateTime::now();
+    format!("{} {:02}:{:02}", now.date(), now.hour(), now.minute())
 }
 
 // ---------------------------------------------------------------------------
@@ -1137,8 +1137,8 @@ fn report_to_json(report: &AnalyticsReport) -> Value {
                 .map(|w| {
                     json!({
                         "label": w.label,
-                        "since": w.since.to_rfc3339(),
-                        "until": w.until.to_rfc3339(),
+                        "since": report_timestamp(w.since),
+                        "until": report_timestamp(w.until),
                     })
                 })
                 .collect(),
@@ -1276,7 +1276,7 @@ mod tests {
 
     #[test]
     fn parse_periods_default_set() {
-        let now = Utc::now();
+        let now = UtcDateTime::now();
         let ws = parse_periods("24h,7d,30d,1y", now).unwrap();
         assert_eq!(ws.len(), 4);
         assert_eq!(ws[0].label, "24h");
@@ -1285,22 +1285,46 @@ mod tests {
 
     #[test]
     fn parse_periods_skips_blanks() {
-        let now = Utc::now();
+        let now = UtcDateTime::now();
         let ws = parse_periods("7d, ,30d", now).unwrap();
         assert_eq!(ws.len(), 2);
     }
 
     #[test]
     fn parse_periods_rejects_empty() {
-        let now = Utc::now();
+        let now = UtcDateTime::now();
         assert!(parse_periods("", now).is_err());
     }
 
     #[test]
+    fn structured_windows_preserve_utc_offsets_and_subseconds() {
+        let now = time::macros::datetime!(2026-01-01 00:00:00.120).as_utc();
+        let window = window_from_since("2026-01-01T00:30:00+01:00", now).unwrap();
+        assert_eq!(window.iso_date_since(), "2025-12-31");
+        assert_eq!(window.iso_date_until(), "2026-01-01");
+        let report = AnalyticsReport {
+            schema: SCHEMA_VERSION,
+            discourse: "mock".into(),
+            snapshot: false,
+            windows: vec![window],
+            column_headers: vec!["value".into()],
+            growth: None,
+            activity: None,
+            health: None,
+        };
+        let output = report_to_json(&report);
+        assert_eq!(output["windows"][0]["since"], "2025-12-31T23:30:00+00:00");
+        assert_eq!(
+            output["windows"][0]["until"],
+            "2026-01-01T00:00:00.120+00:00"
+        );
+    }
+
+    #[test]
     fn previous_window_is_immediately_preceding() {
-        let now = Utc::now();
+        let now = UtcDateTime::now();
         let cur = window_from_since("7d", now).unwrap();
-        let prev = previous_window_of(&cur);
+        let prev = previous_window_of(&cur).unwrap();
         assert_eq!(prev.until, cur.since);
         assert_eq!(prev.duration(), cur.duration());
     }

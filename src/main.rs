@@ -67,6 +67,75 @@ fn map_permalink_target(target: PermalinkTargetArgs) -> Option<dsc::api::Permali
         .or(to_user.map(PermalinkTarget::User))
 }
 
+/// Validate the shared `update` options once, then update or only check.
+fn run_update(config: &dsc::config::Config, args: UpdateArgs, check: bool) -> Result<()> {
+    let UpdateArgs {
+        discourse,
+        parallel,
+        post_changelog,
+        yes,
+        force,
+        skip_recent,
+        branch,
+        format,
+    } = args;
+    let skip_recent = skip_recent
+        .map(|s| commands::update_log::parse_duration(&s))
+        .transpose()?;
+    let Some(name) = discourse else {
+        return Err(anyhow!(
+            "specify a discourse name or 'all' (or `dsc update log`)"
+        ));
+    };
+    if name == "all" && parallel == Some(0) {
+        return Err(anyhow!("--parallel width must be at least 1"));
+    }
+    if name != "all" && parallel.is_some() {
+        return Err(anyhow!("--parallel only applies to 'dsc update all'"));
+    }
+    if check {
+        return commands::update::update_check(
+            config,
+            &name,
+            &commands::update::CheckOptions {
+                parallel,
+                post_changelog,
+                yes,
+                force,
+                skip_recent,
+                branch: branch.as_deref(),
+                format: format.unwrap_or(ListFormat::Text),
+            },
+        );
+    }
+    if format.is_some() {
+        return Err(anyhow!(
+            "--format only applies to 'dsc update check' or --dry-run"
+        ));
+    }
+    if name == "all" {
+        commands::update::update_all(
+            config,
+            parallel,
+            post_changelog,
+            yes,
+            force,
+            skip_recent,
+            branch.as_deref(),
+        )
+    } else {
+        commands::update::update_one(
+            config,
+            &name,
+            post_changelog,
+            yes,
+            force,
+            skip_recent,
+            branch.as_deref(),
+        )
+    }
+}
+
 /// Dispatch a palette subcommand. Shared by the top-level `dsc palette`
 /// (deprecated) and the canonical `dsc theme palette`.
 fn run_palette(config: &dsc::config::Config, command: PaletteCommand, dry_run: bool) -> Result<()> {
@@ -247,16 +316,7 @@ fn main() -> Result<()> {
                 .context("dsc import: imported forums were not saved")
         }
 
-        Commands::Update {
-            command,
-            discourse,
-            parallel,
-            post_changelog,
-            yes,
-            force,
-            skip_recent,
-            branch,
-        } => match command {
+        Commands::Update { command, args } => match command {
             Some(UpdateCommand::Log {
                 latest,
                 since,
@@ -272,40 +332,8 @@ fn main() -> Result<()> {
                 payload,
                 yes,
             }) => commands::update::report(&config, &discourse, &payload, yes),
-            None => {
-                let skip_recent = skip_recent
-                    .map(|s| commands::update_log::parse_duration(&s))
-                    .transpose()?;
-                match discourse.as_deref() {
-                    None => Err(anyhow!(
-                        "specify a discourse name or 'all' (or `dsc update log`)"
-                    )),
-                    Some("all") if parallel == Some(0) => {
-                        Err(anyhow!("--parallel width must be at least 1"))
-                    }
-                    Some("all") => commands::update::update_all(
-                        &config,
-                        parallel,
-                        post_changelog,
-                        yes,
-                        force,
-                        skip_recent,
-                        branch.as_deref(),
-                    ),
-                    Some(_) if parallel.is_some() => {
-                        Err(anyhow!("--parallel only applies to 'dsc update all'"))
-                    }
-                    Some(n) => commands::update::update_one(
-                        &config,
-                        n,
-                        post_changelog,
-                        yes,
-                        force,
-                        skip_recent,
-                        branch.as_deref(),
-                    ),
-                }
-            }
+            Some(UpdateCommand::Check { args }) => run_update(&config, args, true),
+            None => run_update(&config, args, dry_run),
         },
 
         Commands::Emoji {
@@ -2217,9 +2245,16 @@ fn main() -> Result<()> {
                     discourse,
                     post_id,
                     revision,
+                    evidence,
                     yes,
                 } => commands::post::post_revision_revert(
-                    &config, &discourse, post_id, revision, yes, dry_run,
+                    &config,
+                    &discourse,
+                    post_id,
+                    revision,
+                    evidence.as_deref(),
+                    yes,
+                    dry_run,
                 ),
             },
             PostCommand::ChangeOwner {
