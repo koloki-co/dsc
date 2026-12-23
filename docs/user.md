@@ -93,6 +93,8 @@ dsc user unsuspend <discourse> <username>
 
 Lifts an existing suspension. Honours `--dry-run`.
 
+**On `main`, after 0.29.1:** `--dry-run` looks up the account without recording a profile visit. It fails if the username is unknown. Otherwise it shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/unsuspend.json`, with no form fields) without changing the account. In 0.29.1 the preview prints the supplied username without checking that the account exists.
+
 ## dsc user silence
 
 ```text
