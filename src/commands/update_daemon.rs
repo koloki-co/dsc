@@ -30,6 +30,8 @@
 ///   daemon, `none` when it has no `app`, `?` when the query failed.
 /// - `ROOTLESSKIT_USERS`: other users running `rootlesskit`, which reveals a
 ///   rootless daemon owned by someone other than the SSH user.
+///   Compared by UID, because `ps` shortens names over eight characters
+///   (`discourse` becomes `discour+`).
 pub(crate) const DAEMON_PROBE_CMD: &str = r#"st() { s=$(systemctl "$@" 2>/dev/null | head -n1); echo "${s:-unknown}"; }
 echo "ROOTFUL_ENABLED=$(st is-enabled docker.service) $(st is-enabled docker.socket)"
 echo "ROOTFUL_ACTIVE=$(st is-active docker.service) $(st is-active docker.socket)"
@@ -37,7 +39,7 @@ if [ -f "$HOME/.config/systemd/user/docker.service" ] || systemctl --user cat do
 echo "ROOTLESS_ACTIVE=$(st --user is-active docker.service)"
 if a=$(sudo -n docker -H unix:///var/run/docker.sock ps -a --filter 'name=^app$' --format '{{.State}}' 2>/dev/null); then echo "ROOTFUL_APP=${a:-none}"; else echo "ROOTFUL_APP=?"; fi
 if a=$(docker -H "unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ps -a --filter 'name=^app$' --format '{{.State}}' 2>/dev/null); then echo "ROOTLESS_APP=${a:-none}"; else echo "ROOTLESS_APP=?"; fi
-echo "ROOTLESSKIT_USERS=$(ps -eo user=,comm= 2>/dev/null | awk -v me="$(id -un)" '$2=="rootlesskit" && $1!=me {print $1}' | sort -u | tr '\n' ' ')"
+echo "ROOTLESSKIT_USERS=$(ps -eo uid=,user:32=,comm= 2>/dev/null | awk -v me="$(id -u)" 'NF==3 && $3=="rootlesskit" && $1!=me {print $2}' | sort -u | tr '\n' ' ')"
 "#;
 
 /// Whether a daemon is present, as far as the probe could tell.
@@ -472,15 +474,32 @@ mod tests {
     }
 
     #[test]
-    fn probe_runs_under_a_real_shell() {
-        // Executes the probe locally to prove it is valid POSIX sh and always
-        // emits every key, whatever this machine's Docker state is.
+    fn shell_probe_emits_all_keys_and_excludes_the_ssh_uid() {
+        // Run the whole probe without consulting the host's daemons. The SSH
+        // user's display name differs from id -un, but the UID still matches.
+        let stubs = r#"
+systemctl() { return 1; }
+sudo() { return 1; }
+docker() { return 1; }
+id() { case "$1" in -u) echo 1000 ;; -un) echo discourse ;; esac; }
+ps() {
+    [ "$*" = "-eo uid=,user:32=,comm=" ] || return 1
+    cat <<'PROCESSES'
+1000 discour+     rootlesskit
+1001 otheraccount rootlesskit
+1001 otheraccount rootlesskit
+1002 unrelated    rootlesskit helper
+1003 someone      dockerd
+PROCESSES
+}
+"#;
         let output = std::process::Command::new("sh")
             .arg("-c")
-            .arg(DAEMON_PROBE_CMD)
+            .arg(format!("{stubs}{DAEMON_PROBE_CMD}"))
             .env("PATH", "/usr/bin:/bin")
             .output()
             .expect("run sh");
+        assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8_lossy(&output.stdout);
         for key in [
             "ROOTFUL_ENABLED=",
@@ -493,6 +512,10 @@ mod tests {
         ] {
             assert!(text.contains(key), "missing {key} in {text}");
         }
+        assert_eq!(
+            parse_daemon_probe(&text).other_rootless_users,
+            ["otheraccount"]
+        );
     }
 
     fn with_owned(base: &[String], key: &str, value: &str) -> Vec<String> {
