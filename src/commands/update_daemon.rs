@@ -30,6 +30,8 @@
 ///   daemon, `none` when it has no `app`, `?` when the query failed.
 /// - `ROOTLESSKIT_USERS`: other users running `rootlesskit`, which reveals a
 ///   rootless daemon owned by someone other than the SSH user.
+///   Compared by UID, because `ps` shortens names over eight characters
+///   (`discourse` becomes `discour+`).
 pub(crate) const DAEMON_PROBE_CMD: &str = r#"st() { s=$(systemctl "$@" 2>/dev/null | head -n1); echo "${s:-unknown}"; }
 echo "ROOTFUL_ENABLED=$(st is-enabled docker.service) $(st is-enabled docker.socket)"
 echo "ROOTFUL_ACTIVE=$(st is-active docker.service) $(st is-active docker.socket)"
@@ -37,7 +39,7 @@ if [ -f "$HOME/.config/systemd/user/docker.service" ] || systemctl --user cat do
 echo "ROOTLESS_ACTIVE=$(st --user is-active docker.service)"
 if a=$(sudo -n docker -H unix:///var/run/docker.sock ps -a --filter 'name=^app$' --format '{{.State}}' 2>/dev/null); then echo "ROOTFUL_APP=${a:-none}"; else echo "ROOTFUL_APP=?"; fi
 if a=$(docker -H "unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ps -a --filter 'name=^app$' --format '{{.State}}' 2>/dev/null); then echo "ROOTLESS_APP=${a:-none}"; else echo "ROOTLESS_APP=?"; fi
-echo "ROOTLESSKIT_USERS=$(ps -eo user=,comm= 2>/dev/null | awk -v me="$(id -un)" '$2=="rootlesskit" && $1!=me {print $1}' | sort -u | tr '\n' ' ')"
+echo "ROOTLESSKIT_USERS=$(ps -eo uid=,user:32=,comm= 2>/dev/null | awk -v me="$(id -u)" '$3=="rootlesskit" && $1!=me {print $2}' | sort -u | tr '\n' ' ')"
 "#;
 
 /// Whether a daemon is present, as far as the probe could tell.
@@ -454,6 +456,53 @@ mod tests {
         let lines = with(ROOTFUL_ONLY, "ROOTLESSKIT_USERS", "discourse ");
         let verdict = classify_daemons(&probe_owned(&lines), false);
         assert!(verdict.warnings.iter().any(|w| w.contains("discourse")));
+    }
+
+    /// Runs the real probe line against a `ps` that shortens long names the way
+    /// procps does unless a column width is requested.
+    #[cfg(unix)]
+    #[test]
+    fn own_long_username_is_not_reported_as_another_user() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            (
+                "ps",
+                r#"case "$2" in
+  uid=,user:32=,comm=) echo "1000 discourse rootlesskit"; echo "1001 otheraccount rootlesskit" ;;
+  *) echo "discour+ rootlesskit"; echo "otherac+ rootlesskit" ;;
+esac"#,
+            ),
+            (
+                "id",
+                r#"case "$1" in -u) echo 1000 ;; -un) echo discourse ;; esac"#,
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let line = DAEMON_PROBE_CMD
+            .lines()
+            .find(|line| line.starts_with("echo \"ROOTLESSKIT_USERS="))
+            .unwrap();
+        let output = std::process::Command::new("sh")
+            .args(["-c", line])
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    dir.path().display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "ROOTLESSKIT_USERS=otheraccount"
+        );
     }
 
     #[test]

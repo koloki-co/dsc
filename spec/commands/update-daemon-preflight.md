@@ -24,7 +24,7 @@ The probe gathers, as `KEY=VALUE` lines:
 | `ROOTLESS_ACTIVE` | `systemctl --user is-active docker.service` | the SSH user's rootless daemon is running |
 | `ROOTFUL_APP` | `sudo -n docker -H unix:///var/run/docker.sock ps -a --filter name=^app$` | `app` state, `none`, or `?` when the query failed |
 | `ROOTLESS_APP` | `docker -H unix://$XDG_RUNTIME_DIR/docker.sock ps -a --filter name=^app$` | same, for the rootless socket |
-| `ROOTLESSKIT_USERS` | `ps -eo user=,comm=` | other users running `rootlesskit` |
+| `ROOTLESSKIT_USERS` | `ps -eo uid=,user:32=,comm=` | users with a different UID running `rootlesskit` |
 
 Each `docker` call names its socket explicitly, so an inherited `DOCKER_HOST` cannot make both probes hit the same daemon. A disabled, inactive system `docker.service` is what Docker's own rootless setup leaves behind from the `docker-ce` package, so it does not count as a rootful installation in use. Without that rule, almost every rootless host would trigger the mixed-installation warning.
 
