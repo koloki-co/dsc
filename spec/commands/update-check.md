@@ -2,6 +2,8 @@
 
 Spec for R115, a preflight that shows whether each forum can be updated and what the update would do, and R116, disk headroom for new base images. Driver: the 23 December 2026 fleet update.
 
+Status: R115 is implemented on `main` (unreleased). R116 is open, except that the check already warns when a missing base image may not fit. [Usage](../../docs/update.md#check-before-updating).
+
 ## Motivation
 
 `dsc -n update all` refuses because `update` has no complete dry-run plan. Before the December pass the operator had to script the same checks by hand across 16 forums: HTTP health, SSH, version, disk, pending reboot, pending packages, backup age and changelog topic. That script found five forums that needed a decision before maintenance:
@@ -14,7 +16,7 @@ Spec for R115, a preflight that shows whether each forum can be updated and what
 
 Sequential `dsc update all` stops at the first failure. Some risks, such as a pending reboot, may never cause a preflight failure. A check should report them all before any forum goes offline.
 
-## Current state (2026-12-23)
+## State before R115 (2026-12-23)
 
 - `dsc -n update <name|all>` exits non-zero before reading configuration.
 - `dsc doctor` probes API authentication and SSH reachability, but not update readiness.
@@ -43,7 +45,7 @@ Both forms call the same planner. Share `--skip-recent [DUR]`, `--branch <BRANCH
 | Docker daemon selection | As in [R81](update-daemon-preflight.md) | Reuse the existing probe |
 | Rebuild already running | Skip unless `--force` | Warn when overridden. `--force` only overrides the rebuild and recent-update guards |
 | Rootless `/var/discourse` checkout | Block if unsafe or unverified | Use read-only Git commands with optional locks disabled. `git ls-remote` gives a tip, but cannot prove a fast-forward if the object is missing locally. Report `unknown` in that case |
-| Root disk headroom | Block if currently short | Include R116. Show the live recovery step and conditional retry without pruning or counting unconfirmed savings |
+| Root disk headroom | Block if currently short. Warn if a missing base image may not fit, until R116 changes the live guard | Allow 5 GiB for the image, since rebuilds on 23 December 2026 used up to 4.75 GiB including OS packages. Show the live recovery step and conditional retry without pruning or counting unconfirmed savings |
 | Changelog topic configured, accessible and open | Block on failure unless `--no-changelog` | Show the fleet-wide posting prerequisite even when only one forum fails |
 | Current and target commit | Warn if unknown | Live `update` plans a rebuild if either commit is unknown |
 | Reboot already required | Warn | |
@@ -80,7 +82,7 @@ Measurements from 23 December 2026, when the default moved to `discourse/base:2.
 - Neither form sends a non-GET request, runs a command that changes the host or writes to the update log. Move `update` from the refusal list to the dry-run cases in the [guarantee index](../guarantees.md#dry-run).
 - One blocked forum does not stop the others from being checked.
 - SSH failure with healthy HTTP is reported as an SSH block.
-- A host above 5 GiB but without room for a missing base image is blocked.
+- A host above 5 GiB but without room for a missing base image gets a warning now, and is blocked once R116 changes the live guard.
 - A cached base image or a skipped rebuild incurs no download allowance. Test the configured threshold at the exact KiB boundary.
 - The current base image and images used by any container, including stopped ones, are excluded. A new reference after the preview prevents removal. An inconclusive inspection or failed update permits no removal.
 

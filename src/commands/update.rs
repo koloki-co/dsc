@@ -23,6 +23,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod check;
+pub use check::{CheckOptions, update_check};
+
 const DEFAULT_PARALLEL_UPDATE_WORKERS: usize = 3;
 const KIBIBYTE: u64 = 1024;
 const GIBIBYTE: u64 = 1024 * 1024 * 1024;
@@ -1395,6 +1398,76 @@ fn failure_log_detail(error: &anyhow::Error) -> String {
     }
 }
 
+/// Minimum free space on `/`, shared by the live guard and `update check`.
+fn minimum_free_bytes() -> u64 {
+    std::env::var("DSC_DISCOURSE_MIN_FREE_GB")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|gb| *gb > 0)
+        .unwrap_or(5)
+        .saturating_mul(GIBIBYTE)
+}
+
+/// One maintenance command, with the variable that overrode it, if any.
+struct UpdateCommand {
+    command: String,
+    override_var: Option<&'static str>,
+}
+
+impl UpdateCommand {
+    fn resolve(var: &'static str, default: impl FnOnce() -> String) -> Self {
+        match std::env::var(var) {
+            Ok(command) => Self {
+                command,
+                override_var: Some(var),
+            },
+            Err(_) => Self {
+                command: default(),
+                override_var: None,
+            },
+        }
+    }
+
+    /// Text for a plan. An override can hold a secret, so name its variable
+    /// instead of printing its value.
+    fn describe(&self) -> String {
+        match self.override_var {
+            Some(var) => format!("custom command from ${var}"),
+            None => format!("`{}`", self.command),
+        }
+    }
+}
+
+/// The remote maintenance commands. The live run and `update check` both
+/// resolve them here, so a preview cannot describe different ones.
+struct UpdateCommands {
+    os_update: UpdateCommand,
+    reboot: UpdateCommand,
+    rebuild: UpdateCommand,
+    cleanup: UpdateCommand,
+}
+
+impl UpdateCommands {
+    fn resolve(rootless: bool) -> Self {
+        Self {
+            os_update: UpdateCommand::resolve("DSC_SSH_OS_UPDATE_CMD", || {
+                "sudo -n DEBIAN_FRONTEND=noninteractive apt update && sudo -n DEBIAN_FRONTEND=noninteractive apt upgrade -y".to_string()
+            }),
+            reboot: UpdateCommand::resolve("DSC_SSH_REBOOT_CMD", || "sudo -n reboot".to_string()),
+            rebuild: UpdateCommand::resolve("DSC_SSH_UPDATE_CMD", || {
+                if rootless {
+                    "cd /var/discourse && ./launcher rebuild app".to_string()
+                } else {
+                    "cd /var/discourse && sudo -n ./launcher rebuild app".to_string()
+                }
+            }),
+            cleanup: UpdateCommand::resolve("DSC_SSH_CLEANUP_CMD", || {
+                default_cleanup_command(rootless)
+            }),
+        }
+    }
+}
+
 fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<UpdateOutcome> {
     let client = DiscourseClient::new(discourse)?;
     let target = discourse
@@ -1474,12 +1547,7 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
     }
 
     stage(&discourse_label, "Checking root disk free space");
-    let min_free_gb = std::env::var("DSC_DISCOURSE_MIN_FREE_GB")
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .filter(|gb| *gb > 0)
-        .unwrap_or(5);
-    let min_free_bytes = min_free_gb.saturating_mul(GIBIBYTE);
+    let min_free_bytes = minimum_free_bytes();
     let mut disk_ops = SshDiskRecovery {
         target: &target,
         rootless,
@@ -1507,25 +1575,11 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
         }
     };
 
-    let os_update_cmd = std::env::var("DSC_SSH_OS_UPDATE_CMD").unwrap_or_else(|_| {
-        "sudo -n DEBIAN_FRONTEND=noninteractive apt update && sudo -n DEBIAN_FRONTEND=noninteractive apt upgrade -y"
-            .to_string()
-    });
-    let reboot_cmd =
-        std::env::var("DSC_SSH_REBOOT_CMD").unwrap_or_else(|_| "sudo -n reboot".to_string());
-    let discourse_update_cmd = std::env::var("DSC_SSH_UPDATE_CMD").unwrap_or_else(|_| {
-        if rootless {
-            "cd /var/discourse && ./launcher rebuild app".to_string()
-        } else {
-            "cd /var/discourse && sudo -n ./launcher rebuild app".to_string()
-        }
-    });
-    let cleanup_cmd =
-        std::env::var("DSC_SSH_CLEANUP_CMD").unwrap_or_else(|_| default_cleanup_command(rootless));
+    let commands = UpdateCommands::resolve(rootless);
     stage(&discourse_label, "Running OS update");
     if let Err(err) = run_ssh_command_with_tail(
         &target,
-        &os_update_cmd,
+        &commands.os_update.command,
         "OS update",
         "OS update in progress",
         3,
@@ -1544,15 +1598,15 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
     let os_updated = true;
     let simulated_update = cfg!(debug_assertions)
         && std::env::var("DSC_TEST_MARKER").is_ok_and(|value| !value.trim().is_empty())
-        && os_update_cmd == "echo OS packages updated"
-        && reboot_cmd == "echo Server rebooted";
+        && commands.os_update.command == "echo OS packages updated"
+        && commands.reboot.command == "echo Server rebooted";
     let boot_id_before = if simulated_update {
         None
     } else {
         Some(read_boot_id(&target).context("reading boot ID before reboot")?)
     };
     stage(&discourse_label, "Rebooting server");
-    let reboot_submission = submit_reboot(&target, &reboot_cmd)?;
+    let reboot_submission = submit_reboot(&target, &commands.reboot.command)?;
     if reboot_submission == RebootSubmission::ConnectionLost {
         stage(
             &discourse_label,
@@ -1585,7 +1639,7 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
         stage(&discourse_label, "Running Discourse update");
         if let Err(error) = run_ssh_command_with_tail(
             &target,
-            &discourse_update_cmd,
+            &commands.rebuild.command,
             "Discourse rebuild",
             "Discourse update in progress",
             3,
@@ -1649,7 +1703,8 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
         latest_commit.as_deref(),
     )?;
     stage(&discourse_label, "Running cleanup");
-    let cleanup = run_ssh_command_combined_named(&target, &cleanup_cmd, "Docker cleanup")?;
+    let cleanup =
+        run_ssh_command_combined_named(&target, &commands.cleanup.command, "Docker cleanup")?;
     let reclaimed_space = parse_reclaimed_space(&cleanup);
     // No OS version check after update; routine updates don't upgrade OS versions.
     stage(&discourse_label, "Fetching root disk usage");
@@ -2350,6 +2405,16 @@ fn fetch_version_info_with_retry(client: &DiscourseClient, attempts: usize) -> R
     Err(last_err.unwrap_or_else(|| anyhow!("fetch version failed")))
 }
 
+/// GitHub base URL. Debug builds can point tests at a local mock.
+fn github_base(default: &str) -> String {
+    if cfg!(debug_assertions)
+        && let Ok(base) = std::env::var("DSC_TEST_GITHUB_BASE")
+    {
+        return base;
+    }
+    default.to_string()
+}
+
 /// Fetch the latest commit SHA on the given branch of discourse/discourse
 /// from the GitHub API. Returns `None` on any failure (network, rate limit,
 /// parse error) — callers treat that as "unknown, proceed with update".
@@ -2358,7 +2423,8 @@ fn fetch_latest_discourse_commit(branch: &str) -> Option<String> {
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;
-    let url = format!("https://api.github.com/repos/discourse/discourse/commits/{branch}");
+    let base = github_base("https://api.github.com");
+    let url = format!("{base}/repos/discourse/discourse/commits/{branch}");
     let resp = client
         .get(&url)
         .header("Accept", "application/vnd.github.sha")

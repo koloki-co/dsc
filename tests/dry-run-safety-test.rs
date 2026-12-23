@@ -28,7 +28,10 @@ fn dry_run_unsafe_commands_short_circuit_before_config_resolution() {
     );
 
     let commands = [
-        ("update", vec!["--dry-run", "update", "example"]),
+        (
+            "update report",
+            vec!["--dry-run", "update", "report", "example", missing_input],
+        ),
         (
             "emoji push",
             vec!["--dry-run", "emoji", "push", "example", missing_input],

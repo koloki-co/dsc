@@ -86,6 +86,7 @@ pub enum Commands {
     #[command(visible_alias = "up")]
     #[command(args_conflicts_with_subcommands = true)]
     #[command(after_help = "Examples:
+  dsc update check all             # is every forum ready? changes nothing
   dsc update myforum
   dsc update all -p                # update every forum in parallel
   dsc update all --skip-recent     # skip forums updated in the last 24h
@@ -96,32 +97,8 @@ pub enum Commands {
         /// View the append-only update log instead of updating.
         #[command(subcommand)]
         command: Option<UpdateCommand>,
-        /// Discourse name, or 'all' to update every configured Discourse.
-        discourse: Option<String>,
-        /// Parallel mode for `dsc update all`: `-p` runs 3 at once, `-p N`
-        /// runs N. After a failure, already-started forums finish but no more
-        /// queued forums start. Put the forum name before `-p`.
-        #[arg(long, short = 'p', num_args = 0..=1, default_missing_value = "3", value_name = "N")]
-        parallel: Option<usize>,
-        /// Disable changelog posting (posting prompt is on by default).
-        #[arg(long = "no-changelog", action = ArgAction::SetFalse, default_value_t = true)]
-        post_changelog: bool,
-        /// Auto-confirm changelog posting prompt (non-interactive mode).
-        #[arg(long, short = 'y')]
-        yes: bool,
-        /// Update even if a `./launcher rebuild` is already running on the host,
-        /// or if the forum was updated recently (skips both guards).
-        #[arg(long)]
-        force: bool,
-        /// Skip forums fully updated within this window (default 24h). For
-        /// unattended re-runs; interactively you're prompted about them instead.
-        #[arg(long, num_args = 0..=1, default_missing_value = "24h", value_name = "DUR")]
-        skip_recent: Option<String>,
-        /// Discourse branch to compare against (default: per-forum
-        /// `discourse_branch` config key, or `latest` when unset). Use
-        /// `stable` for sites that track the Discourse stable branch.
-        #[arg(long, value_name = "BRANCH")]
-        branch: Option<String>,
+        #[command(flatten)]
+        args: UpdateArgs,
     },
     /// Manage custom emoji.
     #[command(visible_alias = "em")]
@@ -824,9 +801,8 @@ impl Commands {
                 ..
             } => Some("dsc list tidy"),
             Commands::Update { command, .. } => match command {
-                Some(UpdateCommand::Log { .. }) => None,
                 Some(UpdateCommand::Report { .. }) => Some("dsc update report"),
-                None => Some("dsc update"),
+                Some(UpdateCommand::Check { .. } | UpdateCommand::Log { .. }) | None => None,
             },
             Commands::Emoji {
                 command: EmojiCommand::Pull { .. },
@@ -946,8 +922,51 @@ impl Commands {
     }
 }
 
+/// Selection and options shared by `dsc update` and `dsc update check`.
+#[derive(clap::Args)]
+pub struct UpdateArgs {
+    /// Discourse name, or 'all' to update every configured Discourse.
+    pub discourse: Option<String>,
+    /// Parallel mode for `dsc update all`: `-p` runs 3 at once, `-p N`
+    /// runs N. After a failure, already-started forums finish but no more
+    /// queued forums start. Put the forum name before `-p`.
+    #[arg(long, short = 'p', num_args = 0..=1, default_missing_value = "3", value_name = "N")]
+    pub parallel: Option<usize>,
+    /// Disable changelog posting (posting prompt is on by default).
+    #[arg(long = "no-changelog", action = ArgAction::SetFalse, default_value_t = true)]
+    pub post_changelog: bool,
+    /// Auto-confirm changelog posting prompt (non-interactive mode).
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+    /// Update even if a `./launcher rebuild` is already running on the host,
+    /// or if the forum was updated recently (skips both guards).
+    #[arg(long)]
+    pub force: bool,
+    /// Skip forums fully updated within this window (default 24h). For
+    /// unattended re-runs; interactively you're prompted about them instead.
+    #[arg(long, num_args = 0..=1, default_missing_value = "24h", value_name = "DUR")]
+    pub skip_recent: Option<String>,
+    /// Discourse branch to compare against (default: per-forum
+    /// `discourse_branch` config key, or `latest` when unset). Use
+    /// `stable` for sites that track the Discourse stable branch.
+    #[arg(long, value_name = "BRANCH")]
+    pub branch: Option<String>,
+    /// Output format for `update check` and `--dry-run`.
+    #[arg(long, short = 'f', value_enum)]
+    pub format: Option<ListFormat>,
+}
+
 #[derive(Subcommand)]
 pub enum UpdateCommand {
+    /// Check whether forums are ready to update, without changing anything.
+    /// Same as `dsc --dry-run update`.
+    #[command(after_help = "Examples:
+  dsc update check all
+  dsc update check myforum --format json")]
+    Check {
+        #[command(flatten)]
+        args: UpdateArgs,
+    },
     /// Show the update log - the append-only record of what `dsc update` did to
     /// each forum and when.
     Log {
@@ -5292,7 +5311,10 @@ mod tests {
             (&["dsc", "list", "tidy"], "dsc list tidy"),
             (&["dsc", "list", "--open"], "dsc list --open"),
             (&["dsc", "open", "forum"], "dsc open"),
-            (&["dsc", "update", "forum"], "dsc update"),
+            (
+                &["dsc", "update", "report", "forum", "report.md"],
+                "dsc update report",
+            ),
             (
                 &["dsc", "emoji", "pull", "forum", "emoji"],
                 "dsc emoji pull",
@@ -5399,6 +5421,8 @@ mod tests {
         let allowed: &[&[&str]] = &[
             &["dsc", "list"],
             &["dsc", "update", "log"],
+            &["dsc", "update", "forum"],
+            &["dsc", "update", "check", "all"],
             &["dsc", "emoji", "list", "forum"],
             &["dsc", "topic", "push", "forum", "1", "topic.md"],
             &["dsc", "topic", "reply", "forum", "1"],

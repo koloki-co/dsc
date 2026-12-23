@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+use crate::timestamps::{parse_utc, utc_seconds};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -10,6 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use time::{Date, SignedDuration, UtcDateTime, macros::format_description};
 
 static ATOMIC_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -574,40 +576,9 @@ fn unquote_yaml_scalar(value: &str) -> String {
     out
 }
 
-/// Current time in `YYYY-MM-DDTHH:MM:SSZ` form, derived directly from
-/// `SystemTime` to avoid a chrono dependency where one is not otherwise
-/// needed. Used for the `pulled_at` front-matter stamp.
+/// Current time in `YYYY-MM-DDTHH:MM:SSZ` form for `pulled_at` and log entries.
 pub fn current_utc_iso8601() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    // Days-from-epoch arithmetic (proleptic Gregorian via the standard
-    // 1970-01-01 epoch). Good for any year `dsc` will plausibly run in.
-    let days = (secs / 86_400) as i64;
-    let secs_of_day = secs % 86_400;
-    let hh = secs_of_day / 3600;
-    let mm = (secs_of_day % 3600) / 60;
-    let ss = secs_of_day % 60;
-    let (y, m, d) = civil_from_days(days);
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, hh, mm, ss)
-}
-
-/// Convert days-from-1970-01-01 to (year, month, day).
-/// Reference: Howard Hinnant, "chrono-Compatible Low-Level Date Algorithms".
-fn civil_from_days(z: i64) -> (i32, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    let y = y + if m <= 2 { 1 } else { 0 };
-    (y as i32, m as u32, d as u32)
+    utc_seconds(UtcDateTime::now())
 }
 
 fn color_mode() -> &'static str {
@@ -681,28 +652,32 @@ pub fn color_discourse_label(label: &str, key: &str, update_colour: Option<&str>
 /// (`7d`, `24h`, `30m`, `1w`, `90s`) or an ISO-8601 absolute timestamp
 /// (`2026-04-01`, `2026-04-01T12:00:00Z`). Returns the resulting cutoff
 /// instant (now - duration, or the ISO value itself).
-pub fn parse_since_cutoff(input: &str) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
-    use anyhow::anyhow;
+pub fn parse_since_cutoff(input: &str) -> Result<UtcDateTime> {
+    parse_since_at(input, UtcDateTime::now())
+}
+
+pub(crate) fn parse_since_at(input: &str, now: UtcDateTime) -> Result<UtcDateTime> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(anyhow!("empty --since value"));
     }
 
     if let Some(duration) = parse_relative_duration(trimmed) {
-        return Ok(chrono::Utc::now() - duration);
+        return now
+            .checked_sub(duration)
+            .context("--since is outside the supported date range");
     }
 
     // Try RFC3339 (full timestamp).
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-        return Ok(dt.with_timezone(&chrono::Utc));
+    if let Ok(dt) = parse_utc(trimmed) {
+        return Ok(dt);
     }
     // Try date-only — treat as midnight UTC.
-    if let Ok(d) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-        return Ok(chrono::NaiveDateTime::new(
-            d,
-            chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
-        )
-        .and_utc());
+    if let Ok(d) = Date::parse(
+        trimmed,
+        format_description!("[year]-[month padding:none]-[day padding:none]"),
+    ) {
+        return Ok(d.midnight().as_utc());
     }
 
     Err(anyhow!(
@@ -727,31 +702,21 @@ pub fn parse_since_cutoff(input: &str) -> anyhow::Result<chrono::DateTime<chrono
 /// - `y` — years (= 365 days)
 ///
 /// For exact calendar math, pass an ISO-8601 timestamp instead.
-pub fn parse_relative_duration(input: &str) -> Option<chrono::Duration> {
+pub fn parse_relative_duration(input: &str) -> Option<SignedDuration> {
     let s = input.trim();
-    if s.len() < 2 {
-        return None;
-    }
-    // Order matters: `min` must be tried before `m` so we don't read
-    // "10min" as "10mi" + "n".
-    let multi_char_units = [("min", 60i64)];
-    for (suffix, secs_per_unit) in multi_char_units {
-        if let Some(digits) = s.strip_suffix(suffix) {
-            let n: i64 = digits.parse().ok()?;
-            return Some(chrono::Duration::seconds(n * secs_per_unit));
-        }
-    }
-    let (digits, unit) = s.split_at(s.len() - 1);
+    let (digits, unit) = s.split_at(s.find(|c: char| c.is_ascii_alphabetic())?);
     let n: i64 = digits.parse().ok()?;
-    match unit {
-        "s" => Some(chrono::Duration::seconds(n)),
-        "h" => Some(chrono::Duration::hours(n)),
-        "d" => Some(chrono::Duration::days(n)),
-        "w" => Some(chrono::Duration::weeks(n)),
-        "m" => Some(chrono::Duration::days(n * 30)),
-        "y" => Some(chrono::Duration::days(n * 365)),
-        _ => None,
-    }
+    let seconds_per_unit = match unit {
+        "s" => 1,
+        "min" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        "w" => 7 * 86_400,
+        "m" => 30 * 86_400,
+        "y" => 365 * 86_400,
+        _ => return None,
+    };
+    Some(SignedDuration::seconds(n.checked_mul(seconds_per_unit)?))
 }
 
 #[cfg(test)]
@@ -1055,25 +1020,22 @@ mod tests {
 
     #[test]
     fn parse_relative_duration_common_units() {
-        assert_eq!(
-            parse_relative_duration("7d"),
-            Some(chrono::Duration::days(7))
-        );
+        assert_eq!(parse_relative_duration("7d"), Some(SignedDuration::days(7)));
         assert_eq!(
             parse_relative_duration("24h"),
-            Some(chrono::Duration::hours(24))
+            Some(SignedDuration::hours(24))
         );
         assert_eq!(
             parse_relative_duration("30min"),
-            Some(chrono::Duration::minutes(30))
+            Some(SignedDuration::minutes(30))
         );
         assert_eq!(
             parse_relative_duration("1w"),
-            Some(chrono::Duration::weeks(1))
+            Some(SignedDuration::weeks(1))
         );
         assert_eq!(
             parse_relative_duration("90s"),
-            Some(chrono::Duration::seconds(90))
+            Some(SignedDuration::seconds(90))
         );
     }
 
@@ -1093,11 +1055,11 @@ mod tests {
         // rare minutes case.
         assert_eq!(
             parse_relative_duration("1m"),
-            Some(chrono::Duration::days(30))
+            Some(SignedDuration::days(30))
         );
         assert_eq!(
             parse_relative_duration("3m"),
-            Some(chrono::Duration::days(90))
+            Some(SignedDuration::days(90))
         );
     }
 
@@ -1105,11 +1067,11 @@ mod tests {
     fn parse_relative_duration_minutes_via_min_suffix() {
         assert_eq!(
             parse_relative_duration("5min"),
-            Some(chrono::Duration::minutes(5))
+            Some(SignedDuration::minutes(5))
         );
         assert_eq!(
             parse_relative_duration("90min"),
-            Some(chrono::Duration::minutes(90))
+            Some(SignedDuration::minutes(90))
         );
     }
 
@@ -1117,43 +1079,40 @@ mod tests {
     fn parse_relative_duration_accepts_years_as_365d() {
         assert_eq!(
             parse_relative_duration("1y"),
-            Some(chrono::Duration::days(365))
+            Some(SignedDuration::days(365))
         );
         assert_eq!(
             parse_relative_duration("2y"),
-            Some(chrono::Duration::days(730))
+            Some(SignedDuration::days(730))
         );
     }
 
     #[test]
     fn parse_since_cutoff_iso_date() {
         let cutoff = parse_since_cutoff("2026-01-01").unwrap();
-        assert_eq!(cutoff.to_rfc3339(), "2026-01-01T00:00:00+00:00");
+        assert_eq!(utc_seconds(cutoff), "2026-01-01T00:00:00Z");
     }
 
     #[test]
     fn parse_since_cutoff_iso_timestamp() {
         let cutoff = parse_since_cutoff("2026-04-15T12:30:00Z").unwrap();
-        assert_eq!(cutoff.to_rfc3339(), "2026-04-15T12:30:00+00:00");
+        assert_eq!(utc_seconds(cutoff), "2026-04-15T12:30:00Z");
     }
 
     #[test]
     fn parse_since_cutoff_relative_is_in_the_past() {
-        let now = chrono::Utc::now();
-        let cutoff = parse_since_cutoff("7d").unwrap();
-        let diff = now - cutoff;
-        // Should be very close to 7 days (within a second).
-        assert!(
-            (diff - chrono::Duration::days(7)).num_seconds().abs() < 2,
-            "expected ~7 day delta, got {}",
-            diff
-        );
+        let now = UtcDateTime::now();
+        let cutoff = parse_since_at("7d", now).unwrap();
+        assert_eq!(now - cutoff, SignedDuration::days(7));
     }
 
     #[test]
     fn parse_since_cutoff_rejects_garbage() {
         assert!(parse_since_cutoff("not a date").is_err());
         assert!(parse_since_cutoff("").is_err());
+        assert!(parse_since_cutoff("1日").is_err());
+        assert!(parse_since_cutoff("9223372036854775807y").is_err());
+        assert!(parse_since_cutoff("9223372036854775807s").is_err());
     }
 
     #[test]
@@ -1262,12 +1221,14 @@ mod tests {
     }
 
     #[test]
-    fn civil_from_days_matches_known_dates() {
-        // 1970-01-01 is day 0.
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        // 2026-06-10 = 20614 days from epoch (well-known via cal / date).
-        assert_eq!(civil_from_days(20614), (2026, 6, 10));
-        // Leap-day check: 2024-02-29.
-        assert_eq!(civil_from_days(19782), (2024, 2, 29));
+    fn whole_second_stamps_match_known_dates() {
+        for (days, expected) in [
+            (0, "1970-01-01"),
+            (20614, "2026-06-10"),
+            (19782, "2024-02-29"),
+        ] {
+            let at = UtcDateTime::from_unix_timestamp(days * 86_400).unwrap();
+            assert_eq!(utc_seconds(at), format!("{expected}T00:00:00Z"));
+        }
     }
 }

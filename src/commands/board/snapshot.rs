@@ -7,7 +7,7 @@
 use crate::api::{BoardAssignee, DiscourseClient};
 use crate::commands::common::{ensure_api_credentials, select_discourse};
 use crate::config::Config;
-use crate::utils::{atomic_write, ensure_output_available, is_json_path};
+use crate::utils::{atomic_write, current_utc_iso8601, ensure_output_available, is_json_path};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -172,7 +172,7 @@ pub fn board_pull(
 
     let detail = client.show_board(board_id)?;
     let discourse_version = client.fetch_version().ok().flatten();
-    let pulled_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let pulled_at = current_utc_iso8601();
 
     let mut category_ids = detail.board.category_ids.clone();
     category_ids.sort_unstable();

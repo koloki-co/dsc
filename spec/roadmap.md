@@ -23,7 +23,6 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 ### Fleet operations and administration
 
-- [ ] **R115 - Read-only update check.** `dsc -n update all` refuses, so operators cannot see which forums are ready before maintenance starts. Make it print a plan, and add `dsc update check <name|all>` as the same implementation under a clearer name. Check every selected forum for HTTP, SSH, Docker daemon, running rebuild, disk, pending reboot, backup age and changelog topic without changing the host or the update log. [Update check](commands/update-check.md).
 - [ ] **R116 - Disk headroom for new base images.** The 5 GiB minimum ignores the roughly 3.5 GB base image that a rebuild may download. Add an allowance when the target image is missing. After a verified update, report unused `discourse/base` images and offer to remove them explicitly. Extends R42's disk recovery. [Measurements and requirements](commands/update-check.md#base-image-headroom-r116).
 - [ ] **R54 - Agent-facing mutation controls.** Coordinate per-host throttling after a 429, require fresh preconditions and verification for high-impact writes, and bound and redact diagnostics. If a job runner is added, allowlist command families. Arbitrary shell/API execution, dynamic tool discovery and an MCP transport are outside scope.
 - [ ] **R12 - Deterministic Chat archival and SAR inclusion.** Discover what the admin API can retrieve from public and private channels, DMs and deleted or expired history. Export bounded records with thread, edit and upload references and explicit completeness warnings before adding opt-in SAR coverage. [Chat archival](commands/chat-archival.md).
@@ -76,8 +75,8 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 ### Regression coverage
 
 - [~] **R73 - Check dry-run plans against actual execution.** Compare printed targets and values with the requests a real invocation sends against the same frozen mock state. [Coverage by command](guarantees.md#r73-coverage) · [Tests](../tests/dry-run-plan-fidelity-test.rs) · [Nightly queue](nightly.md#queue). The comparison cannot guarantee that a live server stays unchanged between invocations.
-  - `topic title` shipped its exact request preview and same-title no-op in 0.29.1. On `main`, `user suspend` and `user unsuspend` resolve the account and show the request. Only `suspend` sends a reason. An unknown user fails before any write.
-  - Continue one API-backed mutation per run until covered. Candidates include `user silence`, `unsilence`, `promote`, `demote` and `user groups add|remove`. Keep the command inventory in the guarantee index.
+  - `topic title` shipped its exact request preview and same-title no-op in 0.29.1. On `main`, `user suspend`, `user unsuspend` and `user silence` resolve the account and show the request. Silence omits each empty field. An unknown user fails before any write.
+  - Continue one API-backed mutation per run until covered. Candidates include `user unsilence`, `promote`, `demote` and `user groups add|remove`. Keep the command inventory in the guarantee index.
 
 ## Stretch / exploratory
 
@@ -89,7 +88,9 @@ These need operator demand and do not block 1.0.
 
 ## Completed
 
+- [x] **R115 - Read-only update check (unreleased).** `dsc update check <name|all>` and `dsc -n update` share one check. It reports every selected forum as ready, warn, blocked or skipped, with the planned steps, and changes nothing. [Update check](commands/update-check.md) · [Tests](../tests/update-check-test.rs).
 - [x] **R114 - Protect full-thread archives (unreleased).** In 0.29.1, `dsc topic push myforum 364 thread.md` after `dsc topic pull myforum 364 thread.md --full` can replace the opening post with every reply. Topic, post and category push now refuse recognisable archives, as does sync in either direction. [Archive contract](commands/topic-pull-full-thread.md#archive-protection-r114) · [Offline regression](../tests/dry-run-plan-fidelity-test.rs).
+- [x] **R117 - Replace `chrono` with `time` (unreleased).** `time` 0.3.55 replaces [unmaintained Chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) across all targets and features. The [timestamp helpers](../src/timestamps.rs) preserve UTC spelling and fractional precision. Tests cover [existing manifests and snapshot names](../tests/snapshot-test.rs), update logs, structured reports, date filters and HTTP `Retry-After` dates.
 - [x] **R107 - Preserve changelog history in a fresh clone.** A full regeneration lost 33 lines during the first 0.29.0 attempt. The [release helper](../s/prepend-changelog) now checks the header and every previous section before replacement. A fresh clone with only `v0.29.1` retained all 71 sections byte for byte with git-cliff 2.13.1. [Tests](../tests/changelog-test.rs) · [Local-only tag warning](spec.md).
 - [x] **R102 - Check `tag push` against `max_tag_length` (unreleased).** Refuse overlong names in both phases and verify each group's members before continuing. [Evidence](commands/tag-sync.md#dsc-tag-push-discourse-local_path).
 - [x] **R49 - Reassign topic and post authors.** Both commands shipped in 0.16.0. Topic reassignment was verified live. R73 covers both previews, including a missing opening post. Bulk file input remains deferred until requested. [Ownership](commands/topic-post-ownership.md).

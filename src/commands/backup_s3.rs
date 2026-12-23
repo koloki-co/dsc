@@ -5,16 +5,16 @@
 use crate::api::DiscourseClient;
 use crate::commands::backup::{
     AWS_CALL_TIMEOUT, MAX_S3_PAGE_BYTES, MAX_S3_PAGES, is_backup_archive, list_s3_args,
-    run_aws_json,
+    run_aws_json, s3_modified_at,
 };
 use crate::commands::common::{ensure_api_credentials, select_discourse, selected_discourses};
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::{DateTime, SubsecRound, Utc};
 use serde_json::{Value, json};
 use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+use time::UtcDateTime;
 
 /// AWS resource names derived for a forum's S3 backup setup.
 struct Names {
@@ -378,7 +378,7 @@ pub fn setup_s3(
     // not otherwise be mistaken for success. Truncating to whole seconds
     // keeps the comparison robust against sub-second clock skew between
     // Discourse's clock and the S3 upload stamping.
-    let triggered_at = Utc::now().trunc_subsecs(0);
+    let triggered_at = UtcDateTime::now().replace_nanosecond(0)?;
     if wait_for_backup_object(&names.bucket, region, triggered_at)? {
         println!(
             "✓ Test backup landed in s3://{}/ - setup verified.",
@@ -470,7 +470,7 @@ pub fn setup_s3_all(
 /// sleep is clamped to the remaining budget so the loop cannot oversleep
 /// past the deadline, and a final elapsed check prevents a deadline-adjacent
 /// sleep loop from starting one more attempt.
-fn wait_for_backup_object(bucket: &str, region: &str, triggered_at: DateTime<Utc>) -> Result<bool> {
+fn wait_for_backup_object(bucket: &str, region: &str, triggered_at: UtcDateTime) -> Result<bool> {
     const POLL_INTERVAL: Duration = Duration::from_secs(10);
     let deadline = Duration::from_secs(180);
     let start = Instant::now();
@@ -528,7 +528,7 @@ fn wait_for_backup_object(bucket: &str, region: &str, triggered_at: DateTime<Utc
 fn s3_newest_backup_after(
     bucket: &str,
     region: &str,
-    triggered_at: DateTime<Utc>,
+    triggered_at: UtcDateTime,
     budget: Duration,
 ) -> Result<bool> {
     let start = Instant::now();
@@ -573,7 +573,7 @@ fn s3_newest_backup_after(
 /// `backups/default/` prefix and non-archive objects (reports, manifests)
 /// are ignored. Missing/malformed `LastModified` on an archive key is an
 /// error rather than a silently skipped object.
-fn page_newest_backup_after(page: &Value, triggered_at: DateTime<Utc>) -> Result<bool> {
+fn page_newest_backup_after(page: &Value, triggered_at: UtcDateTime) -> Result<bool> {
     let Some(contents) = page.get("Contents").and_then(Value::as_array) else {
         return Ok(false);
     };
@@ -584,12 +584,7 @@ fn page_newest_backup_after(page: &Value, triggered_at: DateTime<Utc>) -> Result
         if !is_backup_archive(key) {
             continue;
         }
-        let modified_at = object
-            .get("LastModified")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("S3 object '{key}' missing LastModified"))?
-            .parse::<DateTime<Utc>>()
-            .with_context(|| format!("parsing S3 LastModified for {key}"))?;
+        let modified_at = s3_modified_at(object, key)?;
         if modified_at > triggered_at {
             return Ok(true);
         }
@@ -746,7 +741,7 @@ mod tests {
 
     #[test]
     fn page_newest_backup_after_matches_new_archives_on_the_basename() {
-        let before = "2026-09-15T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let before = time::macros::datetime!(2026-09-15 00:00).as_utc();
         // A pre-existing archive (at or before the trigger time) is never a
         // match; the basename is checked so non-archive keys are ignored.
         let page = json!({
@@ -785,7 +780,7 @@ mod tests {
 
     #[test]
     fn page_newest_backup_after_handles_an_empty_page() {
-        let before = "2026-09-15T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let before = time::macros::datetime!(2026-09-15 00:00).as_utc();
         let page = json!({"IsTruncated": false, "Contents": []});
         assert!(!page_newest_backup_after(&page, before).unwrap());
         assert!(!page_newest_backup_after(&json!({}), before).unwrap());
@@ -796,7 +791,7 @@ mod tests {
 
     #[test]
     fn page_newest_backup_after_rejects_an_archive_with_malformed_timestamp() {
-        let before = "2026-09-15T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let before = time::macros::datetime!(2026-09-15 00:00).as_utc();
         let page = json!({
             "IsTruncated": false,
             "Contents": [
@@ -827,7 +822,7 @@ mod tests {
     fn s3_newest_backup_after_finds_an_archive_newer_than_the_trigger() {
         use crate::commands::ssh::fixture_tests::FakeAwsPath;
         let _fake_aws = FakeAwsPath::install();
-        let before = "2025-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let before = time::macros::datetime!(2025-01-01 00:00).as_utc();
         let found =
             s3_newest_backup_after("some-bucket", "eu-west-2", before, Duration::from_secs(5))
                 .expect("fake-aws succeeds");
@@ -845,7 +840,7 @@ mod tests {
         // The fixture's single archive is dated 2026-01-01, so a later
         // trigger time means the bucket holds only pre-existing archives -
         // exactly the false-positive the trigger-time check exists to catch.
-        let after = "2027-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let after = time::macros::datetime!(2027-01-01 00:00).as_utc();
         let found = s3_newest_backup_after("", "eu-west-2", after, Duration::from_secs(5))
             .expect("fake-aws succeeds");
         assert!(!found);

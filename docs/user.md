@@ -101,7 +101,9 @@ Lifts an existing suspension. Honours `--dry-run`.
 dsc user silence <discourse> <username> [--until <ts>] [--reason <text>]
 ```
 
-Silences a user (prevents posting; less prominent than suspend — the user can still log in and read). `--until` is an ISO-8601 timestamp; omit for indefinite. Honours `--dry-run`.
+Silencing prevents posting. The user can still log in and read. `--until` takes an ISO-8601 timestamp. Omit it for an indefinite silence.
+
+**On `main`, after 0.29.1:** `--dry-run` looks up the account without recording a profile visit and refuses an unknown username. It shows the resolved username, ID and `PUT /admin/users/{id}/silence.json` request. The preview and request both omit `silenced_till` and `reason` when their respective options are empty.
 
 ## dsc user unsilence
 
