@@ -16,10 +16,6 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 ## Planned
 
-### Next up
-
-- [ ] **R117 - Replace `chrono` with `time`.** [RustSec lists Chrono as unmaintained](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Only `dsc` depends on it directly. Preserve existing snapshot names and timestamps, update logs, structured CLI output, date filters and HTTP `Retry-After` handling. Test compatibility with existing files and confirm `chrono` is absent from the locked dependency tree across all targets and features.
-
 ### Decisions needed
 
 - [ ] **R97 - Decide how to handle credentials in `baseurl`.** Credentials embedded in the URL can reach SAR links, Markdown exports, `{{forum_baseurl}}` in published posts, admin URLs and `open`. [Configuration](../docs/configuration.md#field-reference) warns against this. Either reject user-info at load time (breaking HTTP basic auth for existing users) or retain it for requests and strip it from every output through a shared helper. R71 already strips it from snapshot provenance and `user-field` source.
@@ -94,6 +90,7 @@ These need operator demand and do not block 1.0.
 ## Completed
 
 - [x] **R114 - Protect full-thread archives (unreleased).** In 0.29.1, `dsc topic push myforum 364 thread.md` after `dsc topic pull myforum 364 thread.md --full` can replace the opening post with every reply. Topic, post and category push now refuse recognisable archives, as does sync in either direction. [Archive contract](commands/topic-pull-full-thread.md#archive-protection-r114) · [Offline regression](../tests/dry-run-plan-fidelity-test.rs).
+- [x] **R117 - Replace `chrono` with `time` (unreleased).** `time` 0.3.55 replaces [unmaintained Chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) across all targets and features. The [timestamp helpers](../src/timestamps.rs) preserve UTC spelling and fractional precision. Tests cover [existing manifests and snapshot names](../tests/snapshot-test.rs), update logs, structured reports, date filters and HTTP `Retry-After` dates.
 - [x] **R107 - Preserve changelog history in a fresh clone.** A full regeneration lost 33 lines during the first 0.29.0 attempt. The [release helper](../s/prepend-changelog) now checks the header and every previous section before replacement. A fresh clone with only `v0.29.1` retained all 71 sections byte for byte with git-cliff 2.13.1. [Tests](../tests/changelog-test.rs) · [Local-only tag warning](spec.md).
 - [x] **R102 - Check `tag push` against `max_tag_length` (unreleased).** Refuse overlong names in both phases and verify each group's members before continuing. [Evidence](commands/tag-sync.md#dsc-tag-push-discourse-local_path).
 - [x] **R49 - Reassign topic and post authors.** Both commands shipped in 0.16.0. Topic reassignment was verified live. R73 covers both previews, including a missing opening post. Bulk file input remains deferred until requested. [Ownership](commands/topic-post-ownership.md).
