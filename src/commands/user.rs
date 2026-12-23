@@ -461,6 +461,7 @@ pub fn user_unsuspend(
     Ok(())
 }
 
+/// Preview or apply a silence to the resolved account.
 pub fn user_silence(
     config: &Config,
     discourse_name: &str,
@@ -472,27 +473,20 @@ pub fn user_silence(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    let detail = client.fetch_user_detail(username)?;
 
     if dry_run {
+        let fields = render_form_fields(&crate::api::silence_user_payload(until, reason));
+        let separator = if fields.is_empty() { "" } else { " " };
         println!(
-            "[dry-run] {}: would silence {}{}{}",
+            "[dry-run] {}: would silence {} (id:{id}) (PUT /admin/users/{id}/silence.json{separator}{fields})",
             discourse.name,
-            username,
-            if until.is_empty() {
-                String::new()
-            } else {
-                format!(" until {}", until)
-            },
-            if reason.is_empty() {
-                String::new()
-            } else {
-                format!(" (reason: {})", reason)
-            },
+            detail.username,
+            id = detail.id
         );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     client.silence_user(detail.id, until, reason)?;
     println!("Silenced {} (id:{})", detail.username, detail.id);
     Ok(())
