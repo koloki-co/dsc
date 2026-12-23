@@ -9,8 +9,8 @@ use crate::commands::common::{
 };
 use crate::commands::topic::topic_change_owner;
 use crate::config::Config;
-use crate::utils::{atomic_write, normalize_baseurl};
-use anyhow::{Result, anyhow};
+use crate::utils::{NewPrivateFile, atomic_write, current_utc_iso8601, normalize_baseurl};
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::Serialize;
 use std::io::{self, Write};
 use std::path::Path;
@@ -374,11 +374,55 @@ pub fn post_revision_show(
     })
 }
 
+fn latest_revision(client: &DiscourseClient, post_id: u64) -> Result<(u64, Option<String>)> {
+    let latest = client.fetch_latest_post_revision(post_id)?;
+    ensure!(
+        latest.post_id == Some(post_id),
+        "latest revision did not identify post {post_id}"
+    );
+    let number = latest
+        .current_revision
+        .context("missing latest revision number")?;
+    Ok((number, latest.edit_reason))
+}
+
+// Only record identifiers and field names. The revision objects, edit
+// reasons and server errors can all include private content.
+#[derive(Serialize)]
+struct RevertPlan<'a> {
+    discourse: &'a str,
+    post_id: u64,
+    topic_id: u64,
+    target_revision: u64,
+    before_revision: u64,
+    changed_fields: Vec<&'static str>,
+    request: String,
+}
+
+#[derive(Serialize)]
+struct RevertEvidence<'a> {
+    version: u8,
+    #[serde(flatten)]
+    plan: RevertPlan<'a>,
+    started_at: String,
+    finished_at: String,
+    status: &'static str,
+    observed_revision: Option<u64>,
+}
+
+impl RevertEvidence<'_> {
+    fn save(&self, output: NewPrivateFile) -> Result<()> {
+        output.commit(&serde_json::to_vec_pretty(self)?)
+    }
+}
+
+/// Apply the selected revision's prior values and optionally record the attempt.
 pub fn post_revision_revert(
     config: &Config,
     discourse_name: &str,
     post_id: u64,
     revision: u64,
+    evidence: Option<&Path>,
     yes: bool,
     dry_run: bool,
 ) -> Result<()> {
@@ -392,16 +436,35 @@ pub fn post_revision_revert(
             "reverting a post revision changes live content; re-run with --yes (or --dry-run to preview)"
         ));
     }
+    if let Some(file) = evidence {
+        NewPrivateFile::check(file).context("checking revert evidence destination")?;
+    }
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
     let post = client.fetch_post_metadata(post_id)?;
     let target = client.fetch_post_revision(post_id, revision)?;
-    let before = client.fetch_latest_post_revision(post_id)?;
-    let before_number = before.current_revision.unwrap_or(0);
-    let changed = target.changed_fields();
-    let path = crate::api::revert_path(post_id, revision);
+    ensure!(
+        post.id == post_id
+            && target.post_id == Some(post_id)
+            && target.current_revision == Some(revision),
+        "server did not identify revision {revision} of post {post_id}"
+    );
+    let (before_number, _) = latest_revision(&client, post_id)?;
+    ensure!(
+        before_number >= revision,
+        "latest revision {before_number} precedes requested revision {revision}"
+    );
+    let plan = RevertPlan {
+        discourse: &discourse.name,
+        post_id,
+        topic_id: post.topic_id,
+        target_revision: revision,
+        before_revision: before_number,
+        changed_fields: target.changed_fields(),
+        request: format!("PUT {}", crate::api::revert_path(post_id, revision)),
+    };
 
     if dry_run {
         println!(
@@ -410,29 +473,88 @@ pub fn post_revision_revert(
             post_id,
             post.topic_id,
             revision,
-            if changed.is_empty() {
+            if plan.changed_fields.is_empty() {
                 "none reported".to_string()
             } else {
-                changed.join(", ")
+                plan.changed_fields.join(", ")
             },
             before_number
         );
-        println!("[dry-run] would send: PUT {path}");
+        println!("[dry-run] would send: {}", plan.request);
+        if let Some(file) = evidence {
+            println!(
+                "[dry-run] would save private JSON evidence to {}",
+                file.display()
+            );
+        }
         return Ok(());
     }
 
-    client.revert_post_revision(post_id, revision)?;
-    let after = client.fetch_latest_post_revision(post_id)?;
-    let after_number = after.current_revision.unwrap_or(0);
-    if after_number <= before_number {
+    // Stage before the PUT so an unusable destination blocks the mutation.
+    let output = evidence
+        .map(NewPrivateFile::stage)
+        .transpose()
+        .context("preparing revert evidence")?;
+    execute_revert(&client, plan, output)
+}
+
+fn execute_revert(
+    client: &DiscourseClient,
+    plan: RevertPlan<'_>,
+    output: Option<NewPrivateFile>,
+) -> Result<()> {
+    let post_id = plan.post_id;
+    let revision = plan.target_revision;
+    let started_at = current_utc_iso8601();
+    let request = client.revert_post_revision(post_id, revision);
+    let accepted = request.is_ok();
+    let observed = request.and_then(|()| {
+        let current = client.fetch_post_metadata(post_id)?;
+        ensure!(
+            current.id == post_id && current.topic_id == plan.topic_id,
+            "post or topic changed during revert; verify manually"
+        );
+        latest_revision(client, post_id)
+    });
+
+    let observed_revision = observed.as_ref().ok().map(|(number, _)| *number);
+    let advanced = observed_revision.is_some_and(|n| n > plan.before_revision);
+    if let Some(output) = output {
+        let status = if !accepted {
+            "request_unconfirmed"
+        } else if advanced {
+            "revision_advanced"
+        } else {
+            "unverified"
+        };
+        let record = RevertEvidence {
+            version: 1,
+            plan,
+            started_at,
+            finished_at: current_utc_iso8601(),
+            status,
+            observed_revision,
+        };
+        record.save(output).with_context(|| {
+            let detail = match &observed {
+                Ok((n, _)) => format!("post {post_id} now reports revision {n}"),
+                Err(remote) => format!("{remote:#}"),
+            };
+            format!("could not save evidence after revert attempt ({status}: {detail}); inspect the post before retrying")
+        })?;
+    }
+
+    let (after_number, edit_reason) = observed.with_context(|| {
+        format!("could not confirm the revert of post {post_id}; check its history before retrying")
+    })?;
+    if !advanced {
         return Err(anyhow!(
             "revert request succeeded but post {post_id} still reports revision {after_number}; verify manually"
         ));
     }
     println!(
         "Post {post_id}: applied prior values of revision {revision}; now at revision {after_number}{}",
-        after
-            .edit_reason
+        edit_reason
             .as_deref()
             .filter(|r| !r.is_empty())
             .map(|r| format!(" (edit reason: {r})"))

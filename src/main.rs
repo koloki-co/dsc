@@ -2233,9 +2233,16 @@ fn main() -> Result<()> {
                     discourse,
                     post_id,
                     revision,
+                    evidence,
                     yes,
                 } => commands::post::post_revision_revert(
-                    &config, &discourse, post_id, revision, yes, dry_run,
+                    &config,
+                    &discourse,
+                    post_id,
+                    revision,
+                    evidence.as_deref(),
+                    yes,
+                    dry_run,
                 ),
             },
             PostCommand::ChangeOwner {

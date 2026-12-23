@@ -388,7 +388,8 @@ pub enum Commands {
     #[command(after_help = "Examples:
   dsc post edit myforum 456 body.md
   dsc post move myforum 456 789
-  dsc post revision list myforum 456")]
+  dsc post revision list myforum 456
+  dsc -n post revision revert myforum 456 3 --evidence revert.json")]
     Post {
         #[command(subcommand)]
         command: PostCommand,
@@ -3849,6 +3850,9 @@ pub enum PostRevisionCommand {
         post_id: u64,
         /// Revision number (2 or higher).
         revision: u64,
+        /// Write a private JSON record of the plan and outcome to a new file.
+        #[arg(long, short = 'e', value_name = "FILE", value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
+        evidence: Option<PathBuf>,
         /// Confirm the live mutation.
         #[arg(long, short = 'y')]
         yes: bool,
