@@ -9,9 +9,9 @@ use crate::commands::common::{
     selected_discourses,
 };
 use crate::config::{Config, DiscourseConfig};
+use crate::timestamps::{parse_utc, report_timestamp};
 use crate::utils::create_atomic_output;
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -23,6 +23,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use time::UtcDateTime;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -416,7 +417,7 @@ struct BackupHealthRow {
 #[derive(Debug, Clone)]
 struct S3Object {
     key: String,
-    modified_at: DateTime<Utc>,
+    modified_at: UtcDateTime,
     size_bytes: u64,
 }
 
@@ -475,7 +476,7 @@ pub fn backup_health(
         writer.flush()?;
     }
 
-    let now = Utc::now();
+    let now = UtcDateTime::now();
 
     // Rows whose status is already resolved (not_s3, misconfigured, or a
     // configuration-phase error) need no S3 call; stream them immediately.
@@ -811,11 +812,7 @@ where
     });
 }
 
-fn apply_scan_result(
-    row: &mut BackupHealthRow,
-    result: Result<S3BucketSummary>,
-    now: DateTime<Utc>,
-) {
+fn apply_scan_result(row: &mut BackupHealthRow, result: Result<S3BucketSummary>, now: UtcDateTime) {
     match result {
         Ok(summary) => apply_health_summary(row, &summary, now),
         Err(error) => apply_inaccessible_health(row, &error),
@@ -1179,6 +1176,14 @@ fn read_aws_pipe(
     pipe.read(&mut buf[..len]).map(Some)
 }
 
+pub(super) fn s3_modified_at(object: &Value, key: &str) -> Result<UtcDateTime> {
+    let raw = object
+        .get("LastModified")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("S3 object '{key}' missing LastModified"))?;
+    parse_utc(raw).with_context(|| format!("parsing S3 LastModified for {key}"))
+}
+
 fn parse_s3_objects(page: &Value) -> Result<Vec<S3Object>> {
     let contents = match page.get("Contents") {
         None | Some(Value::Null) => return Ok(Vec::new()),
@@ -1193,12 +1198,7 @@ fn parse_s3_objects(page: &Value) -> Result<Vec<S3Object>> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("S3 object missing Key"))?
                 .to_string();
-            let modified_at = object
-                .get("LastModified")
-                .and_then(Value::as_str)
-                .ok_or_else(|| anyhow!("S3 object '{key}' missing LastModified"))?
-                .parse::<DateTime<Utc>>()
-                .with_context(|| format!("parsing S3 LastModified for {key}"))?;
+            let modified_at = s3_modified_at(object, &key)?;
             let size_bytes = object
                 .get("Size")
                 .and_then(Value::as_u64)
@@ -1220,7 +1220,7 @@ pub(crate) fn is_backup_archive(key: &str) -> bool {
     basename.ends_with(".tar.gz") || basename.ends_with(".tar")
 }
 
-fn apply_health_summary(row: &mut BackupHealthRow, summary: &S3BucketSummary, now: DateTime<Utc>) {
+fn apply_health_summary(row: &mut BackupHealthRow, summary: &S3BucketSummary, now: UtcDateTime) {
     row.status = if row.backup_frequency_days == Some(0) {
         BackupHealthStatus::Disabled
     } else {
@@ -1231,17 +1231,14 @@ fn apply_health_summary(row: &mut BackupHealthRow, summary: &S3BucketSummary, no
     let Some(latest) = summary.latest_archive.as_ref() else {
         return;
     };
-    let age_days = now
-        .signed_duration_since(latest.modified_at)
-        .num_days()
-        .max(0) as u64;
+    let age_days = (now - latest.modified_at).whole_days().max(0) as u64;
     row.status = match row.stale_after_days {
         None => BackupHealthStatus::Disabled,
         Some(stale_after_days) if age_days > stale_after_days => BackupHealthStatus::Stale,
         Some(_) => BackupHealthStatus::Ok,
     };
     row.latest_key = Some(latest.key.clone());
-    row.latest_modified_at = Some(latest.modified_at.to_rfc3339());
+    row.latest_modified_at = Some(report_timestamp(latest.modified_at));
     row.age_days = Some(age_days);
     row.latest_size_bytes = Some(latest.size_bytes);
     if latest.modified_at > now {
@@ -1839,7 +1836,7 @@ mod tests {
         assert_eq!(latest.size_bytes, 20);
         assert_eq!(
             latest.modified_at,
-            "2026-07-03T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            time::macros::datetime!(2026-07-03 00:00).as_utc()
         );
     }
 
@@ -2267,12 +2264,12 @@ mod tests {
             vec![
                 S3Object {
                     key: "a.tar.gz".to_string(),
-                    modified_at: "2026-07-01T00:00:00Z".parse().unwrap(),
+                    modified_at: time::macros::datetime!(2026-07-01 00:00).as_utc(),
                     size_bytes: 10,
                 },
                 S3Object {
                     key: "notes.txt".to_string(),
-                    modified_at: "2026-07-02T00:00:00Z".parse().unwrap(),
+                    modified_at: time::macros::datetime!(2026-07-02 00:00).as_utc(),
                     size_bytes: 5,
                 },
             ],
@@ -2281,7 +2278,7 @@ mod tests {
         fold_s3_page(
             vec![S3Object {
                 key: "b.tar.gz".to_string(),
-                modified_at: "2026-07-03T00:00:00Z".parse().unwrap(),
+                modified_at: time::macros::datetime!(2026-07-03 00:00).as_utc(),
                 size_bytes: 20,
             }],
             &mut summary,
@@ -2300,7 +2297,7 @@ mod tests {
             total_size_bytes: 0,
             object_count: 0,
         };
-        let tie = "2026-07-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let tie = time::macros::datetime!(2026-07-01 00:00).as_utc();
         fold_s3_page(
             vec![
                 S3Object {
@@ -2329,7 +2326,7 @@ mod tests {
         fold_s3_page(
             vec![S3Object {
                 key: "readme.txt".to_string(),
-                modified_at: "2026-07-01T00:00:00Z".parse().unwrap(),
+                modified_at: time::macros::datetime!(2026-07-01 00:00).as_utc(),
                 size_bytes: 42,
             }],
             &mut summary,
@@ -2341,11 +2338,11 @@ mod tests {
 
     #[test]
     fn health_classifies_fresh_stale_and_missing_archives() {
-        let now = "2026-07-28T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let now = time::macros::datetime!(2026-07-28 12:00).as_utc();
         let fresh = S3BucketSummary {
             latest_archive: Some(S3Object {
                 key: "fresh.tar.gz".to_string(),
-                modified_at: "2026-07-27T13:00:00Z".parse().unwrap(),
+                modified_at: time::macros::datetime!(2026-07-27 13:00).as_utc(),
                 size_bytes: 100,
             }),
             total_size_bytes: 200,
@@ -2354,7 +2351,7 @@ mod tests {
         let stale = S3BucketSummary {
             latest_archive: Some(S3Object {
                 key: "stale.tar.gz".to_string(),
-                modified_at: "2026-07-25T11:59:59Z".parse().unwrap(),
+                modified_at: time::macros::datetime!(2026-07-25 11:59:59).as_utc(),
                 size_bytes: 100,
             }),
             total_size_bytes: 100,
@@ -2368,6 +2365,10 @@ mod tests {
         let mut fresh_row = health_test_row(1);
         apply_health_summary(&mut fresh_row, &fresh, now);
         assert_eq!(fresh_row.status, BackupHealthStatus::Ok);
+        assert_eq!(
+            fresh_row.latest_modified_at.as_deref(),
+            Some("2026-07-27T13:00:00+00:00")
+        );
         let mut stale_row = health_test_row(2);
         apply_health_summary(&mut stale_row, &stale, now);
         assert_eq!(stale_row.status, BackupHealthStatus::Stale);
@@ -2379,11 +2380,11 @@ mod tests {
 
     #[test]
     fn future_backup_timestamp_has_zero_age_and_a_warning() {
-        let now = "2026-07-28T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let now = time::macros::datetime!(2026-07-28 12:00).as_utc();
         let summary = S3BucketSummary {
             latest_archive: Some(S3Object {
                 key: "future.tar.gz".to_string(),
-                modified_at: "2026-07-29T12:00:00Z".parse().unwrap(),
+                modified_at: time::macros::datetime!(2026-07-29 12:00).as_utc(),
                 size_bytes: 100,
             }),
             total_size_bytes: 100,

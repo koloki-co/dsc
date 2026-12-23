@@ -130,7 +130,7 @@ fn start_mock(requests: Arc<Mutex<Vec<String>>>) -> String {
             }
             requests.lock().expect("lock").push(line.trim().to_string());
             let path = line.split_whitespace().nth(1).unwrap_or("");
-            let recent = chrono::Utc::now().to_rfc3339();
+            let recent = dsc::utils::current_utc_iso8601();
             let body = match path {
                 "/srv/status" => "ok".to_string(),
                 "/about.json" => r#"{"about":{"version":"2027.1.0-latest"}}"#.to_string(),
@@ -236,7 +236,7 @@ fn skips_match_the_live_command_and_force_overrides_them() {
         fixture.log(),
         format!(
             "{}\talpha\tupdated\t-\t-\t-\n",
-            chrono::Utc::now().to_rfc3339()
+            dsc::utils::current_utc_iso8601()
         ),
     )
     .expect("log");

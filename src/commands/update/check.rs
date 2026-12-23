@@ -14,9 +14,10 @@ use crate::cli::ListFormat;
 use crate::commands::backup::{backup_created_at, effective_stale_after_days, extract_backups};
 use crate::commands::common::{emit_with, fleet_worker_count, run_fleet};
 use crate::commands::update_daemon::{DAEMON_PROBE_CMD, classify_daemons, parse_daemon_probe};
-use chrono::{DateTime, Utc};
+use crate::timestamps::parse_utc;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
+use time::UtcDateTime;
 
 /// Room to allow for a base image that still has to be downloaded, on top of
 /// the configured minimum. Rebuilds on 23 December 2026 used up to 4.75 GiB
@@ -425,10 +426,9 @@ fn check_backup(discourse: &DiscourseConfig, client: &Result<DiscourseClient>) -
         let newest = backups
             .iter()
             .filter_map(backup_created_at)
-            .filter_map(|raw| DateTime::parse_from_rfc3339(raw).ok())
-            .map(|time| time.with_timezone(&Utc))
+            .filter_map(|raw| parse_utc(raw).ok())
             .max();
-        Ok(assess_backup(newest, &settings, Utc::now()))
+        Ok(assess_backup(newest, &settings, UtcDateTime::now()))
     };
     read().unwrap_or_else(|error| {
         Check::new("backup", Status::Unknown, concise_failure_detail(&error))
@@ -436,9 +436,9 @@ fn check_backup(discourse: &DiscourseConfig, client: &Result<DiscourseClient>) -
 }
 
 fn assess_backup(
-    newest: Option<DateTime<Utc>>,
+    newest: Option<UtcDateTime>,
     settings: &BTreeMap<String, String>,
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> Check {
     let mut problems = Vec::new();
     let mut summary = "no backups listed".to_string();
@@ -448,7 +448,7 @@ fn assess_backup(
     match newest {
         None => problems.push("no backups listed".to_string()),
         Some(time) => {
-            let hours = now.signed_duration_since(time).num_hours().max(0) as u64;
+            let hours = (now - time).whole_hours().max(0) as u64;
             summary = if hours < 48 {
                 format!("newest backup is {hours}h old")
             } else {
@@ -876,7 +876,7 @@ fn print_report(report: &CheckReport, targets: &[&DiscourseConfig]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeDelta;
+    use time::SignedDuration;
 
     const GIB_KIB: u64 = GIBIBYTE / KIBIBYTE;
 
@@ -972,14 +972,14 @@ mod tests {
 
     #[test]
     fn backup_age_is_compared_with_the_configured_frequency() {
-        let now = Utc::now();
+        let now = UtcDateTime::now();
         let settings = |frequency: &str, uploads: &str| {
             BTreeMap::from([
                 ("backup_frequency".to_string(), frequency.to_string()),
                 ("backup_with_uploads".to_string(), uploads.to_string()),
             ])
         };
-        let old = |hours| Some(now - TimeDelta::hours(hours));
+        let old = |hours| Some(now - SignedDuration::hours(hours));
         let status = |newest, settings| assess_backup(newest, &settings, now).status;
         assert_eq!(status(old(30), settings("1", "true")), Status::Ok);
         assert_eq!(status(old(40), settings("1", "true")), Status::Warn);

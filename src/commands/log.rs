@@ -9,10 +9,11 @@ use crate::api::{DiscourseClient, StaffActionLog, StaffActionLogFilter, StaffLog
 use crate::cli::ListFormat;
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
+use crate::timestamps::{parse_utc, utc_seconds};
 use crate::utils::parse_since_cutoff;
 use anyhow::{Result, anyhow};
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
+use time::UtcDateTime;
 
 /// `--include-context` row: the default entry plus its linkage fields, all
 /// emitted (as `null` when Discourse supplied none) so absence is explicit.
@@ -339,10 +340,8 @@ fn merge_user_streams(
 /// Sort key for a `created_at` value: the parsed instant when it is RFC 3339
 /// (Discourse's normal form), so differing precision or offsets compare
 /// correctly; unparseable values sort as oldest rather than failing.
-fn created_at_key(created_at: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(created_at)
-        .ok()
-        .map(|time| time.with_timezone(&Utc))
+fn created_at_key(created_at: &str) -> Option<UtcDateTime> {
+    parse_utc(created_at).ok()
 }
 
 fn validate_core_action(action: Option<&str>) -> Result<Option<&str>> {
@@ -364,16 +363,14 @@ fn validate_core_action(action: Option<&str>) -> Result<Option<&str>> {
 /// inclusive `end_date`. Only a full RFC 3339 timestamp is accepted: a bare
 /// date would silently mean midnight at the *start* of that day and exclude
 /// the rest of it, and a relative duration is ambiguous as an upper bound.
-fn until_to_end_date(until: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(until.trim())
-        .map(|time| time.with_timezone(&Utc))
-        .map_err(|_| {
-            anyhow!(
-                "unrecognised --until value: {until:?}\n\
-                 hint: `--until` needs a full RFC 3339 timestamp such as \
-                 `2026-11-01T23:59:59Z`; it is an inclusive upper bound."
-            )
-        })
+fn until_to_end_date(until: &str) -> Result<UtcDateTime> {
+    parse_utc(until.trim()).map_err(|_| {
+        anyhow!(
+            "unrecognised --until value: {until:?}\n\
+             hint: `--until` needs a full RFC 3339 timestamp such as \
+             `2026-11-01T23:59:59Z`; it is an inclusive upper bound."
+        )
+    })
 }
 
 /// Resolve `--since` (once, as the same relative-or-ISO cutoff used by
@@ -390,12 +387,11 @@ fn resolve_window(
     {
         return Err(anyhow!(
             "--since ({}) is later than --until ({}); the window is empty",
-            start.to_rfc3339_opts(SecondsFormat::Secs, true),
-            end.to_rfc3339_opts(SecondsFormat::Secs, true)
+            utc_seconds(start),
+            utc_seconds(end)
         ));
     }
-    let render = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Secs, true);
-    Ok((start.map(render), end.map(render)))
+    Ok((start.map(utc_seconds), end.map(utc_seconds)))
 }
 
 #[cfg(test)]
@@ -470,7 +466,6 @@ mod tests {
     fn since_to_start_date(since: Option<&str>) -> anyhow::Result<Option<String>> {
         resolve_window(since, None).map(|(start, _)| start)
     }
-    use chrono::{DateTime, Utc};
 
     #[test]
     fn none_since_yields_none_start_date() {
@@ -480,8 +475,8 @@ mod tests {
     #[test]
     fn relative_duration_yields_an_rfc3339_timestamp() {
         let timestamp = since_to_start_date(Some("7d")).unwrap().unwrap();
-        let parsed = DateTime::parse_from_rfc3339(&timestamp).expect("RFC 3339 timestamp");
-        assert!(parsed.with_timezone(&Utc) < Utc::now());
+        let parsed = super::parse_utc(&timestamp).expect("RFC 3339 timestamp");
+        assert!(parsed < time::UtcDateTime::now());
     }
 
     #[test]
