@@ -43,6 +43,58 @@ dsc setting set --tags production,client-a login_required true
 dsc -n setting set --tags staging max_invites_per_day 50   # preview
 ```
 
+## dsc setting upload
+
+```text
+dsc setting upload <discourse> <setting> <file> [--format text|json|yaml]
+```
+
+**Unreleased, after 0.29.1:** upload a local file for one visible `upload` setting, such as `logo` or `llms_txt`. Upload the file separately to each forum that needs it. An upload URL belongs to the forum that issued it.
+
+``` { .bash .copy }
+dsc -n setting upload myforum logo ./logo.png
+```
+
+The preview checks that the file is readable and non-empty and that the setting accepts uploads. It shows the file size, previous value and planned requests. Discourse checks the file type and size during the actual upload. To avoid exposing credentials, `dsc` refuses URLs with user information, a query or a fragment.
+
+Apply the change and keep the result for rollback:
+
+``` { .bash .copy }
+dsc setting upload myforum logo ./logo.png --format json > logo-change.json
+```
+
+`dsc` sends the setting name with the file, then reads the setting again. It skips the PUT if the raw upload URL is already set and stops if the setting changed during upload. After a PUT, `dsc` checks the stored URL. Another administrator could still change the setting between requests.
+
+JSON and YAML results include `discourse`, `setting`, `previous_value`, `upload_id`, `upload_url`, `value` and `status` (`updated` or `unchanged`). Keep the previous value for rollback. If the command fails after upload, check `dsc setting get myforum logo` before retrying. The upload may remain on the forum. `dsc` never deletes it or rolls back automatically.
+
+### Restore the previous value
+
+Check that the current logo still matches `value` in the saved result. Verify that the old upload still exists on this forum: Discourse can clear the setting if it cannot resolve a URL.
+
+``` { .bash .copy }
+dsc setting get myforum logo
+```
+
+Use `jq` to select the previous URL for this forum and setting. The preview and restore commands refuse an empty variable. If `previous_value` was null or empty and you intend to clear the setting, replace the final argument in both commands with `""`.
+
+``` { .bash .copy }
+previous=$(jq -er 'select(.discourse == "myforum" and .setting == "logo") | .previous_value | strings' logo-change.json)
+```
+
+``` { .bash .copy }
+dsc -n setting set myforum logo "${previous:?Check the saved URL}"
+```
+
+After checking the preview, restore the saved value and verify the result:
+
+``` { .bash .copy }
+dsc setting set myforum logo "${previous:?Check the saved URL}"
+```
+
+``` { .bash .copy }
+dsc setting get myforum logo
+```
+
 ## dsc setting pull
 
 ```

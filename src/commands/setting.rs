@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+mod upload;
+pub use upload::upload_site_setting;
+
 /// Set a site setting. If `discourse_name` is given, only that discourse is updated.
 /// Otherwise all discourses matching `tags` are updated.
 pub fn set_site_setting(

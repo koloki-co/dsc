@@ -199,7 +199,7 @@ Remove `--dry-run` only when you are ready to publish the edit. See [topic push]
   - [webhook](docs/webhook.md) — list, create, delete, and ping outbound webhooks
   - [permalink](docs/permalink.md) - list, create, update, and delete permalink redirects from old forum paths
   - [backup](docs/backup.md) — create, list, restore, and provision S3 off-site backups
-  - [setting](docs/setting.md) — get, set, pull, push, and diff site settings
+  - [setting](docs/setting.md) - get, set, upload, pull, push and diff site settings
   - [tag](docs/tag.md) — list, pull, push, and rename the tag taxonomy (per-topic tagging lives under `dsc topic tag`/`untag`)
   - [config](docs/config.md) and [doctor](docs/config.md#dsc-config-check) - inspect the active configuration and check API and SSH connections
   - [version](docs/version.md) — dsc's own version, or live version and commit inventory for one forum or a selected fleet

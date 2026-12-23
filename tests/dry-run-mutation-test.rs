@@ -122,7 +122,7 @@ fn get_body(path: &str) -> String {
         return r#"{"upcoming_changes":[{"setting":"enable_generated_llms_txt","value":false,"depends_on_met":true,"upcoming_change":{"status":"beta","enabled_for":"no_one"}}]}"#.to_string();
     }
     if p == "/admin/site_settings.json" {
-        return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"},{"setting":"discourse_ai_enabled","value":true,"default":false,"type":"bool","category":"discourse_ai","description":"d"}]}"#.to_string();
+        return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"},{"setting":"discourse_ai_enabled","value":true,"default":false,"type":"bool","category":"discourse_ai","description":"d"},{"setting":"llms_txt","value":"","type":"upload"}]}"#.to_string();
     }
     if p == "/admin/plugins/discourse-ai/ai-llms.json" {
         return r#"{"ai_llms":[{"id":4,"display_name":"GPT-5.6 Sol","name":"gpt-5.6-sol","provider":"open_ai","max_prompt_tokens":1050000,"max_output_tokens":128000}],"meta":{"presets":[{"id":"open_ai","provider":"open_ai","endpoint":"https://api.openai.com/v1/chat/completions","models":[{"name":"gpt-5.6-sol","display_name":"GPT-5.6 Sol","tokens":1050000,"max_output_tokens":128000},{"name":"gpt-5.6-luna","display_name":"GPT-5.6 Luna"},{"name":"gpt-6.1-sol","display_name":"GPT-6.1 Sol","tokens":2000000,"max_output_tokens":256000}]}],"provider_params":{}}}"#.to_string();
@@ -537,6 +537,11 @@ const CASES: &[Case] = &[
     (
         "setting set",
         &["setting", "set", "mock", "title", "New Title"],
+        true,
+    ),
+    (
+        "setting upload",
+        &["setting", "upload", "mock", "llms_txt", "BODY"],
         true,
     ),
     (

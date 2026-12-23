@@ -68,6 +68,7 @@ pub use post_revisions::{PostRevision, REVISION_VISIBILITY_LIMIT, revert_path};
 pub use reports::{AdminReport, ReportPoint};
 pub use search::SearchHit;
 pub use settings::SiteSettingDetail;
+pub(crate) use settings::{SITE_SETTINGS_PATH, site_setting_path};
 pub use staff_action_logs::{StaffActionLog, StaffActionLogFilter, StaffLogLinkage, StaffLogUser};
 pub use tags::TagGroupInfo;
 pub use tags::{TagInfo, TagListTopic, TopicListTag};
@@ -80,6 +81,7 @@ pub use upcoming_changes::{
     upcoming_change_toggle_payload,
 };
 pub use uploads::UploadInfo;
+pub(crate) use uploads::{UPLOAD_PATH, UploadFile, setting_upload_fields};
 pub use user_actions::UserAction;
 pub(crate) use users::suspend_user_payload;
 pub use users::{UserDetail, UserSummary};

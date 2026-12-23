@@ -311,6 +311,7 @@ pub enum Commands {
   dsc setting pull myforum settings.yaml   # catalog EVERY setting + descriptions (start here)
   dsc setting get myforum title
   dsc setting set myforum login_required true
+  dsc -n setting upload myforum logo ./logo.png
   dsc setting audit login_required         # compare one setting across all forums")]
     Setting {
         #[command(subcommand)]
@@ -3975,6 +3976,25 @@ pub enum TagCommand {
 #[derive(Subcommand)]
 #[command(next_display_order = None)]
 pub enum SettingCommand {
+    /// Upload a local file for one upload-type setting, bind its URL and verify it.
+    ///
+    /// Use `--dry-run` to check the setting and preview the requests without uploading.
+    #[command(after_help = "Examples:
+  dsc -n setting upload myforum logo ./logo.png
+  dsc setting upload myforum llms_txt ./llms.txt --format json")]
+    Upload {
+        /// Discourse name.
+        discourse: String,
+        /// Exact setting key, for example `logo` or `llms_txt`.
+        setting: String,
+        /// Non-empty local file to upload.
+        #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value = "text")]
+        format: ListFormat,
+    },
+
     /// Set a site setting on a Discourse (or all tagged Discourses).
     ///
     /// Usage:

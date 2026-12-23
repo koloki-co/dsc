@@ -2,8 +2,7 @@
 
 List, inspect, enable and disable Discourse's hidden Upcoming Changes - features gated behind
 `/admin/config/upcoming-changes.json` rather than the ordinary site-settings
-catalogue, so `dsc setting get` cannot see them. `dsc setting upload` is a later
-phase. See
+catalogue, so `dsc setting get` cannot see them. See
 [the implementation spec](https://github.com/koloki-co/dsc/blob/main/spec/commands/upcoming-changes-and-setting-upload.md)
 for the full design and the driver (core Discourse's `enable_generated_llms_txt`).
 
@@ -99,5 +98,4 @@ a canary forum first. Fleet mutation is intentionally not offered.
   needs administrator access.
 - `list` and `show` are read-only; `enable`/`disable` honour global
   `--dry-run`.
-- `dsc setting upload` is planned but not yet implemented - see the linked
-  spec for phasing.
+- To supply a custom file for a visible upload setting, use [`dsc setting upload`](setting.md#dsc-setting-upload).
