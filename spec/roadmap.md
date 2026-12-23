@@ -16,6 +16,10 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 ## Planned
 
+### Next up
+
+- [ ] **R117 - Replace `chrono` with `time`.** [RustSec lists Chrono as unmaintained](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Only `dsc` depends on it directly. Preserve existing snapshot names and timestamps, update logs, structured CLI output, date filters and HTTP `Retry-After` handling. Test compatibility with existing files and confirm `chrono` is absent from the locked dependency tree across all targets and features.
+
 ### Decisions needed
 
 - [ ] **R97 - Decide how to handle credentials in `baseurl`.** Credentials embedded in the URL can reach SAR links, Markdown exports, `{{forum_baseurl}}` in published posts, admin URLs and `open`. [Configuration](../docs/configuration.md#field-reference) warns against this. Either reject user-info at load time (breaking HTTP basic auth for existing users) or retain it for requests and strip it from every output through a shared helper. R71 already strips it from snapshot provenance and `user-field` source.
