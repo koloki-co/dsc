@@ -17,7 +17,7 @@ Current Discourse routes expose a bounded revision chain per post, but no collec
 ```text
 dsc post revision list <DISCOURSE> <POST_ID> [--format text|json|yaml]
 dsc post revision show <DISCOURSE> <POST_ID> <REVISION> [--format text|json|yaml]
-dsc post revision revert <DISCOURSE> <POST_ID> <REVISION> --yes
+dsc post revision revert <DISCOURSE> <POST_ID> <REVISION> --yes [--evidence <FILE>]
 ```
 
 - `list` starts at `revisions/latest`, follows the server-provided revision links, and prints each visible revision in newest-first order. Text output contains revision number, creation time, editor, edit reason, and changed fields without printing post bodies. JSON and YAML preserve the same structured summaries.
@@ -25,6 +25,14 @@ dsc post revision revert <DISCOURSE> <POST_ID> <REVISION> --yes
 - `revert` first retrieves the current post and selected revision. Under `--dry-run`, it prints the post, target revision, changed fields, and the exact staff-only `PUT` it would issue, then makes no mutation. A live revert requires `--yes`, sends the supported reversion request, re-fetches the post and latest revision, and reports the resulting revision and edit reason.
 - `revert` must describe the server's actual semantics precisely: it asks Discourse to apply the selected revision's prior values. It must not label this as an opaque "restore revision N" operation or implement recovery by copying a rendered diff into a normal post update.
 - All three commands remain post-level. An operator supplies the relevant post ID rather than treating a topic-level opening-post revert as a different resource.
+
+### Revert evidence (R74)
+
+`--evidence` (`-e`) names a new, private JSON file. A preview validates and displays the destination without creating it. A confirmed run checks the post and revision identities, then stages the file beside its destination before sending the PUT. Refuse an occupied destination or staging failure before the write. Publish the record atomically once the attempt finishes, including when the request or verification fails. An interrupted process may leave no record. Never replay a revert to recover a missing file.
+
+Test hard link support with the empty staging file before sending the PUT. After syncing the record, create the final name with one hard link operation so competing writers cannot overwrite each other between a check and a rename. This protects the local record only. It cannot serialise simultaneous reverts on the forum.
+
+Version 1 records UTC times, the forum name, post and topic IDs, the selected and previous latest revision numbers, reported field names, the relative PUT path and the outcome. `request_unconfirmed` means no successful PUT response was received. `unverified` means the PUT succeeded but a fresh post and revision lookup failed to confirm an advance. `revision_advanced` means both lookups matched the post and the revision number increased. This check cannot exclude a concurrent edit. Include the observed revision when known. Exclude URLs with credentials, headers, bodies, editors, reasons and error text.
 
 ## Reference: API calls observed in the field
 
@@ -49,7 +57,7 @@ The routes are defined in `discourse/config/routes.rb`. `PostsController#revert`
 
 ### Phase 2 - recovery ergonomics
 
-- [ ] Add an optional local evidence file for a reviewed recovery plan and result, written atomically without credentials.
+- [x] Add an optional local evidence file for a reviewed recovery plan and result, written atomically without credentials. [Offline tests](../../tests/post-revision-test.rs) check the request sequence, output permissions, refusals, failed attempts and competing files. [Discourse stable's serializer](https://github.com/discourse/discourse/blob/93e38618f33e117b8fbcd65128f95462529fc6f6/app/serializers/post_revision_serializer.rb) supplies `post_id`, `current_revision`, `reply_to_post_number_changes` and `locale_changes`. Live verification is still due.
 - [ ] Assess whether `topic` needs a thin opening-post revision wrapper after real use demonstrates that repeatedly resolving post IDs is a material workflow cost.
 
 ## Backward compatibility

@@ -16,7 +16,7 @@ Created by Marcus Baw and [Koloki Ltd](https://koloki.co/), an [official Discour
 
 Most functionality uses the Discourse REST API. `dsc update` runs remote rebuilds via SSH.
 
-**Status: alpha.** Commands may change before the [compatibility contract](docs/compatibility.md) takes effect at `v1.0.0`. Preview writes with `--dry-run`. Commands without a safe preview, including `update`, refuse the flag before making changes.
+**Status: alpha.** Commands may change before the [compatibility contract](docs/compatibility.md) takes effect at `v1.0.0`. Preview writes with `--dry-run`. Commands without a safe preview refuse the flag before making changes.
 
 `dsc` is primarily for people who operate multiple Discourse installations or need local files, shell scripting, compliance exports, and server administration. Most people who want an AI assistant to search, read, or participate in one community should use [Discourse's built-in MCP server](https://meta.discourse.org/t/connect-your-ai-apps-to-your-community-with-discourse-s-built-in-mcp-server/412755) instead. `dsc` does not provide an MCP server and does not plan to duplicate Discourse's maintained conversational tool surface.
 
@@ -199,7 +199,7 @@ Remove `--dry-run` only when you are ready to publish the edit. See [topic push]
   - [webhook](docs/webhook.md) — list, create, delete, and ping outbound webhooks
   - [permalink](docs/permalink.md) - list, create, update, and delete permalink redirects from old forum paths
   - [backup](docs/backup.md) — create, list, restore, and provision S3 off-site backups
-  - [setting](docs/setting.md) — get, set, pull, push, and diff site settings
+  - [setting](docs/setting.md) - get, set, upload, pull, push and diff site settings
   - [tag](docs/tag.md) — list, pull, push, and rename the tag taxonomy (per-topic tagging lives under `dsc topic tag`/`untag`)
   - [config](docs/config.md) and [doctor](docs/config.md#dsc-config-check) - inspect the active configuration and check API and SSH connections
   - [version](docs/version.md) — dsc's own version, or live version and commit inventory for one forum or a selected fleet

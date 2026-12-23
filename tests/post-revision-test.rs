@@ -7,6 +7,8 @@
 
 mod common;
 use common::*;
+use serde_json::{Value, json};
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -20,6 +22,9 @@ struct State {
     ignore_revert: bool,
     /// When true the revert endpoint answers 422.
     noop_revert: bool,
+    wrong_target: bool,
+    fail_readback: bool,
+    competing_file: Option<std::path::PathBuf>,
     log: Vec<String>,
 }
 
@@ -73,7 +78,12 @@ fn handle(mut stream: TcpStream, state: &Mutex<State>) {
 
     let mut st = state.lock().unwrap();
     st.log.push(format!("{method} {path}"));
-    let (status, out) = if method == "GET" && path == "/posts/5.json" {
+    let (status, out) = if method == "GET" && st.fail_readback && st.latest > 3 {
+        (
+            "503 Unavailable",
+            r#"{"errors":["private detail"]}"#.to_string(),
+        )
+    } else if method == "GET" && path == "/posts/5.json" {
         (
             "200 OK",
             r#"{"id":5,"topic_id":9,"post_number":1}"#.to_string(),
@@ -87,11 +97,17 @@ fn handle(mut stream: TcpStream, state: &Mutex<State>) {
             .parse()
             .unwrap_or(0);
         if (2..=st.latest).contains(&n) {
-            ("200 OK", revision_json(n, st.latest))
+            (
+                "200 OK",
+                revision_json(if st.wrong_target { n + 1 } else { n }, st.latest),
+            )
         } else {
             ("404 Not Found", r#"{"errors":["not found"]}"#.to_string())
         }
     } else if method == "PUT" && path.ends_with("/revert.json") {
+        if let Some(file) = &st.competing_file {
+            fs::write(file, "another run").unwrap();
+        }
         if st.noop_revert {
             (
                 "422 Unprocessable Entity",
@@ -124,7 +140,7 @@ fn setup(latest: u64) -> (Arc<Mutex<State>>, TempDir, std::path::PathBuf) {
     let config = write_temp_config(
         &dir,
         &format!(
-            "[[discourse]]\nname = \"alpha\"\nbaseurl = \"{url}\"\napikey = \"k\"\napi_username = \"tester\"\n"
+            "[[discourse]]\nname = \"alpha\"\nbaseurl = \"{url}\"\napikey = \"test-key-canary\"\napi_username = \"tester\"\n"
         ),
     );
     (state, dir, config)
@@ -247,4 +263,171 @@ fn noop_revert_surfaces_server_error() {
     );
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("422"));
+}
+
+fn with_evidence(
+    config: &std::path::Path,
+    file: &std::path::Path,
+    flag: &str,
+) -> std::process::Output {
+    run_dsc(
+        &[
+            "post",
+            "revision",
+            "revert",
+            "alpha",
+            "5",
+            "2",
+            flag,
+            "--evidence",
+            file.to_str().unwrap(),
+        ],
+        config,
+    )
+}
+
+#[test]
+fn revert_evidence_is_private_and_only_written_for_a_confirmed_attempt() {
+    let (state, dir, config) = setup(3);
+    let file = dir.path().join("recovery/record.json");
+    let preview = with_evidence(&config, &file, "-n");
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(String::from_utf8_lossy(&preview.stdout).contains(file.to_str().unwrap()));
+    assert!(!file.parent().unwrap().exists());
+    assert!(puts(&state).is_empty());
+    state.lock().unwrap().log.clear();
+
+    let applied = with_evidence(&config, &file, "--yes");
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(
+        state.lock().unwrap().log,
+        [
+            "GET /posts/5.json",
+            "GET /posts/5/revisions/2.json",
+            "GET /posts/5/revisions/latest.json",
+            "PUT /posts/5/revisions/2/revert.json",
+            "GET /posts/5.json",
+            "GET /posts/5/revisions/latest.json",
+        ]
+    );
+    let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for field in ["started_at", "finished_at"] {
+        let stamp = record.as_object_mut().unwrap().remove(field).unwrap();
+        assert!(stamp.as_str().unwrap().ends_with('Z'));
+    }
+    assert_eq!(
+        record,
+        json!({
+            "version": 1, "discourse": "alpha", "post_id": 5, "topic_id": 9,
+            "target_revision": 2, "before_revision": 3, "changed_fields": ["body"],
+            "request": "PUT /posts/5/revisions/2/revert.json",
+            "status": "revision_advanced", "observed_revision": 4
+        })
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn unusable_evidence_destination_or_mismatched_revision_prevents_revert() {
+    let (state, dir, config) = setup(3);
+    let taken = dir.path().join("existing.json");
+    fs::write(&taken, "keep").unwrap();
+    for flag in ["-n", "--yes"] {
+        assert!(!with_evidence(&config, &taken, flag).status.success());
+        for invalid in ["missing/", "missing/."] {
+            assert!(
+                !with_evidence(&config, &dir.path().join(invalid), flag)
+                    .status
+                    .success()
+            );
+        }
+    }
+    assert!(
+        !with_evidence(&config, &taken.join("bad.json"), "--yes")
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "keep");
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path().join("missing"), &link).unwrap();
+        assert!(!with_evidence(&config, &link, "--yes").status.success());
+        assert!(link.is_symlink());
+    }
+    state.lock().unwrap().wrong_target = true;
+    let file = dir.path().join("record.json");
+    assert!(!with_evidence(&config, &file, "--yes").status.success());
+    assert!(!file.exists());
+    assert!(puts(&state).is_empty());
+}
+
+#[test]
+fn failed_reverts_record_the_observed_state_without_response_bodies() {
+    for (mode, status, observed, error) in [
+        ("rejected", "request_unconfirmed", Value::Null, "422"),
+        (
+            "unchanged",
+            "unverified",
+            json!(3),
+            "still reports revision 3",
+        ),
+        ("unreachable", "unverified", Value::Null, "503"),
+    ] {
+        let (state, dir, config) = setup(3);
+        {
+            let mut st = state.lock().unwrap();
+            st.noop_revert = mode == "rejected";
+            st.ignore_revert = mode == "unchanged";
+            st.fail_readback = mode == "unreachable";
+        }
+        let file = dir.path().join("record.json");
+        let out = with_evidence(&config, &file, "--yes");
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(error),
+            "{out:?}"
+        );
+        assert!(out.stdout.is_empty());
+        assert_eq!(puts(&state).len(), 1);
+        let text = fs::read_to_string(file).unwrap();
+        let record: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(record["status"], status);
+        assert_eq!(record["observed_revision"], observed);
+        for sensitive in [
+            "test-key-canary",
+            "tester",
+            "private detail",
+            "no change",
+            "editor",
+            "<del>",
+        ] {
+            assert!(!text.contains(sensitive), "{text}");
+        }
+    }
+}
+
+#[test]
+fn evidence_conflict_after_put_reports_the_remote_result_without_retry() {
+    let (state, dir, config) = setup(3);
+    let file = dir.path().join("record.json");
+    state.lock().unwrap().competing_file = Some(file.clone());
+    let out = with_evidence(&config, &file, "--yes");
+    assert!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains("revision 4") && error.contains("evidence"),
+        "{error}"
+    );
+    assert!(!error.contains("--force"), "{error}");
+    assert_eq!(fs::read_to_string(file).unwrap(), "another run");
+    assert_eq!(puts(&state).len(), 1);
 }

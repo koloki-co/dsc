@@ -94,6 +94,12 @@ fn get_body(path: &str) -> String {
     if p == "/posts/999.json" {
         return r#"{"id":999,"topic_id":888,"post_number":3,"raw":"hello","cooked":"<p>hello</p>","username":"tester","created_at":"2026-01-01T00:00:00.000Z","category_id":4,"deleted_at":"2026-06-30T14:31:08Z"}"#.to_string();
     }
+    if matches!(
+        p,
+        "/posts/1/revisions/2.json" | "/posts/1/revisions/latest.json"
+    ) {
+        return r#"{"post_id":1,"current_revision":2}"#.to_string();
+    }
     if p.starts_with("/posts/") {
         return post.to_string();
     }
@@ -122,7 +128,7 @@ fn get_body(path: &str) -> String {
         return r#"{"upcoming_changes":[{"setting":"enable_generated_llms_txt","value":false,"depends_on_met":true,"upcoming_change":{"status":"beta","enabled_for":"no_one"}}]}"#.to_string();
     }
     if p == "/admin/site_settings.json" {
-        return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"},{"setting":"discourse_ai_enabled","value":true,"default":false,"type":"bool","category":"discourse_ai","description":"d"}]}"#.to_string();
+        return r#"{"site_settings":[{"setting":"title","value":"Mock","default":"Discourse","type":"string","category":"required","description":"t"},{"setting":"discourse_ai_enabled","value":true,"default":false,"type":"bool","category":"discourse_ai","description":"d"},{"setting":"llms_txt","value":"","type":"upload"}]}"#.to_string();
     }
     if p == "/admin/plugins/discourse-ai/ai-llms.json" {
         return r#"{"ai_llms":[{"id":4,"display_name":"GPT-5.6 Sol","name":"gpt-5.6-sol","provider":"open_ai","max_prompt_tokens":1050000,"max_output_tokens":128000}],"meta":{"presets":[{"id":"open_ai","provider":"open_ai","endpoint":"https://api.openai.com/v1/chat/completions","models":[{"name":"gpt-5.6-sol","display_name":"GPT-5.6 Sol","tokens":1050000,"max_output_tokens":128000},{"name":"gpt-5.6-luna","display_name":"GPT-5.6 Luna"},{"name":"gpt-6.1-sol","display_name":"GPT-6.1 Sol","tokens":2000000,"max_output_tokens":256000}]}],"provider_params":{}}}"#.to_string();
@@ -290,7 +296,9 @@ fn run_dsc_with_input(args: &[&str], config: &Path, input: Option<&str>) -> (Str
         // The SSH-templated commands render these into their dry-run plan.
         .env("DSC_SSH_PLUGIN_INSTALL_CMD", "echo plugin install {url}")
         .env("DSC_SSH_PLUGIN_REMOVE_CMD", "echo plugin remove {name}")
-        .env("DSC_SSH_THEME_REMOVE_CMD", "echo theme remove {name}");
+        .env("DSC_SSH_THEME_REMOVE_CMD", "echo theme remove {name}")
+        // Keep `update check` off the real GitHub.
+        .env("DSC_TEST_GITHUB_BASE", "http://127.0.0.1:9");
     let out = if let Some(input) = input {
         let mut child = command
             .stdin(Stdio::piped())
@@ -540,6 +548,11 @@ const CASES: &[Case] = &[
         true,
     ),
     (
+        "setting upload",
+        &["setting", "upload", "mock", "llms_txt", "BODY"],
+        true,
+    ),
+    (
         "setting push",
         &["setting", "push", "mock", "SETTINGS"],
         true,
@@ -769,7 +782,9 @@ const CASES: &[Case] = &[
         &["user-field", "push", "mock", "USERFIELDS"],
         false,
     ),
-    ("update", &["update", "mock"], true),
+    // A read-only check, so it prints a report without the [dry-run] marker.
+    ("update", &["update", "mock"], false),
+    ("update check", &["update", "check", "mock"], false),
     ("update report", &["update", "report", "mock", "BODY"], true),
     // SSH-driven mutations: a dry run must describe the remote command only.
     (

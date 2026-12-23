@@ -12,6 +12,7 @@ use crate::commands::common::{
     render_form_fields, select_discourse,
 };
 use crate::config::Config;
+use crate::timestamps::{display_utc, parse_utc};
 use crate::utils::{
     current_utc_iso8601, read_markdown, resolve_topic_path, slugify, strip_frontmatter,
     write_markdown, write_markdown_output, yaml_scalar,
@@ -222,17 +223,12 @@ pub fn topic_sync(
         .as_deref()
         .or(post.created_at.as_deref())
         .ok_or_else(|| anyhow!("missing remote timestamps"))?;
-    let remote_time = chrono::DateTime::parse_from_rfc3339(remote_ts)
-        .context("parsing remote timestamp")?
-        .with_timezone(&chrono::Utc);
+    let remote_time = parse_utc(remote_ts).context("parsing remote timestamp")?;
+    let local_time = time::UtcDateTime::from(local_mtime);
+    println!("Local file:  {}", display_utc(local_time));
+    println!("Remote post: {}", display_utc(remote_time));
 
-    println!(
-        "Local file:  {}",
-        chrono::DateTime::<chrono::Utc>::from(local_mtime)
-    );
-    println!("Remote post: {}", remote_time);
-
-    let pull = remote_time > chrono::DateTime::<chrono::Utc>::from(local_mtime);
+    let pull = remote_time > local_time;
     if !assume_yes && !confirm_sync(pull)? {
         return Ok(());
     }

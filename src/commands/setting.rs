@@ -9,11 +9,14 @@ use crate::commands::common::{
     run_fleet, select_discourse, selected_discourses,
 };
 use crate::config::{Config, DiscourseConfig};
-use crate::utils::{atomic_write_private, is_json_path};
+use crate::utils::{atomic_write_private, current_utc_iso8601, is_json_path};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+
+mod upload;
+pub use upload::upload_site_setting;
 
 /// Set a site setting. If `discourse_name` is given, only that discourse is updated.
 /// Otherwise all discourses matching `tags` are updated.
@@ -347,7 +350,7 @@ pub fn pull_settings(
         ca.cmp(cb).then_with(|| a.name.cmp(&b.name))
     });
 
-    let pulled_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let pulled_at = current_utc_iso8601();
 
     let file = SettingsFile {
         version: 1,

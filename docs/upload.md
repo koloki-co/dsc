@@ -16,7 +16,9 @@ url=$(dsc upload myforum ./diagram.png)
 echo "Posted ![diagram]($url)" | dsc topic reply myforum 1525
 ```
 
-`--upload-type` controls Discourse's `type` field. `composer` (the default) is for embedding in posts. Others: `avatar`, `profile_background`, `card_background`, `custom_emoji`.
+`--upload-type` controls Discourse's `upload_type` field. `composer` (the default) is for embedding in posts. Others: `avatar`, `profile_background`, `card_background`, `custom_emoji`.
+
+For an upload-type site setting, use [`dsc setting upload`](setting.md#dsc-setting-upload). It sends the setting name for server validation, binds the returned raw URL and checks the saved value.
 
 Use `--format json` for the full upload payload (id, full URL, filesize, dimensions if applicable).
 

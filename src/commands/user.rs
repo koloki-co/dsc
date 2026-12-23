@@ -8,7 +8,8 @@ use crate::commands::common::{
     emit_with, ensure_api_credentials, render_form_fields, select_discourse, selected_discourses,
 };
 use crate::config::{Config, DiscourseConfig};
-use crate::utils::{normalize_baseurl, parse_since_cutoff};
+use crate::timestamps::parse_utc;
+use crate::utils::{current_utc_iso8601, normalize_baseurl, parse_since_cutoff};
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use std::io::{self, Read};
@@ -272,7 +273,7 @@ pub fn user_info_admin(
         user_id,
         source: AdminViewSource {
             endpoints,
-            retrieved_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            retrieved_at: current_utc_iso8601(),
         },
         account,
         email,
@@ -460,6 +461,7 @@ pub fn user_unsuspend(
     Ok(())
 }
 
+/// Preview or apply a silence to the resolved account.
 pub fn user_silence(
     config: &Config,
     discourse_name: &str,
@@ -471,27 +473,20 @@ pub fn user_silence(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    let detail = client.fetch_user_detail(username)?;
 
     if dry_run {
+        let fields = render_form_fields(&crate::api::silence_user_payload(until, reason));
+        let separator = if fields.is_empty() { "" } else { " " };
         println!(
-            "[dry-run] {}: would silence {}{}{}",
+            "[dry-run] {}: would silence {} (id:{id}) (PUT /admin/users/{id}/silence.json{separator}{fields})",
             discourse.name,
-            username,
-            if until.is_empty() {
-                String::new()
-            } else {
-                format!(" until {}", until)
-            },
-            if reason.is_empty() {
-                String::new()
-            } else {
-                format!(" (reason: {})", reason)
-            },
+            detail.username,
+            id = detail.id
         );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     client.silence_user(detail.id, until, reason)?;
     println!("Silenced {} (id:{})", detail.username, detail.id);
     Ok(())
@@ -743,8 +738,8 @@ pub fn user_activity(
         let mut past_cutoff = false;
         for action in page {
             if let Some(cutoff) = cutoff
-                && let Ok(created) = chrono::DateTime::parse_from_rfc3339(&action.created_at)
-                && created.with_timezone(&chrono::Utc) < cutoff
+                && let Ok(created) = parse_utc(&action.created_at)
+                && created < cutoff
             {
                 past_cutoff = true;
                 continue;

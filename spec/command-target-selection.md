@@ -49,6 +49,7 @@ The matrix classifies command families by useful targeting semantics. It is a de
 | `file audit`, `file push`, `file pull` | forum or positional `all`, optional `--tags` | forum or guarded fleet | retain compatibility |
 | `setting get`, `setting list`, `setting pull`, `app env list`, `app env get`, `analytics`, `log staff` | forum only | forum or fleet read | candidates when a concrete fleet workflow arises |
 | `setting set`, `setting push`, `app env set`, `app env unset`, plugin and portable taxonomy/theme mutations | forum only or command-specific tags | guarded selected fleet | require complete dry-run and per-forum verification before expansion |
+| `setting upload` | forum only | forum-local | validate and bind each upload on its own forum |
 | Resource inventory commands such as `category list`, `group list`, `emoji list`, `tag list`, `plugin list`, `theme list`, `api-key list`, `webhook list` | forum only | forum or fleet read | candidates when comparison output is defined |
 | `sar`, `render`, `upload`, `backup pull`, `backup push` | forum only | forum only unless output/destination semantics are designed | no generic `--all` |
 | Pairwise operations such as category/group copy, category/setting diff | explicit source/target pair | pairwise | no `--all` |

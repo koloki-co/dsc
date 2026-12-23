@@ -250,13 +250,7 @@ impl DiscourseClient {
     /// Silence a user by ID. Optional `silenced_till` (Discourse-accepted
     /// timestamp string) and `reason`; both default to empty.
     pub fn silence_user(&self, user_id: i64, until: &str, reason: &str) -> Result<()> {
-        let mut payload: Vec<(&str, &str)> = Vec::new();
-        if !until.is_empty() {
-            payload.push(("silenced_till", until));
-        }
-        if !reason.is_empty() {
-            payload.push(("reason", reason));
-        }
+        let payload = silence_user_payload(until, reason);
         self.put_admin_user_action(user_id, "silence", &payload, "silence user request")
     }
 
@@ -421,6 +415,17 @@ pub(crate) fn suspend_user_payload<'a>(
     reason: &'a str,
 ) -> [(&'static str, &'a str); 2] {
     [("suspend_until", until), ("reason", reason)]
+}
+
+/// Silence omits each empty field, including both for an indefinite silence without a reason.
+pub(crate) fn silence_user_payload<'a>(
+    until: &'a str,
+    reason: &'a str,
+) -> Vec<(&'static str, &'a str)> {
+    [("silenced_till", until), ("reason", reason)]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
