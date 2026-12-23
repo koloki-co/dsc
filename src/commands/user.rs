@@ -432,6 +432,7 @@ pub fn user_suspend(
     Ok(())
 }
 
+/// Resolve the account for both the preview and the unsuspend request.
 pub fn user_unsuspend(
     config: &Config,
     discourse_name: &str,
@@ -442,12 +443,18 @@ pub fn user_unsuspend(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
+    let detail = client.fetch_user_detail(username)?;
+
     if dry_run {
-        println!("[dry-run] {}: would unsuspend {}", discourse.name, username);
+        println!(
+            "[dry-run] {}: would unsuspend {} (id:{id}) (PUT /admin/users/{id}/unsuspend.json)",
+            discourse.name,
+            detail.username,
+            id = detail.id
+        );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     client.unsuspend_user(detail.id)?;
     println!("Unsuspended {} (id:{})", detail.username, detail.id);
     Ok(())
