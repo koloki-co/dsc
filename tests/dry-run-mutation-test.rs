@@ -94,6 +94,12 @@ fn get_body(path: &str) -> String {
     if p == "/posts/999.json" {
         return r#"{"id":999,"topic_id":888,"post_number":3,"raw":"hello","cooked":"<p>hello</p>","username":"tester","created_at":"2026-01-01T00:00:00.000Z","category_id":4,"deleted_at":"2026-06-30T14:31:08Z"}"#.to_string();
     }
+    if matches!(
+        p,
+        "/posts/1/revisions/2.json" | "/posts/1/revisions/latest.json"
+    ) {
+        return r#"{"post_id":1,"current_revision":2}"#.to_string();
+    }
     if p.starts_with("/posts/") {
         return post.to_string();
     }

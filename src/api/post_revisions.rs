@@ -48,6 +48,10 @@ pub struct PostRevision {
     pub title_changes: Option<Value>,
     #[serde(default)]
     pub user_changes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_post_number_changes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale_changes: Option<Value>,
     #[serde(default)]
     pub tags_changes: Option<Value>,
     #[serde(default)]
@@ -65,6 +69,8 @@ impl PostRevision {
             ("body", &self.body_changes),
             ("title", &self.title_changes),
             ("owner", &self.user_changes),
+            ("reply_to_post_number", &self.reply_to_post_number_changes),
+            ("locale", &self.locale_changes),
             ("tags", &self.tags_changes),
             ("category", &self.category_id_changes),
             ("wiki", &self.wiki_changes),
@@ -142,6 +148,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rev.changed_fields(), vec!["body", "category"]);
+    }
+
+    #[test]
+    fn changed_fields_includes_reply_target_and_locale_without_their_values() {
+        let rev: PostRevision = serde_json::from_str(
+            r#"{"reply_to_post_number_changes":{"previous":{"post_number":3},"current":null},
+                "locale_changes":{"previous":"en","current":"fr"}}"#,
+        )
+        .unwrap();
+        assert_eq!(rev.changed_fields(), ["reply_to_post_number", "locale"]);
     }
 
     #[test]

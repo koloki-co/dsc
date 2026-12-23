@@ -109,14 +109,14 @@ post 61695 in topic 723 reassigned: opsadmin → janedoe
 ```text
 dsc post revision list   <discourse> <post-id> [--format text|json|yaml]
 dsc post revision show   <discourse> <post-id> <revision> [--format text|json|yaml]
-dsc post revision revert <discourse> <post-id> <revision> --yes
+dsc post revision revert <discourse> <post-id> <revision> --yes [--evidence <file>]
 ```
 
 Inspect a post's edit history and recover from an accidental overwrite.
 
 - `list` follows Discourse's revision links from the latest revision and prints each visible revision newest-first: number, time, editor, changed fields and edit reason (no bodies). Discourse exposes at most the latest 99 revisions, so older history may not be listed. Edits made with `--skip-revision` leave no revision to recover.
 - `show` prints one revision's metadata and a raw-Markdown body diff (`{+added+}`, `[-removed-]`); JSON/YAML expose the structured API fields.
-- `revert` asks Discourse to apply the selected revision's prior values (body and, for an opening post, title, category and tags). Staff only; revision numbers below 2 are refused. A live revert requires `--yes`; `--dry-run` shows the exact `PUT` without sending it. After the write, `dsc` re-fetches the latest revision and fails if no new revision appeared.
+- `revert` asks Discourse to apply the selected revision's prior values (body and, for an opening post, title, category and tags). Staff only; revision numbers below 2 are refused. A live revert requires `--yes`; `--dry-run` shows the exact `PUT` without sending it. After the write, `dsc` checks the post and topic IDs and requires a newer revision. A concurrent edit could also advance the revision number. Review the resulting diff.
 
 ``` { .bash .copy }
 dsc post revision list myforum 98765
@@ -129,14 +129,18 @@ dsc post revision show myforum 98765 4
 **Preview** the reversion:
 
 ``` { .bash .copy }
-dsc -n post revision revert myforum 98765 4
+dsc -n post revision revert myforum 98765 4 --evidence revert-98765.json
 ```
 
-**Revert** the post to revision 4:
+**Apply the values from before revision 4** and save a record:
 
 ``` { .bash .copy }
-dsc post revision revert myforum 98765 4 --yes
+dsc post revision revert myforum 98765 4 --yes --evidence revert-98765.json
 ```
+
+**On `main`, after 0.29.1:** `--evidence` (`-e`) names a new JSON file. The preview shows its path and creates nothing. The confirmed run prepares the destination before the PUT, refuses existing files and symlinks, and writes the plan and outcome atomically (owner-only on Unix). The record contains identifiers, times, field names and the relative request path. It omits credentials, post content, edit reasons and server error text.
+
+`revision_advanced` means the post checks passed and the latest revision increased. `unverified` means Discourse accepted the PUT but the checks failed. `request_unconfirmed` means `dsc` received no success response. If the command fails or is interrupted, check the post history before retrying, even if the evidence file is missing.
 
 ## Notes
 
