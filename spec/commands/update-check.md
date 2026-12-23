@@ -12,47 +12,49 @@ Spec for R115, a preflight that shows whether each forum can be updated and what
 - one host that passed the minimum but had too little room for the new base image
 - one host with a pending reboot and a history of not returning from one
 
-`dsc update all` would have stopped at the first of these it reached. A check finds them all in one pass, before any forum goes offline.
+Sequential `dsc update all` stops at the first failure. Some risks, such as a pending reboot, may never cause a preflight failure. A check should report them all before any forum goes offline.
 
 ## Current state (2026-12-23)
 
 - `dsc -n update <name|all>` exits non-zero before reading configuration.
 - `dsc doctor` probes API authentication and SSH reachability, but not update readiness.
-- `update` already has read-only probes for the Docker daemon, a running rebuild, disk space, the rootless checkout, the changelog topic and the target commit. They run only as part of a real update.
+- `update` already checks the Docker daemon, running rebuilds, free space, the rootless checkout, the changelog topic and the target commit. The checkout check can fetch Git objects and disk recovery can prune dangling images. A preview must separate these actions from inspection.
 
 ## Proposed CLI surface
 
 ```text
-dsc update check <name|all> [--skip-recent [DUR]] [--branch <BRANCH>] [-f text|json]
-dsc -n update <name|all> [same selection flags as update]
+dsc update check <name|all> [options]
+dsc -n update <name|all> [options]
 ```
 
-Both forms call the same implementation and print the same plan. A separate, lighter check could disagree with the dry run about whether a forum is ready.
+Both forms call the same planner. Share `--skip-recent [DUR]`, `--branch <BRANCH>`, `--force`, `--no-changelog`, `--yes`, `--parallel [N]` and `--format text|json|yaml` with the same defaults and validation. Neither `--yes` nor `--force` permits writes in a preview.
 
-- Check every selected forum even after one fails. Checks can run concurrently because they change nothing. Respect API rate limits.
-- Give each forum one result: `ready`, `warn`, `blocked` or `skipped`, with reasons. Report a failed probe as `unknown`, never as a pass.
+- Match the live selection: `all` includes forums with an SSH host. Honour recent-update skips. Check every selected forum even after one fails. Bound concurrency and respect API rate limits.
+- Give each forum one result: `ready`, `warn`, `blocked` or `skipped`, with reasons. Report a failed probe as `unknown`. An unknown required check blocks readiness. An unknown advisory check warrants a warning.
 - Exit non-zero if any selected forum is `blocked` or a required probe is `unknown`. Warnings alone exit zero.
 - Do not append to the update log. A check is not an update pass and must not affect `--skip-recent`.
 
 ### Checks
 
-| Check | Blocks the update | Notes |
+| Check | Effect on readiness | Notes |
 | --- | --- | --- |
-| `/srv/status` over HTTP | Yes | Report separately from SSH, so a firewall problem does not look like an outage |
-| SSH reachable | Yes | |
+| `/srv/status` over HTTP | Block on failure | Report separately from SSH. The live command currently checks this endpoint after a failure |
+| SSH reachable | Block on failure | |
 | Docker daemon selection | As in [R81](update-daemon-preflight.md) | Reuse the existing probe |
-| Rebuild already running | Yes | |
-| Rootless `/var/discourse` checkout | As in `update` | `update` may fetch here. The check must not write to the checkout, so use `git ls-remote` or report the limitation |
-| Root disk headroom | Yes | Include the base image allowance from R116 |
-| Changelog topic open | Yes, unless `--no-changelog` | |
-| Current and target commit | No | Shows whether a rebuild is expected |
+| Rebuild already running | Skip unless `--force` | Warn when overridden. `--force` only overrides the rebuild and recent-update guards |
+| Rootless `/var/discourse` checkout | Block if unsafe or unverified | Use read-only Git commands with optional locks disabled. `git ls-remote` gives a tip, but cannot prove a fast-forward if the object is missing locally. Report `unknown` in that case |
+| Root disk headroom | Block if currently short | Include R116. Show the live recovery step and conditional retry without pruning or counting unconfirmed savings |
+| Changelog topic configured, accessible and open | Block on failure unless `--no-changelog` | Show the fleet-wide posting prerequisite even when only one forum fails |
+| Current and target commit | Warn if unknown | Live `update` plans a rebuild if either commit is unknown |
 | Reboot already required | Warn | |
 | Pending packages | Warn | From cached lists. Do not run `apt update`. Highlight kernel, Docker and `docker-ce-rootless-extras` packages |
 | Newest backup, its age against `backup_frequency`, and `backup_with_uploads` | Warn | Metadata only. Does not show that a backup can be restored |
 
 ### Plan output
 
-For each forum, list the steps a real run would take: OS packages, reboot (`required`, `possible` or `not expected`), rebuild from and to which commit, cleanup, and the changelog topic. State what cannot be known in advance: packages found by a fresh `apt update`, a reboot they trigger, `latest` moving before the run, and the final disk figures in the changelog. The dry-run contract in [CLI design](../cli-design.md#--dry-run--n) asks for a complete plan. Listing these unknowns explicitly is how `update` meets it.
+For each forum, show the resolved target, planned commands and requests, conditions and skip reasons. Cover disk recovery, OS packages, reboot (`required`, `possible` or `not expected`), rebuild commits, verification, cleanup and changelog posting. Redact secrets. Distinguish a readiness warning or block from the steps the [live command](../../docs/update.md#update-workflow) would actually take.
+
+State which values depend on execution: packages found by `apt update`, a reboot they trigger, a moving branch tip and the final disk figures. Keep the [dry-run refusal](../cli-design.md#--dry-run---n) until the planner covers every possible action, including configured overrides and failure recovery. Leave `update report`'s refusal in place.
 
 ## Base image headroom (R116)
 
@@ -67,19 +69,20 @@ Measurements from 23 December 2026, when the default moved to `discourse/base:2.
 
 ### Requirements
 
-- [ ] Read the target `base_image` from the `discourse_docker` template that the rebuild will use, and check whether it is present on the selected daemon. If it is missing, add an allowance to the minimum. Choose the allowance from measured rebuilds, not image sizes alone.
+- [ ] Resolve the target `base_image` from the `discourse_docker` template the rebuild will use. Check the selected daemon. If a rebuild may need to download it, add an allowance to `DSC_DISCOURSE_MIN_FREE_GB` (default 5 GiB). Choose the allowance from measured rebuilds. Use the same threshold in the preview, live guard and recovery recheck.
 - [ ] After a verified update, list `discourse/base` images that no container uses, excluding the one the new build used, with the space they occupy.
-- [ ] Offer to remove them with an explicit option such as `--prune-base-images`. Remove by exact ID, without `--force`, and never use `prune -a`. Keep the current rule that `dsc` does not remove tagged images by default.
-- [ ] Report free space before and after, and include removals in the changelog post.
+- [ ] Require an explicit option such as `--prune-base-images` for a live removal. Recheck the selected daemon, current image, tags and all container references immediately before removal. Skip uncertain or changed candidates. Remove by exact ID without `--force` or `prune -a`. Neither `--yes` nor `--force` opts into removing tagged images.
+- [ ] Report measured free space before and after, and include actual removals in the changelog post when enabled. Shared layers mean image sizes cannot predict reclaimed space.
 
 ## Tests
 
-- `update check` and `-n update` produce the same plan from the same mock state.
+- `update check` and `-n update` produce the same plan from the same mock state. Compare the plan with a live invocation against stubs, including skips, `--force`, `--no-changelog` and custom commands.
 - Neither form sends a non-GET request, runs a command that changes the host or writes to the update log. Move `update` from the refusal list to the dry-run cases in the [guarantee index](../guarantees.md#dry-run).
 - One blocked forum does not stop the others from being checked.
 - SSH failure with healthy HTTP is reported as an SSH block.
 - A host above 5 GiB but without room for a missing base image is blocked.
-- An image used by any container, including a stopped one, is never listed for removal.
+- A cached base image or a skipped rebuild incurs no download allowance. Test the configured threshold at the exact KiB boundary.
+- The current base image and images used by any container, including stopped ones, are excluded. A new reference after the preview prevents removal. An inconclusive inspection or failed update permits no removal.
 
 ## Out of scope
 
