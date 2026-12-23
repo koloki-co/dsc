@@ -704,7 +704,7 @@ fn validate_s3_endpoint(endpoint: &str) -> Result<String> {
     Ok(endpoint.trim_end_matches('/').to_string())
 }
 
-fn effective_stale_after_days(frequency: u64, max_age: Option<u64>) -> Option<u64> {
+pub(crate) fn effective_stale_after_days(frequency: u64, max_age: Option<u64>) -> Option<u64> {
     (frequency > 0).then(|| max_age.unwrap_or(frequency).max(frequency))
 }
 
@@ -1507,7 +1507,7 @@ fn validate_backup_filename(filename: &str) -> Result<&str> {
 /// renders a bare array of backup files (`render_serialized(store.files,
 /// BackupFileSerializer)`); an earlier assumption of a `{ "backups": [...] }`
 /// wrapper meant the list was always empty against a real forum. Accept both.
-fn extract_backups(response: &serde_json::Value) -> Vec<serde_json::Value> {
+pub(crate) fn extract_backups(response: &serde_json::Value) -> Vec<serde_json::Value> {
     response
         .as_array()
         .or_else(|| response.get("backups").and_then(|v| v.as_array()))
@@ -1522,7 +1522,7 @@ fn backup_filename(backup: &serde_json::Value) -> &str {
         .unwrap_or("unknown")
 }
 
-fn backup_created_at(backup: &serde_json::Value) -> Option<&str> {
+pub(crate) fn backup_created_at(backup: &serde_json::Value) -> Option<&str> {
     // Discourse's BackupFileSerializer exposes `last_modified`; tolerate a
     // `created_at` shape too.
     backup
