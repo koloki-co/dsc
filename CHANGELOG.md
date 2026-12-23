@@ -5,6 +5,72 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
+## [0.30.0] - 2026-12-23
+
+### Bug fixes
+
+- **update**: Match only rootlesskit and test the full daemon probe in isolation ([5c28ea0](https://github.com/koloki-co/dsc/commit/5c28ea0e77452f40fe3437867681aec256fe943e))
+
+- **update**: Stop warning about the SSH user's own rootless Docker daemon ([38ae7c0](https://github.com/koloki-co/dsc/commit/38ae7c0100394c1a4f916f85c1639e0653d388b6))
+
+- **docs**: Keep recovery advice visible on direct visits ([b0ea58d](https://github.com/koloki-co/dsc/commit/b0ea58dcf786e5507a41d248e67a4728e6f56371))
+
+- **docs**: Lead topic edits with the requested preview ([bb9eb89](https://github.com/koloki-co/dsc/commit/bb9eb89cfc70e596d657e58db1c486e999bd2512))
+
+- **docs**: Name copy actions and keep mobile controls clear of commands ([485286c](https://github.com/koloki-co/dsc/commit/485286cc675b363669b13c585830962877caae09))
+
+- **topic**: Refuse full-thread archives as post replacements ([f9d3f74](https://github.com/koloki-co/dsc/commit/f9d3f74c9293b50deb0b1edb451ba4a01cafd1d0))
+
+- **docs**: Keep navigation accessible and show the scope of fleet writes ([f880e44](https://github.com/koloki-co/dsc/commit/f880e44447a7a2de1f895286d6e6d67f98f35673))
+
+- **docs**: Keep live commands out of preview copies ([d6b5e03](https://github.com/koloki-co/dsc/commit/d6b5e0309740ff40f69e127cd2170bbdbc86f067))
+
+- **category**: Use the selected category’s permission grants when the list omits them ([42d12c4](https://github.com/koloki-co/dsc/commit/42d12c415f96ac41ed2e654fedf343c3b86d40fd))
+
+- **release**: Preserve published changelog sections in fresh clones ([dcffa91](https://github.com/koloki-co/dsc/commit/dcffa91c5b63b6a499ac09b60a649187546a608e))
+
+- **tag**: Verify group writes and resolve missing board tags ([af40ad1](https://github.com/koloki-co/dsc/commit/af40ad1b47de52bd35b79d2fbc34d808e2008fa1))
+
+- **topic**: Refuse to treat a reply as the opening post ([1a66129](https://github.com/koloki-co/dsc/commit/1a661294fa33c4febf30ca3e69c38c0055097206))
+
+- **file**: Honour structured output, fleet selectors and checksum status ([e5ab955](https://github.com/koloki-co/dsc/commit/e5ab9555c935c84069da918ab74ed6ea5534822b))
+
+- **ssh**: Preserve file permissions and protect private app.yml uploads ([31628f9](https://github.com/koloki-co/dsc/commit/31628f9acea438ec33e981df9cd047514e92494d))
+
+### CI / dependencies
+
+- **deps**: Bump taiki-e/install-action ([1ccc771](https://github.com/koloki-co/dsc/commit/1ccc7717ed71abbef708bffa8362630135837968))
+
+- **deps**: Bump chrono ([74996e7](https://github.com/koloki-co/dsc/commit/74996e7ad851c719dac2c5f4986cffe40cad8301))
+
+### Documentation
+
+- **update**: Align preview rules with live guards and constrain image removal ([a126fd6](https://github.com/koloki-co/dsc/commit/a126fd6b8a0c41e39eef736e9606304caeaa228d))
+
+- **roadmap**: Add R115 update check and R116 base image headroom ([caef2fa](https://github.com/koloki-co/dsc/commit/caef2fab66a92678ef2069f5efa3c848f8ead99b))
+
+- Match previews to rebuilds, board changes and invitations ([77a6b85](https://github.com/koloki-co/dsc/commit/77a6b8580588f2ea67837515ffa650e0fdfd408b))
+
+- Reconcile the roadmap and command reference with 0.29.1 and main ([53128b0](https://github.com/koloki-co/dsc/commit/53128b0f2da059146d0ef392440c189290846f67))
+
+- **board**: Distinguish the shipped setup commands from the tag lookup gap ([a5174e9](https://github.com/koloki-co/dsc/commit/a5174e9fd20f3932745bd20d59263e75f05608f9))
+
+- **board**: Record setup constraints and missing workflow tags (R105) ([a998647](https://github.com/koloki-co/dsc/commit/a998647e962a4ec5dd56c090a4acb488aa16c9c0))
+
+### Features
+
+- **update**: Add a read-only update check and dry run (R115) ([1260758](https://github.com/koloki-co/dsc/commit/126075844fd92c82abcc3b5a767e3430b73db617))
+
+### Tests
+
+- **user**: Catch unexpected unsuspend bodies and share lookup checks ([a8bb35f](https://github.com/koloki-co/dsc/commit/a8bb35f8d9ad7112116a5f4057875401d720f8d6))
+
+- **user**: Check the user unsuspend dry-run plan against a real run ([cf16698](https://github.com/koloki-co/dsc/commit/cf16698755e3b0aa1aa95f696a225d73f8f7e874))
+
+- **user**: Verify the suspension lookup and handle request text in reasons ([0ce78b5](https://github.com/koloki-co/dsc/commit/0ce78b5001315312e6bbbf6beff3abdbc908ff25))
+
+- **user**: Check the user suspend dry-run plan against a real run ([b15cc9b](https://github.com/koloki-co/dsc/commit/b15cc9bfe54db383c1b3660ba8d9497625fba38a))
+
 ## [0.29.1] - 2026-12-21
 
 ### Bug fixes
