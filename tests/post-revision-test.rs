@@ -342,6 +342,13 @@ fn unusable_evidence_destination_or_mismatched_revision_prevents_revert() {
     fs::write(&taken, "keep").unwrap();
     for flag in ["-n", "--yes"] {
         assert!(!with_evidence(&config, &taken, flag).status.success());
+        for invalid in ["missing/", "missing/."] {
+            assert!(
+                !with_evidence(&config, &dir.path().join(invalid), flag)
+                    .status
+                    .success()
+            );
+        }
     }
     assert!(
         !with_evidence(&config, &taken.join("bad.json"), "--yes")
@@ -420,6 +427,7 @@ fn evidence_conflict_after_put_reports_the_remote_result_without_retry() {
         error.contains("revision 4") && error.contains("evidence"),
         "{error}"
     );
+    assert!(!error.contains("--force"), "{error}");
     assert_eq!(fs::read_to_string(file).unwrap(), "another run");
     assert_eq!(puts(&state).len(), 1);
 }

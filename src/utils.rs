@@ -233,12 +233,7 @@ impl AtomicOutput {
     /// Run the caller's final precondition after the potentially slow sync.
     /// On failure Drop removes the staged file and leaves the destination alone.
     pub(crate) fn commit_checked(mut self, check: impl FnOnce() -> Result<()>) -> Result<()> {
-        if let Some(mut file) = self.file.take() {
-            file.flush()
-                .with_context(|| format!("flushing {}", self.temporary_path.display()))?;
-            file.sync_all()
-                .with_context(|| format!("syncing {}", self.temporary_path.display()))?;
-        }
+        self.finish_writing()?;
         reject_symlink(&self.destination)?;
         check()?;
         if self.destination.exists() && !self.overwrite {
@@ -262,6 +257,16 @@ impl AtomicOutput {
         self.committed = true;
         Ok(())
     }
+
+    fn finish_writing(&mut self) -> Result<()> {
+        if let Some(mut file) = self.file.take() {
+            file.flush()
+                .with_context(|| format!("flushing {}", self.temporary_path.display()))?;
+            file.sync_all()
+                .with_context(|| format!("syncing {}", self.temporary_path.display()))?;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for AtomicOutput {
@@ -272,9 +277,57 @@ impl Drop for AtomicOutput {
     }
 }
 
+/// A private record whose final name must be created exclusively, even when
+/// two processes finish together. The destination stays absent until commit.
+pub(crate) struct NewPrivateFile(AtomicOutput);
+
+impl NewPrivateFile {
+    pub(crate) fn check(path: &Path) -> Result<()> {
+        reject_symlink(path)?;
+        // Path::file_name strips trailing "/" and "/.", which would make
+        // publication fail after the remote write even on an empty volume.
+        let ends_in_file = path.file_name().is_some_and(|name| {
+            path.as_os_str()
+                .as_encoded_bytes()
+                .ends_with(name.as_encoded_bytes())
+        });
+        if !ends_in_file || path.try_exists()? {
+            return Err(anyhow!("expected a new file: {}", path.display()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stage(path: &Path) -> Result<Self> {
+        Self::check(path)?;
+        let output = stage_atomic_output(path, false, true)?;
+        // Check for hard-link support on this volume before the caller
+        // changes remote state. Only the empty staging file is linked here.
+        let mut probe = output.temporary_path.as_os_str().to_owned();
+        probe.push(".check");
+        fs::hard_link(&output.temporary_path, &probe)
+            .with_context(|| format!("{} requires hard link support", path.display()))?;
+        fs::remove_file(probe).context("removing hard link check")?;
+        Ok(Self(output))
+    }
+
+    pub(crate) fn commit(self, contents: &[u8]) -> Result<()> {
+        let mut output = self.0;
+        output.file_mut().write_all(contents)?;
+        output.finish_writing()?;
+        // Linking refuses an existing entry in the same operation that
+        // publishes the file. Drop removes the temporary name in either case.
+        fs::hard_link(&output.temporary_path, &output.destination)
+            .with_context(|| format!("publishing new file {}", output.destination.display()))
+    }
+}
+
 /// Create an atomic output file in the destination directory.
 pub fn create_atomic_output(path: &Path, overwrite: bool, private: bool) -> Result<AtomicOutput> {
     ensure_output_available(path, overwrite)?;
+    stage_atomic_output(path, overwrite, private)
+}
+
+fn stage_atomic_output(path: &Path, overwrite: bool, private: bool) -> Result<AtomicOutput> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -714,6 +767,34 @@ mod tests {
         assert!(atomic_write(&path, "second", false).is_err());
         atomic_write(&path, "second", true).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), "second");
+    }
+
+    #[test]
+    fn only_one_writer_can_publish_a_new_private_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("record.json");
+        let writers = [
+            NewPrivateFile::stage(&path).unwrap(),
+            NewPrivateFile::stage(&path).unwrap(),
+        ];
+        assert!(!path.exists());
+        let barrier = std::sync::Barrier::new(2);
+        let winners = std::thread::scope(|scope| {
+            let [first, second] = writers;
+            let first = scope.spawn(|| {
+                barrier.wait();
+                first.commit(b"first")
+            });
+            barrier.wait();
+            let second = second.commit(b"second");
+            (first.join().unwrap().is_ok(), second.is_ok())
+        });
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(matches!(
+            (winners, saved.as_str()),
+            ((true, false), "first") | ((false, true), "second")
+        ));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

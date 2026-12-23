@@ -30,6 +30,8 @@ dsc post revision revert <DISCOURSE> <POST_ID> <REVISION> --yes [--evidence <FIL
 
 `--evidence` (`-e`) names a new, private JSON file. A preview validates and displays the destination without creating it. A confirmed run checks the post and revision identities, then stages the file beside its destination before sending the PUT. Refuse an occupied destination or staging failure before the write. Publish the record atomically once the attempt finishes, including when the request or verification fails. An interrupted process may leave no record. Never replay a revert to recover a missing file.
 
+Test hard link support with the empty staging file before sending the PUT. After syncing the record, create the final name with one hard link operation so competing writers cannot overwrite each other between a check and a rename. This protects the local record only. It cannot serialise simultaneous reverts on the forum.
+
 Version 1 records UTC times, the forum name, post and topic IDs, the selected and previous latest revision numbers, reported field names, the relative PUT path and the outcome. `request_unconfirmed` means no successful PUT response was received. `unverified` means the PUT succeeded but a fresh post and revision lookup failed to confirm an advance. `revision_advanced` means both lookups matched the post and the revision number increased. This check cannot exclude a concurrent edit. Include the observed revision when known. Exclude URLs with credentials, headers, bodies, editors, reasons and error text.
 
 ## Reference: API calls observed in the field

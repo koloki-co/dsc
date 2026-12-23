@@ -9,9 +9,7 @@ use crate::commands::common::{
 };
 use crate::commands::topic::topic_change_owner;
 use crate::config::Config;
-use crate::utils::{
-    AtomicOutput, atomic_write, create_atomic_output, current_utc_iso8601, normalize_baseurl,
-};
+use crate::utils::{NewPrivateFile, atomic_write, current_utc_iso8601, normalize_baseurl};
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Serialize;
 use std::io::{self, Write};
@@ -413,9 +411,8 @@ struct RevertEvidence<'a> {
 }
 
 impl RevertEvidence<'_> {
-    fn save(&self, mut output: AtomicOutput) -> Result<()> {
-        serde_json::to_writer_pretty(output.file_mut(), self)?;
-        output.commit()
+    fn save(&self, output: NewPrivateFile) -> Result<()> {
+        output.commit(&serde_json::to_vec_pretty(self)?)
     }
 }
 
@@ -440,11 +437,7 @@ pub fn post_revision_revert(
         ));
     }
     if let Some(file) = evidence {
-        ensure!(
-            file.file_name().is_some() && !file.is_symlink() && !file.try_exists()?,
-            "evidence requires a new file: {}",
-            file.display()
-        );
+        NewPrivateFile::check(file).context("checking revert evidence destination")?;
     }
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
@@ -499,7 +492,7 @@ pub fn post_revision_revert(
 
     // Stage before the PUT so an unusable destination blocks the mutation.
     let output = evidence
-        .map(|file| create_atomic_output(file, false, true))
+        .map(NewPrivateFile::stage)
         .transpose()
         .context("preparing revert evidence")?;
     execute_revert(&client, plan, output)
@@ -508,7 +501,7 @@ pub fn post_revision_revert(
 fn execute_revert(
     client: &DiscourseClient,
     plan: RevertPlan<'_>,
-    output: Option<AtomicOutput>,
+    output: Option<NewPrivateFile>,
 ) -> Result<()> {
     let post_id = plan.post_id;
     let revision = plan.target_revision;

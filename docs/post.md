@@ -138,7 +138,7 @@ dsc -n post revision revert myforum 98765 4 --evidence revert-98765.json
 dsc post revision revert myforum 98765 4 --yes --evidence revert-98765.json
 ```
 
-**On `main`, after 0.29.1:** `--evidence` (`-e`) names a new JSON file. The preview shows its path and creates nothing. The confirmed run prepares the destination before the PUT, refuses existing files and symlinks, and writes the plan and outcome atomically (owner-only on Unix). The record contains identifiers, times, field names and the relative request path. It omits credentials, post content, edit reasons and server error text.
+**Unreleased, after 0.29.1:** `--evidence` (`-e`) names a new JSON file. The preview shows its path and creates nothing. The confirmed run checks that the destination supports hard links before the PUT. It publishes the plan and outcome atomically (owner-only on Unix) and refuses to replace an existing file or symlink, even if it appears during the revert. The record contains identifiers, times, field names and the relative request path. It omits credentials, post content, edit reasons and server error text.
 
 `revision_advanced` means the post checks passed and the latest revision increased. `unverified` means Discourse accepted the PUT but the checks failed. `request_unconfirmed` means `dsc` received no success response. If the command fails or is interrupted, check the post history before retrying, even if the evidence file is missing.
 
