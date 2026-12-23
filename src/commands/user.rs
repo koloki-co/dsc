@@ -432,6 +432,7 @@ pub fn user_suspend(
     Ok(())
 }
 
+/// Resolve the account for both the preview and the unsuspend request.
 pub fn user_unsuspend(
     config: &Config,
     discourse_name: &str,
@@ -442,15 +443,14 @@ pub fn user_unsuspend(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
-    // As with `user suspend`, both phases resolve the account first, so the
-    // plan names the same ID the real run sends to, and an unknown username
-    // fails the dry-run too. The request carries no form fields.
     let detail = client.fetch_user_detail(username)?;
 
     if dry_run {
         println!(
-            "[dry-run] {}: would unsuspend {} (id:{}) (PUT /admin/users/{}/unsuspend.json)",
-            discourse.name, detail.username, detail.id, detail.id
+            "[dry-run] {}: would unsuspend {} (id:{id}) (PUT /admin/users/{id}/unsuspend.json)",
+            discourse.name,
+            detail.username,
+            id = detail.id
         );
         return Ok(());
     }
