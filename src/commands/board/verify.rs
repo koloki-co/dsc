@@ -10,8 +10,8 @@ use crate::api::{BoardColumn, CategoryInfo, DiscourseClient, TagListTopic, Topic
 use crate::cli::ListFormat;
 use crate::commands::common::{emit_with, ensure_api_credentials, select_discourse};
 use crate::config::Config;
+use crate::timestamps::parse_utc;
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -249,7 +249,7 @@ fn expected_topics(
     about_topics: &BTreeSet<i64>,
 ) -> Result<(Vec<i64>, usize)> {
     let column_tag = [tag_name.to_string()];
-    let mut matching: Vec<(DateTime<FixedOffset>, i64)> = Vec::new();
+    let mut matching = Vec::new();
     for topic in topics {
         let unreported = |field: &str| {
             anyhow!(
@@ -278,7 +278,7 @@ fn expected_topics(
             .bumped_at
             .as_deref()
             .ok_or_else(|| unreported("bumped_at"))?;
-        let bumped_at = DateTime::parse_from_rfc3339(bumped_at)
+        let bumped_at = parse_utc(bumped_at)
             .with_context(|| format!("parsing topic {}'s bumped_at", topic.id))?;
         matching.push((bumped_at, topic.id));
     }

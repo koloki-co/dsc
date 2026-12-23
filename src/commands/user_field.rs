@@ -120,7 +120,7 @@ pub fn user_field_pull(
     let path = match (requested_path, field_id, user_fields.first()) {
         (Some(path), _, _) => path.to_path_buf(),
         (None, Some(id), Some(field)) => {
-            default_snapshot_path(id, &field.name, chrono::Utc::now().date_naive())
+            default_snapshot_path(id, &field.name, time::UtcDateTime::now().date())
         }
         (None, Some(_), None) => unreachable!("a requested user field must have one response"),
         (None, None, _) => bail!("a full user-field pull requires a destination path"),
@@ -150,7 +150,7 @@ pub fn user_field_pull(
     Ok(())
 }
 
-fn default_snapshot_path(id: i64, name: &str, date: chrono::NaiveDate) -> PathBuf {
+fn default_snapshot_path(id: i64, name: &str, date: time::Date) -> PathBuf {
     PathBuf::from(format!("user-field-{id}-{}-{date}.yaml", slugify(name)))
 }
 
@@ -450,7 +450,7 @@ mod tests {
             default_snapshot_path(
                 42,
                 "Côte d'Ivoire solidarity",
-                chrono::NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
+                time::macros::date!(2026 - 11 - 03),
             ),
             PathBuf::from("user-field-42-cote-d-ivoire-solidarity-2026-11-03.yaml")
         );

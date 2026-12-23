@@ -18,11 +18,11 @@ use crate::commands::common::{
     selected_discourses,
 };
 use crate::config::{Config, DiscourseConfig};
-use crate::utils::parse_since_cutoff;
+use crate::utils::parse_since_at;
 use anyhow::{Result, anyhow};
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
+use time::UtcDateTime;
 
 #[derive(Serialize)]
 struct ReportView {
@@ -119,15 +119,15 @@ fn report_one(discourse: &DiscourseConfig, report_id: &str, since: &str) -> Resu
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
-    let now = Utc::now();
-    let cutoff = parse_since_cutoff(since)?;
+    let now = UtcDateTime::now();
+    let cutoff = parse_since_at(since, now)?;
     let (start, end) = if cutoff <= now {
         (cutoff, now)
     } else {
         (now, cutoff)
     };
-    let start_date = start.format("%Y-%m-%d").to_string();
-    let end_date = end.format("%Y-%m-%d").to_string();
+    let start_date = start.date().to_string();
+    let end_date = end.date().to_string();
 
     let admin_report = client.fetch_admin_report(report_id, &start_date, &end_date)?;
     Ok(ReportView {
