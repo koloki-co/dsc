@@ -116,14 +116,34 @@ fn live_config_requires_every_core_fixture() {
             .lines()
             .find(|line| line.starts_with(field))
             .expect("fixture line");
-        let incomplete = VALID_CONFIG.replacen(line, "", 1);
-        assert!(
-            validate_test_config_toml(&incomplete)
-                .unwrap_err()
-                .contains(field),
-            "missing {field} was accepted"
-        );
+        for replacement in [String::new(), format!("{field} = 0")] {
+            let incomplete = VALID_CONFIG.replacen(line, &replacement, 1);
+            assert!(
+                validate_test_config_toml(&incomplete)
+                    .unwrap_err()
+                    .contains(field),
+                "expected an error naming {field}"
+            );
+        }
     }
+}
+
+#[test]
+fn live_config_with_ssh_requires_a_host_and_nonzero_changelog_topic() {
+    let ssh = format!("{VALID_CONFIG}\nssh_enabled = true\n");
+    for (extra, field) in [
+        ("changelog_topic_id = 1", "ssh_host"),
+        ("ssh_host = '  '\nchangelog_topic_id = 1", "ssh_host"),
+        ("ssh_host = 'demo'", "changelog_topic_id"),
+        (
+            "ssh_host = 'demo'\nchangelog_topic_id = 0",
+            "changelog_topic_id",
+        ),
+    ] {
+        let err = validate_test_config_toml(&format!("{ssh}{extra}")).unwrap_err();
+        assert!(err.contains(field), "{err}");
+    }
+    validate_test_config_toml(&format!("{ssh}ssh_host = 'demo'\nchangelog_topic_id = 1")).unwrap();
 }
 
 #[cfg(unix)]
