@@ -6,7 +6,7 @@ Manage Discourse forums from your terminal. Compare settings across sites, edit 
 
 !!! warning "Status: alpha"
 
-    Preview writes with `--dry-run`. Commands without a preview, including `dsc update`, refuse this flag. These pages follow `main`; check `dsc version` against the [latest release](https://github.com/koloki-co/dsc/releases/latest).
+    Preview writes with `--dry-run`. Commands without a preview refuse this flag. These pages follow `main`; check `dsc version` against the [latest release](https://github.com/koloki-co/dsc/releases/latest).
 
 ## Install
 
