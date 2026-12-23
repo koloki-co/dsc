@@ -139,7 +139,7 @@ fn validate_test_config(config: &TestConfig) -> Result<(), String> {
             ("test_group_id", discourse.test_group_id),
             ("test_theme_id", discourse.test_theme_id),
         ] {
-            if !value.is_some_and(|id| id > 0) {
+            if value.is_none_or(|id| id == 0) {
                 return Err(format!(
                     "live-test forum '{}' must set a non-zero {field}",
                     discourse.name
@@ -147,17 +147,17 @@ fn validate_test_config(config: &TestConfig) -> Result<(), String> {
             }
         }
         if discourse.ssh_enabled == Some(true) {
-            if !discourse
+            if discourse
                 .ssh_host
                 .as_deref()
-                .is_some_and(|host| !host.trim().is_empty())
+                .is_none_or(|host| host.trim().is_empty())
             {
                 return Err(format!(
                     "live-test forum '{}' enables SSH but has no ssh_host",
                     discourse.name
                 ));
             }
-            if !discourse.changelog_topic_id.is_some_and(|id| id > 0) {
+            if discourse.changelog_topic_id.is_none_or(|id| id == 0) {
                 return Err(format!(
                     "live-test forum '{}' enables SSH but has no changelog_topic_id",
                     discourse.name
