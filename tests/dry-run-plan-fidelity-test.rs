@@ -3864,8 +3864,8 @@ fn user_suspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run()
     assert_unknown_user_refused("suspend");
 }
 
-#[test]
-fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+/// Check a user action whose request carries no form fields.
+fn assert_bodyless_user_action_plan_matches_real_run(action: &str) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let url = start_mock(Arc::clone(&recorder));
     let dir = TempDir::new().expect("tempdir");
@@ -3873,8 +3873,8 @@ fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
 
     // The typed casing differs from the server's, so the plan must name the
     // resolved account, and the request must carry no form fields at all.
-    let dry_args = ["--dry-run", "user", "unsuspend", "mock", "TroubleMaker"];
-    let prefix = "[dry-run] mock: would unsuspend troublemaker (id:4242) (PUT ";
+    let dry_args = ["--dry-run", "user", action, "mock", "TroubleMaker"];
+    let prefix = format!("[dry-run] mock: would {action} troublemaker (id:4242) (PUT ");
     assert_dry_run_plan_matches_real_run(
         &config_path,
         &recorder,
@@ -3883,9 +3883,9 @@ fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
         |stdout| {
             let path = stdout
                 .trim_end()
-                .strip_prefix(prefix)
+                .strip_prefix(&prefix)
                 .and_then(|s| s.strip_suffix(')'))
-                .unwrap_or_else(|| panic!("unexpected unsuspension plan: {stdout}"));
+                .unwrap_or_else(|| panic!("unexpected {action} plan: {stdout}"));
             assert!(
                 !path.contains(' '),
                 "the plan must list no form fields: {stdout}"
@@ -3893,15 +3893,20 @@ fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
             BTreeMap::from([(format!("PUT {path}"), String::new())])
         },
         &BTreeMap::from([(
-            "PUT /admin/users/4242/unsuspend.json".to_string(),
+            format!("PUT /admin/users/4242/{action}.json"),
             String::new(),
         )]),
     );
     assert_eq!(
         recorder.lock().expect("recorder lock").puts.len(),
         1,
-        "the real `user unsuspend` run must send exactly one PUT"
+        "the real `user {action}` run must send exactly one PUT"
     );
+}
+
+#[test]
+fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    assert_bodyless_user_action_plan_matches_real_run("unsuspend");
 }
 
 #[test]
@@ -3950,4 +3955,14 @@ fn user_silence_previews_only_the_fields_sent_to_the_resolved_account() {
 #[test]
 fn user_silence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
     assert_unknown_user_refused("silence");
+}
+
+#[test]
+fn user_unsilence_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    assert_bodyless_user_action_plan_matches_real_run("unsilence");
+}
+
+#[test]
+fn user_unsilence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused("unsilence");
 }

@@ -83,7 +83,7 @@ dsc user suspend <discourse> <username> [--until <when>] [--reason <text>]
 
 Suspends a user. `--until` defaults to `forever`; otherwise pass an ISO-8601 timestamp such as `2026-12-31T00:00:00Z`. `--reason` is stored in the audit log and shown to the user.
 
-**On `main`, after 0.29.1:** `--dry-run` looks up the account without recording a profile visit. It fails if the username is unknown. Otherwise it shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/suspend.json suspend_until=... reason=...`) without suspending anyone. In 0.29.1 the preview prints the supplied username without checking that the account exists.
+Since 0.30.0, `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/suspend.json suspend_until=... reason=...`).
 
 ## dsc user unsuspend
 
@@ -91,9 +91,9 @@ Suspends a user. `--until` defaults to `forever`; otherwise pass an ISO-8601 tim
 dsc user unsuspend <discourse> <username>
 ```
 
-Lifts an existing suspension. Honours `--dry-run`.
+Lifts an existing suspension.
 
-**On `main`, after 0.29.1:** `--dry-run` looks up the account without recording a profile visit. It fails if the username is unknown. Otherwise it shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/unsuspend.json`, with no form fields) without changing the account. In 0.29.1 the preview prints the supplied username without checking that the account exists.
+Since 0.30.0, `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/unsuspend.json`, with no form fields).
 
 ## dsc user silence
 
@@ -103,7 +103,7 @@ dsc user silence <discourse> <username> [--until <ts>] [--reason <text>]
 
 Silencing prevents posting. The user can still log in and read. `--until` takes an ISO-8601 timestamp. Omit it for an indefinite silence.
 
-**On `main`, after 0.29.1:** `--dry-run` looks up the account without recording a profile visit and refuses an unknown username. It shows the resolved username, ID and `PUT /admin/users/{id}/silence.json` request. The preview and request both omit `silenced_till` and `reason` when their respective options are empty.
+Since 0.30.0, `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned `PUT /admin/users/{id}/silence.json` request. The preview and request both omit `silenced_till` and `reason` when their respective options are empty.
 
 ## dsc user unsilence
 
@@ -111,7 +111,9 @@ Silencing prevents posting. The user can still log in and read. `--until` takes 
 dsc user unsilence <discourse> <username>
 ```
 
-Lifts an existing silence. Honours `--dry-run`.
+Lifts an existing silence.
+
+**On `main`, after 0.30.0:** `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/unsilence.json`, with no form fields). In 0.30.0 the preview prints the supplied username without checking that the account exists.
 
 ## dsc user create
 

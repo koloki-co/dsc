@@ -7,6 +7,7 @@ use super::error::http_error;
 use super::models::{
     GroupDetail, GroupDetailResponse, GroupMember, GroupMembersResponse, GroupSummary,
 };
+use super::users::user_detail_path;
 use anyhow::{Context, Result, anyhow};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -327,8 +328,7 @@ impl DiscourseClient {
 
     /// Return the list of groups a user belongs to, by username.
     pub fn fetch_user_groups(&self, username: &str) -> Result<Vec<GroupSummary>> {
-        let path = format!("/u/{}.json", username);
-        let response = self.get(&path)?;
+        let response = self.get(&user_detail_path(username))?;
         let status = response.status();
         let text = response
             .text_capped()

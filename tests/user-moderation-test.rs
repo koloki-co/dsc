@@ -2,12 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Success-path coverage for `dsc user`'s moderation commands. The shared
-//! `--dry-run` no-mutation registry already proves these never hit the
-//! server under `--dry-run`; these tests prove the *real* request each one
-//! sends is the one Discourse's admin API actually expects - exact verb,
-//! path, and form body - since a silent body-encoding bug here would
-//! otherwise go undetected against real community members.
+//! Check the HTTP methods, paths and form bodies sent by `dsc user`.
+//! A moderation preview can look up an account but must never change it.
 
 mod common;
 use common::*;
@@ -192,6 +188,41 @@ fn user_suspend_sends_the_exact_until_and_reason() {
 }
 
 #[test]
+fn user_paths_keep_a_mistyped_username_in_one_segment() {
+    let profile = "/u/Jane%231.json?skip_track_visit=true";
+    for (args, method, path) in [
+        (
+            &["--dry-run", "user", "unsilence", "mock", "Jane#1"][..],
+            "GET",
+            profile,
+        ),
+        (
+            &["user", "groups", "list", "mock", "Jane#1"],
+            "GET",
+            profile,
+        ),
+        (
+            &["user", "email-set", "mock", "Jane#1", "jane@example.test"],
+            "POST",
+            "/u/Jane%231/preferences/email.json",
+        ),
+    ] {
+        let (url, requests) = start_mock(vec![MockResponse {
+            status: "404 Not Found",
+            body: "{}",
+        }]);
+        let dir = TempDir::new().expect("tempdir");
+        let output = run_dsc(args, &config_for(&url, &dir));
+        assert!(!output.status.success(), "{args:?} must fail");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let seen = requests.lock().expect("request log");
+        assert_eq!(seen.len(), 1, "{args:?}");
+        assert_eq!(seen[0].method, method, "{args:?}");
+        assert_eq!(seen[0].path, path, "{args:?}");
+    }
+}
+
+#[test]
 fn user_unsuspend_sends_no_body() {
     let (url, requests) = start_mock(vec![
         MockResponse {
@@ -217,6 +248,7 @@ fn user_unsuspend_sends_no_body() {
     let seen = requests.lock().expect("request log");
     assert_eq!(seen[1].method, "PUT");
     assert_eq!(seen[1].path, "/admin/users/42/unsuspend.json");
+    assert!(seen[1].body.is_empty());
 }
 
 #[test]
