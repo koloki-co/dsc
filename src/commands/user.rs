@@ -492,6 +492,7 @@ pub fn user_silence(
     Ok(())
 }
 
+/// Resolve the account for both the preview and the unsilence request.
 pub fn user_unsilence(
     config: &Config,
     discourse_name: &str,
@@ -501,13 +502,18 @@ pub fn user_unsilence(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    let detail = client.fetch_user_detail(username)?;
 
     if dry_run {
-        println!("[dry-run] {}: would unsilence {}", discourse.name, username);
+        println!(
+            "[dry-run] {}: would unsilence {} (id:{id}) (PUT /admin/users/{id}/unsilence.json)",
+            discourse.name,
+            detail.username,
+            id = detail.id
+        );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     client.unsilence_user(detail.id)?;
     println!("Unsilenced {} (id:{})", detail.username, detail.id);
     Ok(())

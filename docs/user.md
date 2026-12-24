@@ -113,6 +113,8 @@ dsc user unsilence <discourse> <username>
 
 Lifts an existing silence. Honours `--dry-run`.
 
+**On `main`, after 0.30.0:** `--dry-run` looks up the account without recording a profile visit. It fails if the username is unknown. Otherwise it shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/unsilence.json`, with no form fields) without changing the account. In 0.30.0 the preview prints the supplied username without checking that the account exists.
+
 ## dsc user create
 
 ```text
