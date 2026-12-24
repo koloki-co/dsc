@@ -75,7 +75,8 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 ### Regression coverage
 
 - [~] **R73 - Check dry-run plans against actual execution.** Compare printed targets and values with the requests a real invocation sends against the same frozen mock state. [Coverage by command](guarantees.md#r73-coverage) · [Tests](../tests/dry-run-plan-fidelity-test.rs) · [Nightly queue](nightly.md#queue). The comparison cannot guarantee that a live server stays unchanged between invocations.
-  - `topic title` shipped its exact request preview and same-title no-op in 0.29.1. In 0.30.0, `user suspend`, `user unsuspend` and `user silence` resolve the account and show the request. Silence omits each empty field. On `main`, `user unsilence` does the same with an empty request body. An unknown user fails before any write.
+  - `topic title` shipped its exact request preview and same-title no-op in 0.29.1. Since 0.30.0, `user suspend`, `user unsuspend` and `user silence` resolve the account and show the request. Silence omits each empty field. On `main`, `user unsilence` also resolves the account and previews its PUT with an empty body. All four commands refuse unknown accounts before any write.
+  - At `a1e0d58` (`dsc version` 0.30.0), `dsc --dry-run user unsilence mock 'Jane#1'` sent `GET /u/Jane` to the mock. On `main` it sends `GET /u/Jane%231.json?skip_track_visit=true` so the lookup preserves the full input and skips profile visit tracking. The [request tests](../tests/user-moderation-test.rs) also cover username encoding for `user groups list` and `user email-set`.
   - Continue one API-backed mutation per run until covered. Candidates include `promote`, `demote` and `user groups add|remove`. Keep the command inventory in the guarantee index.
 
 ## Stretch / exploratory

@@ -133,8 +133,7 @@ impl DiscourseClient {
     /// Discourse recording the lookup as a visit to the user's profile, which
     /// it otherwise logs with the API user and its IP address.
     pub fn fetch_user_detail(&self, username: &str) -> Result<UserDetail> {
-        let path = format!("/u/{username}.json?skip_track_visit=true");
-        let response = self.get(&path)?;
+        let response = self.get(&user_detail_path(username))?;
         let status = response.status();
         let text = response
             .text_capped()
@@ -352,7 +351,7 @@ impl DiscourseClient {
 
     /// Admin-set a user's primary email address.
     pub fn set_user_email(&self, username: &str, email: &str) -> Result<()> {
-        let path = format!("/u/{}/preferences/email.json", username);
+        let path = format!("/u/{}/preferences/email.json", encode_query_value(username));
         let payload = [("email", email)];
         let response = self.send_retrying(|| Ok(self.post(&path)?.form(&payload)))?;
         let status = response.status();
@@ -372,7 +371,7 @@ impl DiscourseClient {
         payload: &[(&str, &str)],
         action_label: &str,
     ) -> Result<()> {
-        let path = format!("/admin/users/{}/{}.json", user_id, action);
+        let path = admin_user_action_path(user_id, action);
         let response = self.send_retrying(|| {
             let rb = self.put(&path)?;
             Ok(if payload.is_empty() {
@@ -392,9 +391,20 @@ impl DiscourseClient {
     }
 }
 
-/// Percent-encode a query-string value per RFC 3986 (unreserved set passes
-/// through). Keeps an email's `@` / `+` from being mangled when used as a
-/// `filter=` value.
+/// Keep the username in one path segment so even a mistyped name cannot
+/// drop the flag that prevents Discourse from recording a profile visit.
+pub(super) fn user_detail_path(username: &str) -> String {
+    let username = encode_query_value(username);
+    format!("/u/{username}.json?skip_track_visit=true")
+}
+
+/// Path shared by moderation previews and the corresponding PUT requests.
+pub(crate) fn admin_user_action_path(user_id: i64, action: &str) -> String {
+    format!("/admin/users/{user_id}/{action}.json")
+}
+
+/// Percent-encode all but RFC 3986 unreserved characters. This also works
+/// for usernames in paths because spaces become `%20`, never `+`.
 pub(super) fn encode_query_value(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -430,7 +440,15 @@ pub(crate) fn silence_user_payload<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{UserDetail, UserSummary, encode_query_value};
+    use super::{UserDetail, UserSummary, encode_query_value, user_detail_path};
+
+    #[test]
+    fn user_detail_path_preserves_the_profile_visit_flag() {
+        assert_eq!(
+            user_detail_path("Zoë/1?x#y"),
+            "/u/Zo%C3%AB%2F1%3Fx%23y.json?skip_track_visit=true"
+        );
+    }
 
     #[test]
     fn encode_query_value_escapes_email_specials() {

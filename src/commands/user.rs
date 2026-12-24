@@ -2,7 +2,10 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::{DiscourseClient, UserAction, UserSummary};
+use crate::api::{
+    DiscourseClient, UserAction, UserDetail, UserSummary, admin_user_action_path,
+    silence_user_payload, suspend_user_payload,
+};
 use crate::cli::ListFormat;
 use crate::commands::common::{
     emit_with, ensure_api_credentials, render_form_fields, select_discourse, selected_discourses,
@@ -395,6 +398,35 @@ struct ForumMatch {
     username: String,
 }
 
+/// Resolve the same account before previewing or applying a moderation action.
+fn resolve_moderation_target(
+    config: &Config,
+    discourse_name: &str,
+    username: &str,
+) -> Result<(DiscourseClient, UserDetail)> {
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+    let detail = client.fetch_user_detail(username)?;
+    Ok((client, detail))
+}
+
+fn preview_moderation(
+    discourse_name: &str,
+    user: &UserDetail,
+    action: &str,
+    fields: &[(&str, &str)],
+) {
+    let path = admin_user_action_path(user.id, action);
+    let fields = render_form_fields(fields);
+    let separator = if fields.is_empty() { "" } else { " " };
+    println!(
+        "[dry-run] {discourse_name}: would {action} {} (id:{}) (PUT {path}{separator}{fields})",
+        user.username, user.id
+    );
+}
+
+/// Preview or apply a suspension, including the expiry and reason.
 pub fn user_suspend(
     config: &Config,
     discourse_name: &str,
@@ -403,24 +435,15 @@ pub fn user_suspend(
     reason: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    // Both phases resolve the account first, so the plan names the same ID
-    // the real run sends to, and an unknown username fails the dry-run too.
-    let detail = client.fetch_user_detail(username)?;
-
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
     if dry_run {
         println!(
-            "[dry-run] {}: would suspend {} (id:{}) until {} (reason: {}) (PUT /admin/users/{}/suspend.json {})",
-            discourse.name,
+            "[dry-run] {discourse_name}: would suspend {} (id:{}) until {until} (reason: {}) (PUT {} {})",
             detail.username,
             detail.id,
-            until,
             if reason.is_empty() { "<none>" } else { reason },
-            detail.id,
-            render_form_fields(&crate::api::suspend_user_payload(until, reason))
+            admin_user_action_path(detail.id, "suspend"),
+            render_form_fields(&suspend_user_payload(until, reason))
         );
         return Ok(());
     }
@@ -433,26 +456,16 @@ pub fn user_suspend(
     Ok(())
 }
 
-/// Resolve the account for both the preview and the unsuspend request.
+/// Preview or lift a suspension.
 pub fn user_unsuspend(
     config: &Config,
     discourse_name: &str,
     username: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    let detail = client.fetch_user_detail(username)?;
-
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
     if dry_run {
-        println!(
-            "[dry-run] {}: would unsuspend {} (id:{id}) (PUT /admin/users/{id}/unsuspend.json)",
-            discourse.name,
-            detail.username,
-            id = detail.id
-        );
+        preview_moderation(discourse_name, &detail, "unsuspend", &[]);
         return Ok(());
     }
 
@@ -470,20 +483,10 @@ pub fn user_silence(
     reason: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-    let detail = client.fetch_user_detail(username)?;
-
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
     if dry_run {
-        let fields = render_form_fields(&crate::api::silence_user_payload(until, reason));
-        let separator = if fields.is_empty() { "" } else { " " };
-        println!(
-            "[dry-run] {}: would silence {} (id:{id}) (PUT /admin/users/{id}/silence.json{separator}{fields})",
-            discourse.name,
-            detail.username,
-            id = detail.id
-        );
+        let fields = silence_user_payload(until, reason);
+        preview_moderation(discourse_name, &detail, "silence", &fields);
         return Ok(());
     }
 
@@ -492,25 +495,16 @@ pub fn user_silence(
     Ok(())
 }
 
-/// Resolve the account for both the preview and the unsilence request.
+/// Preview or lift a silence.
 pub fn user_unsilence(
     config: &Config,
     discourse_name: &str,
     username: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-    let detail = client.fetch_user_detail(username)?;
-
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
     if dry_run {
-        println!(
-            "[dry-run] {}: would unsilence {} (id:{id}) (PUT /admin/users/{id}/unsilence.json)",
-            discourse.name,
-            detail.username,
-            id = detail.id
-        );
+        preview_moderation(discourse_name, &detail, "unsilence", &[]);
         return Ok(());
     }
 

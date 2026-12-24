@@ -84,6 +84,6 @@ pub use uploads::UploadInfo;
 pub(crate) use uploads::{UPLOAD_PATH, UploadFile, setting_upload_fields};
 pub use user_actions::UserAction;
 pub use users::{UserDetail, UserSummary};
-pub(crate) use users::{silence_user_payload, suspend_user_payload};
+pub(crate) use users::{admin_user_action_path, silence_user_payload, suspend_user_payload};
 pub use webhooks::WebhookSummary;
 pub(crate) use webhooks::redact_webhook_url;
