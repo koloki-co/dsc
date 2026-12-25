@@ -167,6 +167,8 @@ dsc user promote <discourse> <username> --role admin|moderator
 
 Grants the role to the user. Use `--role admin` to make them an admin, `--role moderator` for a moderator. Honours `--dry-run`.
 
+**On `main`, after 0.30.0:** `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned request (`PUT /admin/users/{id}/grant_admin.json` or `grant_moderation.json`, with no form fields). In 0.30.0 the preview prints the supplied username without checking that the account exists.
+
 ## dsc user demote
 
 ```text

@@ -3841,11 +3841,17 @@ fn user_suspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state(
 }
 
 fn assert_unknown_user_refused(action: &str) {
+    assert_unknown_user_refused_with(action, &[]);
+}
+
+/// Check that both phases stop at the failed account lookup.
+fn assert_unknown_user_refused_with(action: &str, flags: &[&str]) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let dir = TempDir::new().expect("tempdir");
     let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
 
-    let dry_args = ["--dry-run", "user", action, "mock", "nobody"];
+    let mut dry_args = vec!["--dry-run", "user", action, "mock", "nobody"];
+    dry_args.extend_from_slice(flags);
     for args in [&dry_args[..], &dry_args[1..]] {
         let output = run_dsc(args, &config_path);
         assert!(!output.status.success(), "{args:?} must fail");
@@ -3965,4 +3971,60 @@ fn user_unsilence_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
 #[test]
 fn user_unsilence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
     assert_unknown_user_refused("unsilence");
+}
+
+#[test]
+fn user_promote_dry_run_plans_match_the_real_runs_against_the_same_frozen_state() {
+    for (role, action) in [("admin", "grant_admin"), ("moderator", "grant_moderation")] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+
+        // The typed casing differs from the server's, so the plan must name
+        // the resolved account and the role-specific request with no body.
+        let dry_args = [
+            "--dry-run",
+            "user",
+            "promote",
+            "mock",
+            "TroubleMaker",
+            "--role",
+            role,
+        ];
+        let prefix = format!("[dry-run] mock: would grant {role} to troublemaker (id:4242) (PUT ");
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &dry_args,
+            &dry_args[1..],
+            |stdout| {
+                let path = stdout
+                    .trim_end()
+                    .strip_prefix(&prefix)
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or_else(|| panic!("unexpected promote plan: {stdout}"));
+                assert!(
+                    !path.contains(' '),
+                    "the plan must list no form fields: {stdout}"
+                );
+                BTreeMap::from([(format!("PUT {path}"), String::new())])
+            },
+            &BTreeMap::from([(
+                format!("PUT /admin/users/4242/{action}.json"),
+                String::new(),
+            )]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `user promote --role {role}` run must send exactly one PUT"
+        );
+    }
+}
+
+#[test]
+fn user_promote_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    for role in ["admin", "moderator"] {
+        assert_unknown_user_refused_with("promote", &["--role", role]);
+    }
 }

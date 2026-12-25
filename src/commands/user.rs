@@ -519,6 +519,7 @@ pub enum Role {
     Moderator,
 }
 
+/// Preview or grant a role to the resolved account.
 pub fn user_promote(
     config: &Config,
     discourse_name: &str,
@@ -526,24 +527,22 @@ pub fn user_promote(
     role: Role,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    let role_label = match role {
-        Role::Admin => "admin",
-        Role::Moderator => "moderator",
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (role_label, action) = match role {
+        Role::Admin => ("admin", "grant_admin"),
+        Role::Moderator => ("moderator", "grant_moderation"),
     };
 
     if dry_run {
         println!(
-            "[dry-run] {}: would grant {} to {}",
-            discourse.name, role_label, username
+            "[dry-run] {discourse_name}: would grant {role_label} to {} (id:{}) (PUT {})",
+            detail.username,
+            detail.id,
+            admin_user_action_path(detail.id, action)
         );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     match role {
         Role::Admin => client.grant_admin(detail.id)?,
         Role::Moderator => client.grant_moderation(detail.id)?,
