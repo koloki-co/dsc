@@ -34,7 +34,7 @@ The [test suite](../tests/dry-run-plan-fidelity-test.rs) defines the exact cases
 - **Content:** `category push`, `topic push`, `post push`, `post move`, `topic move`, `topic close`, `topic reopen`, `topic tags` (replace and clear) and `topic title`. Move, status and title cases include no-ops.
 - **Authorship:** `topic change-owner` and `post change-owner` send the canonical username and exactly the previewed post IDs, including replies beyond page one. Unknown users, missing opening posts, duplicates and posts outside the topic fail before writing.
 - **Administration:** `emoji delete`, `permalink create` and `update` (including no-ops and path conflicts), and `webhook create` with and without a secret on stdin.
-- **Users and groups:** `group destroy` (including automatic-group refusal) and `group add` with and without `--notify`. `user suspend` covers explicit and default values. `user unsuspend` and `user unsilence` check for an empty request body. `user silence` covers all four combinations of expiry and reason. `user promote` covers both roles and checks for an empty request body. All five user commands refuse unknown accounts.
+- **Users and groups:** `group destroy` (including automatic-group refusal) and `group add` with and without `--notify`. `user suspend` covers explicit and default values. `user silence` covers all four combinations of expiry and reason. `user unsuspend`, `user unsilence`, `user promote` and `user demote` check for an empty request body. Both role commands cover admin and moderator. All six user commands refuse unknown accounts.
 
 ## Config-free commands
 

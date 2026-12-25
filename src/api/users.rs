@@ -4,9 +4,16 @@
 
 use super::client::{DiscourseClient, ResponseBody};
 use super::error::http_error;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+// Discourse calls the moderator role "moderation" in these endpoints.
+pub(crate) const GRANT_ADMIN: &str = "grant_admin";
+pub(crate) const REVOKE_ADMIN: &str = "revoke_admin";
+pub(crate) const GRANT_MODERATION: &str = "grant_moderation";
+pub(crate) const REVOKE_MODERATION: &str = "revoke_moderation";
 
 /// One row from /admin/users/list/<type>.json.
 ///
@@ -258,29 +265,36 @@ impl DiscourseClient {
         self.put_admin_user_action(user_id, "unsilence", &[], "unsilence user request")
     }
 
-    /// Grant admin to a user.
+    /// Grant admin to a user. Return an error if confirmation is still pending.
     pub fn grant_admin(&self, user_id: i64) -> Result<()> {
-        self.put_admin_user_action(user_id, "grant_admin", &[], "grant admin request")
+        let path = admin_user_action_path(user_id, GRANT_ADMIN);
+        // Request JSON so a second-factor challenge returns a 403 instead
+        // of redirecting the client to an HTML page.
+        let response = self.send_retrying(|| {
+            Ok(self
+                .put(&path)?
+                .header("X-Requested-With", "XMLHttpRequest"))
+        })?;
+        let status = response.status();
+        let body = response
+            .text_capped()
+            .context("reading admin grant response")?;
+        check_admin_grant(user_id, status, &body)
     }
 
     /// Revoke admin from a user.
     pub fn revoke_admin(&self, user_id: i64) -> Result<()> {
-        self.put_admin_user_action(user_id, "revoke_admin", &[], "revoke admin request")
+        self.put_admin_user_action(user_id, REVOKE_ADMIN, &[], "revoke admin request")
     }
 
     /// Grant moderator to a user.
     pub fn grant_moderation(&self, user_id: i64) -> Result<()> {
-        self.put_admin_user_action(user_id, "grant_moderation", &[], "grant moderation request")
+        self.put_admin_user_action(user_id, GRANT_MODERATION, &[], "grant moderation request")
     }
 
     /// Revoke moderator from a user.
     pub fn revoke_moderation(&self, user_id: i64) -> Result<()> {
-        self.put_admin_user_action(
-            user_id,
-            "revoke_moderation",
-            &[],
-            "revoke moderation request",
-        )
+        self.put_admin_user_action(user_id, REVOKE_MODERATION, &[], "revoke moderation request")
     }
 
     /// Create a user. `password` is optional — omit to require the new user
@@ -391,6 +405,46 @@ impl DiscourseClient {
     }
 }
 
+/// `Admin::UsersController#grant_admin` can return HTTP 200 with
+/// `success: "OK"` when it has only sent a confirmation email.
+fn check_admin_grant(user_id: i64, status: StatusCode, body: &str) -> Result<()> {
+    if status == StatusCode::NO_CONTENT {
+        return Ok(());
+    }
+    let result = serde_json::from_str::<Value>(body);
+    // Handle the challenge before the generic HTTP error can echo its body.
+    if let Ok(json) = &result
+        && json.get("second_factor_challenge_nonce").is_some()
+    {
+        bail!("admin grant for user {user_id} requires a second factor; complete it in Discourse");
+    }
+    if !status.is_success() {
+        return Err(http_error("grant admin request", status, body));
+    }
+    if status == StatusCode::ACCEPTED {
+        bail!("admin grant for user {user_id} is pending; check the account in Discourse");
+    }
+    let result =
+        result.context("could not confirm the admin grant; check the account in Discourse")?;
+    match result.get("email_confirmation_required") {
+        Some(Value::Bool(true)) => bail!(
+            "admin grant for user {user_id} is pending email confirmation; check the acting administrator's inbox"
+        ),
+        Some(Value::Bool(false)) | None => {}
+        Some(_) => bail!(
+            "unexpected email confirmation status for user {user_id}; check the account in Discourse"
+        ),
+    }
+    // Preserve the existing empty-object response alongside Discourse's success_json.
+    if result["success"] == "OK"
+        || result["success"] == true
+        || result.as_object().is_some_and(|fields| fields.is_empty())
+    {
+        return Ok(());
+    }
+    bail!("could not confirm the admin grant for user {user_id}; check the account in Discourse")
+}
+
 /// Keep the username in one path segment so even a mistyped name cannot
 /// drop the flag that prevents Discourse from recording a profile visit.
 pub(super) fn user_detail_path(username: &str) -> String {
@@ -440,7 +494,39 @@ pub(crate) fn silence_user_payload<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{UserDetail, UserSummary, encode_query_value, user_detail_path};
+    use super::{UserDetail, UserSummary, check_admin_grant, encode_query_value, user_detail_path};
+    use reqwest::StatusCode;
+
+    #[test]
+    fn admin_grant_accepts_completed_and_legacy_responses() {
+        check_admin_grant(42, StatusCode::NO_CONTENT, "").unwrap();
+        for body in [
+            "{}",
+            r#"{"success":true}"#,
+            r#"{"success":"OK","email_confirmation_required":false}"#,
+        ] {
+            check_admin_grant(42, StatusCode::OK, body).unwrap();
+        }
+    }
+
+    #[test]
+    fn admin_grant_refuses_failed_or_unrecognised_responses() {
+        for body in [
+            "<html>Confirmation required</html>",
+            r#"{"failed":"FAILED"}"#,
+            r#"{"success":false}"#,
+            r#"{"success":"OK","email_confirmation_required":"true"}"#,
+        ] {
+            assert!(
+                check_admin_grant(42, StatusCode::OK, body).is_err(),
+                "{body}"
+            );
+        }
+        let error = check_admin_grant(42, StatusCode::NOT_FOUND, "{}").unwrap_err();
+        assert!(error.to_string().contains("404"));
+        let pending = check_admin_grant(42, StatusCode::ACCEPTED, r#"{"success":"OK"}"#);
+        assert!(pending.unwrap_err().to_string().contains("pending"));
+    }
 
     #[test]
     fn user_detail_path_preserves_the_profile_visit_flag() {
