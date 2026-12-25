@@ -165,7 +165,11 @@ Honours `--dry-run`.
 dsc user promote <discourse> <username> --role admin|moderator
 ```
 
-Grants the role to the user. Use `--role admin` to make them an admin, `--role moderator` for a moderator. Honours `--dry-run`.
+Use `--role admin` to request administrator access or `--role moderator` to grant moderator access.
+
+**On `main`, after 0.30.0:** `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned `PUT /admin/users/{id}/grant_admin.json` or `PUT /admin/users/{id}/grant_moderation.json` with no request body. In 0.30.0 the preview only echoes the supplied username and role.
+
+Discourse may require confirmation before granting admin access. On `main`, `dsc` exits non-zero if confirmation is pending. Check the acting administrator's inbox for an email confirmation, or complete the grant in Discourse if a second factor is required. Check the account before retrying. A dry run never sends a confirmation email.
 
 ## dsc user demote
 
@@ -173,7 +177,9 @@ Grants the role to the user. Use `--role admin` to make them an admin, `--role m
 dsc user demote <discourse> <username> --role admin|moderator
 ```
 
-Revokes the role from the user. Honours `--dry-run`.
+Revokes the selected role from the user.
+
+**On `main`, after 0.30.0:** `--dry-run` looks up the account without recording a profile visit and fails if the username is unknown. It shows the resolved username, user ID and planned `PUT /admin/users/{id}/revoke_admin.json` or `PUT /admin/users/{id}/revoke_moderation.json` with no request body. In 0.30.0 the preview only echoes the supplied username and role.
 
 ## dsc user activity
 

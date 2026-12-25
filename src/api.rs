@@ -83,7 +83,10 @@ pub use upcoming_changes::{
 pub use uploads::UploadInfo;
 pub(crate) use uploads::{UPLOAD_PATH, UploadFile, setting_upload_fields};
 pub use user_actions::UserAction;
+pub(crate) use users::{
+    GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, admin_user_action_path,
+    silence_user_payload, suspend_user_payload,
+};
 pub use users::{UserDetail, UserSummary};
-pub(crate) use users::{admin_user_action_path, silence_user_payload, suspend_user_payload};
 pub use webhooks::WebhookSummary;
 pub(crate) use webhooks::redact_webhook_url;

@@ -17,6 +17,7 @@ struct CapturedRequest {
     method: String,
     path: String,
     body: String,
+    xhr: bool,
 }
 
 struct MockResponse {
@@ -57,14 +58,19 @@ fn handle_request(
     let path = parts.next().unwrap_or("/").to_string();
 
     let mut content_length = 0usize;
+    let mut xhr = false;
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).expect("request header");
         if line == "\r\n" || line == "\n" || line.is_empty() {
             break;
         }
-        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            content_length = value.trim().parse().unwrap_or(0);
+        if let Some((key, value)) = line.split_once(':') {
+            if key.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().expect("content length");
+            } else if key.eq_ignore_ascii_case("x-requested-with") {
+                xhr = value.trim() == "XMLHttpRequest";
+            }
         }
     }
     let mut body_bytes = vec![0u8; content_length];
@@ -73,10 +79,12 @@ fn handle_request(
     }
     let body = String::from_utf8_lossy(&body_bytes).into_owned();
 
-    requests
-        .lock()
-        .expect("request log")
-        .push(CapturedRequest { method, path, body });
+    requests.lock().expect("request log").push(CapturedRequest {
+        method,
+        path,
+        body,
+        xhr,
+    });
 
     let raw = format!(
         "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -325,32 +333,71 @@ fn user_silence_sends_supplied_until_and_reason() {
     assert_eq!(form.get("reason").map(String::as_str), Some("flooding"));
 }
 
-#[test]
-fn user_promote_admin_hits_grant_admin() {
+fn run_grant_admin(response: MockResponse) -> std::process::Output {
     let (url, requests) = start_mock(vec![
         MockResponse {
             status: "200 OK",
             body: USER_DETAIL_BODY,
         },
-        MockResponse {
-            status: "200 OK",
-            body: "{}",
-        },
+        response,
     ]);
     let dir = TempDir::new().expect("tempdir");
     let output = run_dsc(
-        &["user", "promote", "mock", "troublemaker", "--role", "admin"],
+        &["user", "promote", "mock", "TroubleMaker", "--role", "admin"],
         &config_for(&url, &dir),
     );
+
+    let seen = requests.lock().expect("request log");
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path, "/u/TroubleMaker.json?skip_track_visit=true");
+    assert_eq!(seen[1].method, "PUT");
+    assert_eq!(seen[1].path, "/admin/users/42/grant_admin.json");
+    assert!(
+        seen[1].xhr,
+        "request a JSON challenge instead of a redirect"
+    );
+    assert!(seen[1].body.is_empty());
+    output
+}
+
+#[test]
+fn user_promote_admin_reports_the_resolved_account() {
+    let output = run_grant_admin(MockResponse {
+        status: "200 OK",
+        body: r#"{"success":"OK"}"#,
+    });
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(output.stdout, b"Granted admin to troublemaker (id:42)\n");
+}
 
-    let seen = requests.lock().expect("request log");
-    assert_eq!(seen[1].method, "PUT");
-    assert_eq!(seen[1].path, "/admin/users/42/grant_admin.json");
+#[test]
+fn user_promote_admin_does_not_report_a_pending_grant_as_complete() {
+    let output = run_grant_admin(MockResponse {
+        status: "200 OK",
+        body: r#"{"success":"OK","email_confirmation_required":true}"#,
+    });
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("email confirmation"), "{error}");
+}
+
+#[test]
+fn user_promote_admin_does_not_print_a_second_factor_challenge() {
+    let output = run_grant_admin(MockResponse {
+        status: "403 Forbidden",
+        body: r#"{"second_factor_challenge_nonce":"mock-challenge"}"#,
+    });
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("second factor"), "{error}");
+    assert!(!error.contains("mock-challenge"));
 }
 
 #[test]
@@ -383,6 +430,10 @@ fn user_demote_moderator_hits_revoke_moderation() {
         String::from_utf8_lossy(&output.stderr)
     );
 
+    assert_eq!(
+        output.stdout,
+        b"Revoked moderator from troublemaker (id:42)\n"
+    );
     let seen = requests.lock().expect("request log");
     assert_eq!(seen[1].method, "PUT");
     assert_eq!(seen[1].path, "/admin/users/42/revoke_moderation.json");

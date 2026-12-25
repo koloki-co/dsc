@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use crate::api::{
-    DiscourseClient, UserAction, UserDetail, UserSummary, admin_user_action_path,
-    silence_user_payload, suspend_user_payload,
+    DiscourseClient, GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, UserAction,
+    UserDetail, UserSummary, admin_user_action_path, silence_user_payload, suspend_user_payload,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -513,12 +513,14 @@ pub fn user_unsilence(
     Ok(())
 }
 
+/// Staff role granted or revoked by the user commands.
 #[derive(Clone, Copy)]
 pub enum Role {
     Admin,
     Moderator,
 }
 
+/// Preview or grant a role to the resolved account.
 pub fn user_promote(
     config: &Config,
     discourse_name: &str,
@@ -526,24 +528,22 @@ pub fn user_promote(
     role: Role,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    let role_label = match role {
-        Role::Admin => "admin",
-        Role::Moderator => "moderator",
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (role_label, action) = match role {
+        Role::Admin => ("admin", GRANT_ADMIN),
+        Role::Moderator => ("moderator", GRANT_MODERATION),
     };
 
     if dry_run {
         println!(
-            "[dry-run] {}: would grant {} to {}",
-            discourse.name, role_label, username
+            "[dry-run] {discourse_name}: would grant {role_label} to {} (id:{}) (PUT {})",
+            detail.username,
+            detail.id,
+            admin_user_action_path(detail.id, action)
         );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     match role {
         Role::Admin => client.grant_admin(detail.id)?,
         Role::Moderator => client.grant_moderation(detail.id)?,
@@ -555,6 +555,7 @@ pub fn user_promote(
     Ok(())
 }
 
+/// Preview or revoke a role from the resolved account.
 pub fn user_demote(
     config: &Config,
     discourse_name: &str,
@@ -562,24 +563,22 @@ pub fn user_demote(
     role: Role,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
-    let role_label = match role {
-        Role::Admin => "admin",
-        Role::Moderator => "moderator",
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (role_label, action) = match role {
+        Role::Admin => ("admin", REVOKE_ADMIN),
+        Role::Moderator => ("moderator", REVOKE_MODERATION),
     };
 
     if dry_run {
         println!(
-            "[dry-run] {}: would revoke {} from {}",
-            discourse.name, role_label, username
+            "[dry-run] {discourse_name}: would revoke {role_label} from {} (id:{}) (PUT {})",
+            detail.username,
+            detail.id,
+            admin_user_action_path(detail.id, action)
         );
         return Ok(());
     }
 
-    let detail = client.fetch_user_detail(username)?;
     match role {
         Role::Admin => client.revoke_admin(detail.id)?,
         Role::Moderator => client.revoke_moderation(detail.id)?,

@@ -3840,12 +3840,14 @@ fn user_suspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state(
     }
 }
 
-fn assert_unknown_user_refused(action: &str) {
+/// Check that both phases stop at the failed account lookup.
+fn assert_unknown_user_refused(command: &str, flags: &[&str]) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let dir = TempDir::new().expect("tempdir");
     let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
 
-    let dry_args = ["--dry-run", "user", action, "mock", "nobody"];
+    let mut dry_args = vec!["--dry-run", "user", command, "mock", "nobody"];
+    dry_args.extend_from_slice(flags);
     for args in [&dry_args[..], &dry_args[1..]] {
         let output = run_dsc(args, &config_path);
         assert!(!output.status.success(), "{args:?} must fail");
@@ -3861,11 +3863,11 @@ fn assert_unknown_user_refused(action: &str) {
 
 #[test]
 fn user_suspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("suspend");
+    assert_unknown_user_refused("suspend", &[]);
 }
 
-/// Check a user action whose request carries no form fields.
-fn assert_bodyless_user_action_plan_matches_real_run(action: &str) {
+/// Check the human-readable description and the exact PUT independently.
+fn assert_bodyless_user_action(command: &str, flags: &[&str], description: &str, action: &str) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let url = start_mock(Arc::clone(&recorder));
     let dir = TempDir::new().expect("tempdir");
@@ -3873,24 +3875,21 @@ fn assert_bodyless_user_action_plan_matches_real_run(action: &str) {
 
     // The typed casing differs from the server's, so the plan must name the
     // resolved account, and the request must carry no form fields at all.
-    let dry_args = ["--dry-run", "user", action, "mock", "TroubleMaker"];
-    let prefix = format!("[dry-run] mock: would {action} troublemaker (id:4242) (PUT ");
+    let mut dry_args = vec!["--dry-run", "user", command, "mock", "TroubleMaker"];
+    dry_args.extend_from_slice(flags);
+    let prefix = format!("[dry-run] mock: would {description} troublemaker (id:4242) (");
     assert_dry_run_plan_matches_real_run(
         &config_path,
         &recorder,
         &dry_args,
         &dry_args[1..],
         |stdout| {
-            let path = stdout
+            let request = stdout
                 .trim_end()
                 .strip_prefix(&prefix)
                 .and_then(|s| s.strip_suffix(')'))
-                .unwrap_or_else(|| panic!("unexpected {action} plan: {stdout}"));
-            assert!(
-                !path.contains(' '),
-                "the plan must list no form fields: {stdout}"
-            );
-            BTreeMap::from([(format!("PUT {path}"), String::new())])
+                .unwrap_or_else(|| panic!("unexpected {dry_args:?} plan: {stdout}"));
+            BTreeMap::from([(request.to_owned(), String::new())])
         },
         &BTreeMap::from([(
             format!("PUT /admin/users/4242/{action}.json"),
@@ -3900,18 +3899,19 @@ fn assert_bodyless_user_action_plan_matches_real_run(action: &str) {
     assert_eq!(
         recorder.lock().expect("recorder lock").puts.len(),
         1,
-        "the real `user {action}` run must send exactly one PUT"
+        "{:?} must send exactly one PUT",
+        &dry_args[1..]
     );
 }
 
 #[test]
 fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
-    assert_bodyless_user_action_plan_matches_real_run("unsuspend");
+    assert_bodyless_user_action("unsuspend", &[], "unsuspend", "unsuspend");
 }
 
 #[test]
 fn user_unsuspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("unsuspend");
+    assert_unknown_user_refused("unsuspend", &[]);
 }
 
 #[test]
@@ -3954,15 +3954,35 @@ fn user_silence_previews_only_the_fields_sent_to_the_resolved_account() {
 
 #[test]
 fn user_silence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("silence");
+    assert_unknown_user_refused("silence", &[]);
 }
 
 #[test]
 fn user_unsilence_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
-    assert_bodyless_user_action_plan_matches_real_run("unsilence");
+    assert_bodyless_user_action("unsilence", &[], "unsilence", "unsilence");
 }
 
 #[test]
 fn user_unsilence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("unsilence");
+    assert_unknown_user_refused("unsilence", &[]);
+}
+
+#[test]
+fn user_promote_and_demote_preview_the_exact_role_request() {
+    for (role, grant, revoke) in [
+        ("admin", "grant_admin", "revoke_admin"),
+        ("moderator", "grant_moderation", "revoke_moderation"),
+    ] {
+        let flags = ["--role", role];
+        assert_bodyless_user_action("promote", &flags, &format!("grant {role} to"), grant);
+        assert_bodyless_user_action("demote", &flags, &format!("revoke {role} from"), revoke);
+    }
+}
+
+#[test]
+fn user_promote_and_demote_refuse_unknown_accounts_in_both_modes() {
+    for role in ["admin", "moderator"] {
+        assert_unknown_user_refused("promote", &["--role", role]);
+        assert_unknown_user_refused("demote", &["--role", role]);
+    }
 }
