@@ -673,6 +673,31 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "[]"
         };
         ("HTTP/1.1 200 OK", users.to_string())
+    } else if (method == "PUT"
+        && path.starts_with("/groups/")
+        && path.ends_with("/members.json")
+        && form_keys(&body).contains("usernames"))
+        || (method == "DELETE" && path.starts_with("/groups/") && path.contains("/members.json?"))
+    {
+        // `user groups add|remove`: recorded as the request line the plan
+        // names, with the raw (still encoded) DELETE query and every decoded
+        // form field in wire order, so an unplanned field is a mismatch.
+        let fields = decoded_form_fields(&body)
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("{method} {path}"), fields));
+        let body = if method == "PUT" {
+            r#"{"success":"OK","usernames":["troublemaker"]}"#
+        } else {
+            r#"{"success":"OK","usernames":["troublemaker"],"skipped_usernames":[]}"#
+        };
+        ("HTTP/1.1 200 OK", body.to_string())
     } else if method == "PUT"
         && let Some(id) = path
             .strip_prefix("/groups/")
@@ -3842,11 +3867,18 @@ fn user_suspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state(
 
 /// Check that both phases stop at the failed account lookup.
 fn assert_unknown_user_refused(command: &str, flags: &[&str]) {
+    assert_unknown_account_refused(&[command], flags);
+}
+
+/// `assert_unknown_user_refused` for a nested command such as `groups add`.
+fn assert_unknown_account_refused(command: &[&str], flags: &[&str]) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let dir = TempDir::new().expect("tempdir");
     let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
 
-    let mut dry_args = vec!["--dry-run", "user", command, "mock", "nobody"];
+    let mut dry_args = vec!["--dry-run", "user"];
+    dry_args.extend_from_slice(command);
+    dry_args.extend_from_slice(&["mock", "nobody"]);
     dry_args.extend_from_slice(flags);
     for args in [&dry_args[..], &dry_args[1..]] {
         let output = run_dsc(args, &config_path);
@@ -3985,4 +4017,88 @@ fn user_promote_and_demote_refuse_unknown_accounts_in_both_modes() {
         assert_unknown_user_refused("promote", &["--role", role]);
         assert_unknown_user_refused("demote", &["--role", role]);
     }
+}
+
+/// Run `user groups <verb>` for TroubleMaker in group 41 in both modes and
+/// compare the previewed request with the one the real run sends.
+fn assert_user_groups_request(
+    verb: &str,
+    flags: &[&str],
+    description: &str,
+    request: &str,
+    body: &str,
+) {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+
+    // The typed casing differs from the server's, so the plan and the
+    // request must both carry the resolved account's canonical username.
+    let mut dry_args = vec![
+        "--dry-run",
+        "user",
+        "groups",
+        verb,
+        "mock",
+        "TroubleMaker",
+        "41",
+    ];
+    dry_args.extend_from_slice(flags);
+    let prefix = format!("[dry-run] mock: would {description} (");
+    assert_dry_run_plan_matches_real_run(
+        &config_path,
+        &recorder,
+        &dry_args,
+        &dry_args[1..],
+        |stdout| {
+            let planned = stdout
+                .trim_end()
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("unexpected {dry_args:?} plan: {stdout}"));
+            let (method, rest) = planned.split_once(' ').expect("method and path");
+            let (path, fields) = rest.split_once(' ').unwrap_or((rest, ""));
+            BTreeMap::from([(format!("{method} {path}"), fields.to_string())])
+        },
+        &BTreeMap::from([(request.to_string(), body.to_string())]),
+    );
+    assert_eq!(
+        recorder.lock().expect("recorder lock").puts.len(),
+        1,
+        "{:?} must send exactly one request",
+        &dry_args[1..]
+    );
+}
+
+#[test]
+fn user_groups_add_previews_the_exact_membership_request() {
+    // Discourse reads `notify_users` on every username add, so both values
+    // are previewed and sent explicitly.
+    for (flags, notify) in [(&[][..], "false"), (&["--notify"][..], "true")] {
+        assert_user_groups_request(
+            "add",
+            flags,
+            "add troublemaker (id:4242) to group 41",
+            "PUT /groups/41/members.json",
+            &format!("usernames=troublemaker notify_users={notify}"),
+        );
+    }
+}
+
+#[test]
+fn user_groups_remove_previews_the_exact_membership_request() {
+    assert_user_groups_request(
+        "remove",
+        &[],
+        "remove troublemaker (id:4242) from group 41",
+        "DELETE /groups/41/members.json?usernames=troublemaker",
+        "",
+    );
+}
+
+#[test]
+fn user_groups_add_and_remove_refuse_unknown_accounts_in_both_modes() {
+    assert_unknown_account_refused(&["groups", "add"], &["41"]);
+    assert_unknown_account_refused(&["groups", "add"], &["41", "--notify"]);
+    assert_unknown_account_refused(&["groups", "remove"], &["41"]);
 }
