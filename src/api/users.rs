@@ -92,6 +92,11 @@ pub struct UserDetail {
     pub groups: Vec<Value>,
 }
 
+#[derive(Deserialize)]
+struct UserDetailResponse {
+    user: UserDetail,
+}
+
 impl DiscourseClient {
     /// Whether the acting API user is staff (admin or moderator), read from
     /// the side-effect-free `GET /session/current.json`. Staff see every tag,
@@ -136,10 +141,13 @@ impl DiscourseClient {
         Ok(users)
     }
 
-    /// Look up a user by username (public endpoint). `skip_track_visit` stops
-    /// Discourse recording the lookup as a visit to the user's profile, which
-    /// it otherwise logs with the API user and its IP address.
+    /// Resolve one username without recording a profile visit. Discourse
+    /// can return different casing, but callers must never act on another
+    /// account's ID or forward a list to a bulk membership endpoint.
     pub fn fetch_user_detail(&self, username: &str) -> Result<UserDetail> {
+        if username.trim().is_empty() || username.contains(',') {
+            bail!("expected a single non-empty username");
+        }
         let response = self.get(&user_detail_path(username))?;
         let status = response.status();
         let text = response
@@ -148,13 +156,12 @@ impl DiscourseClient {
         if !status.is_success() {
             return Err(http_error("user detail request", status, &text));
         }
-        let value: Value = serde_json::from_str(&text).context("parsing user detail response")?;
-        let user = value
-            .get("user")
-            .ok_or_else(|| anyhow!("user detail response missing `user` field"))?;
-        let detail: UserDetail =
-            serde_json::from_value(user.clone()).context("deserialising user detail")?;
-        Ok(detail)
+        let UserDetailResponse { user } =
+            serde_json::from_str(&text).context("parsing user detail response")?;
+        if user.username.to_lowercase() != username.to_lowercase() {
+            bail!("username {username:?} resolved to a different account; refusing to continue");
+        }
+        Ok(user)
     }
 
     /// Fetch the full admin view of a user (`GET /admin/users/{id}.json`) as
@@ -447,7 +454,7 @@ fn check_admin_grant(user_id: i64, status: StatusCode, body: &str) -> Result<()>
 
 /// Keep the username in one path segment so even a mistyped name cannot
 /// drop the flag that prevents Discourse from recording a profile visit.
-pub(super) fn user_detail_path(username: &str) -> String {
+fn user_detail_path(username: &str) -> String {
     let username = encode_query_value(username);
     format!("/u/{username}.json?skip_track_visit=true")
 }

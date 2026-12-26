@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::{DiscourseClient, GroupMember, GroupSummary, group_add_by_email_payload};
+use crate::api::{
+    DiscourseClient, GroupMember, GroupSummary, group_add_by_email_payload, group_members_path,
+};
 use crate::cli::{ListFormat, StructuredFormat};
 use crate::commands::common::{
     emit_result, emit_with, ensure_api_credentials, not_found, parse_emails, read_path_or_stdin,
@@ -315,7 +317,8 @@ pub fn group_add(
         );
         print_lines(&plan, false);
         println!(
-            "~ PUT /groups/{group_id}/members.json {}",
+            "~ PUT {} {}",
+            group_members_path(group_id),
             render_form_fields(&payload)
         );
         print_notes(&planned, notify);

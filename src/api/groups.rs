@@ -7,8 +7,8 @@ use super::error::http_error;
 use super::models::{
     GroupDetail, GroupDetailResponse, GroupMember, GroupMembersResponse, GroupSummary,
 };
-use super::users::{encode_query_value, user_detail_path};
-use anyhow::{Context, Result, anyhow};
+use super::users::encode_query_value;
+use anyhow::{Context, Result, anyhow, bail};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +22,35 @@ pub struct AddMembersOutcome {
     pub invited_emails: Vec<String>,
     /// Error strings Discourse returned.
     pub errors: Vec<String>,
+}
+
+/// Discourse lists matched accounts on PUT, and separates removed
+/// members from accounts that were already absent on DELETE.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct MembershipResponse {
+    pub usernames: Vec<String>,
+    pub skipped_usernames: Vec<String>,
+    emails: Vec<String>,
+    errors: Vec<String>,
+    success: Option<Value>,
+    failed: Option<Value>,
+}
+
+impl MembershipResponse {
+    fn parse(body: &str) -> Result<Self> {
+        let reply: Self =
+            serde_json::from_str(body).context("parsing group membership response")?;
+        if reply.failed.is_some()
+            || reply
+                .success
+                .as_ref()
+                .is_some_and(|s| s != "OK" && s != true)
+        {
+            bail!("Discourse reported a failed group membership change");
+        }
+        Ok(reply)
+    }
 }
 
 /// Discourse serves group members a page at a time, at most 1,000 per page.
@@ -42,7 +71,7 @@ pub(crate) fn group_add_by_email_payload(
     payload
 }
 
-/// Path of a group's member list, the target of username adds.
+/// Numeric member list endpoint shared by reads, writes and previews.
 pub(crate) fn group_members_path(group_id: u64) -> String {
     format!("/groups/{group_id}/members.json")
 }
@@ -125,8 +154,7 @@ impl DiscourseClient {
         group_id: u64,
         group_name: Option<&str>,
     ) -> Result<Vec<GroupMember>> {
-        let id_path = format!("/groups/{}/members.json", group_id);
-        if let Some(members) = self.fetch_group_members_by_path(&id_path)? {
+        if let Some(members) = self.fetch_group_members_by_id(group_id)? {
             return Ok(members);
         }
         if let Some(name) = group_name {
@@ -141,7 +169,7 @@ impl DiscourseClient {
     /// Fetch group members by numeric ID. Returns `None` only when the ID
     /// route returns 404; authentication and server failures remain errors.
     pub fn fetch_group_members_by_id(&self, group_id: u64) -> Result<Option<Vec<GroupMember>>> {
-        self.fetch_group_members_by_path(&format!("/groups/{}/members.json", group_id))
+        self.fetch_group_members_by_path(&group_members_path(group_id))
     }
 
     /// Create a group with detailed settings copied from a source group.
@@ -316,17 +344,8 @@ impl DiscourseClient {
         if usernames.is_empty() {
             return Ok(AddMembersOutcome::default());
         }
-        let path = group_members_path(group_id);
         let payload = group_add_by_username_payload(usernames, notify_users);
-        let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading add-members response")?;
-        if !status.is_success() {
-            return Err(http_error("add group members request", status, &text));
-        }
-        parse_add_members_outcome(&text)
+        self.put_group_members(group_id, &payload)
     }
 
     /// Remove members from a group by username (DELETE /groups/:id/members.json).
@@ -335,43 +354,47 @@ impl DiscourseClient {
         group_id: u64,
         usernames: &[String],
     ) -> Result<()> {
+        self.remove_group_members_with_outcome(group_id, usernames)?;
+        Ok(())
+    }
+
+    /// Keep the public bulk method's `Result<()>` while letting the CLI
+    /// distinguish a removal from an account that was already absent.
+    pub(crate) fn remove_group_members_with_outcome(
+        &self,
+        group_id: u64,
+        usernames: &[String],
+    ) -> Result<MembershipResponse> {
         if usernames.is_empty() {
-            return Ok(());
+            return Ok(MembershipResponse::default());
         }
         let path = group_remove_by_username_path(group_id, usernames);
         let response = self.send_retrying(|| self.delete_builder(&path))?;
         let status = response.status();
+        let text = response
+            .text_capped()
+            .context("reading remove-members response")?;
         if !status.is_success() {
-            let text = response
-                .text_capped()
-                .unwrap_or_else(|_| "<failed to read response body>".to_string());
             return Err(http_error("remove group members request", status, &text));
         }
-        Ok(())
+        if text.trim().is_empty() {
+            return Ok(MembershipResponse::default());
+        }
+        let reply = MembershipResponse::parse(&text)?;
+        if !reply.errors.is_empty() {
+            bail!("remove group members request: {}", reply.errors.join("; "));
+        }
+        Ok(reply)
     }
 
     /// Return the list of groups a user belongs to, by username.
     pub fn fetch_user_groups(&self, username: &str) -> Result<Vec<GroupSummary>> {
-        let response = self.get(&user_detail_path(username))?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading user response body")?;
-        if !status.is_success() {
-            return Err(http_error("user request", status, &text));
-        }
-        let value: Value = serde_json::from_str(&text).context("parsing user response json")?;
-        let groups = value
-            .get("user")
-            .and_then(|u| u.get("groups"))
-            .and_then(|g| g.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| serde_json::from_value::<GroupSummary>(v.clone()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(groups)
+        let user = self.fetch_user_detail(username)?;
+        Ok(user
+            .groups
+            .into_iter()
+            .filter_map(|group| serde_json::from_value(group).ok())
+            .collect())
     }
 
     /// Add members to a group by email (PUT /groups/:id/members.json).
@@ -387,9 +410,17 @@ impl DiscourseClient {
         if emails.is_empty() {
             return Ok(AddMembersOutcome::default());
         }
-        let path = format!("/groups/{}/members.json", group_id);
         let payload = group_add_by_email_payload(emails, notify_users);
-        let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
+        self.put_group_members(group_id, &payload)
+    }
+
+    fn put_group_members(
+        &self,
+        group_id: u64,
+        payload: &[(&str, String)],
+    ) -> Result<AddMembersOutcome> {
+        let path = group_members_path(group_id);
+        let response = self.send_retrying(|| Ok(self.put(&path)?.form(payload)))?;
         let status = response.status();
         let text = response
             .text_capped()
@@ -397,7 +428,12 @@ impl DiscourseClient {
         if !status.is_success() {
             return Err(http_error("add group members request", status, &text));
         }
-        parse_add_members_outcome(&text)
+        let reply = MembershipResponse::parse(&text)?;
+        Ok(AddMembersOutcome {
+            usernames: reply.usernames,
+            invited_emails: reply.emails,
+            errors: reply.errors,
+        })
     }
 
     fn fetch_group_detail_by_path(&self, path: &str) -> Result<Option<GroupDetail>> {
@@ -570,27 +606,6 @@ fn extract_next_groups_path(value: &Value) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .filter(|s| !s.trim().is_empty())
-}
-
-fn parse_add_members_outcome(body: &str) -> Result<AddMembersOutcome> {
-    let value: Value = serde_json::from_str(body).context("parsing add-members response json")?;
-    let strings = |key: &str| -> Vec<String> {
-        value
-            .get(key)
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    Ok(AddMembersOutcome {
-        usernames: strings("usernames"),
-        invited_emails: strings("emails"),
-        errors: strings("errors"),
-    })
 }
 
 #[cfg(test)]

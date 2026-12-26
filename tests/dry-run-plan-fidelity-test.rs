@@ -679,19 +679,18 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
         && form_keys(&body).contains("usernames"))
         || (method == "DELETE" && path.starts_with("/groups/") && path.contains("/members.json?"))
     {
-        // `user groups add|remove`: recorded as the request line the plan
-        // names, with the raw (still encoded) DELETE query and every decoded
-        // form field in wire order, so an unplanned field is a mismatch.
-        let fields = decoded_form_fields(&body)
-            .iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        // The DELETE query stays encoded. Record any unexpected body
+        // verbatim, even if a form decoder would discard it.
+        let payload = if method == "PUT" {
+            recorded_form(body)
+        } else {
+            body
+        };
         recorder
             .lock()
             .expect("recorder lock")
             .puts
-            .push((format!("{method} {path}"), fields));
+            .push((format!("{method} {path}"), payload));
         let body = if method == "PUT" {
             r#"{"success":"OK","usernames":["troublemaker"]}"#
         } else {
@@ -1306,16 +1305,8 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
     {
         ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
     } else if method == "PUT" && path.starts_with("/admin/users/") {
-        // The preview prints decoded fields in wire order. Keep malformed
-        // bodies visible, even when the form decoder would discard them.
-        let payload = if (path.ends_with("/suspend.json") || path.ends_with("/silence.json"))
-            && body.split('&').all(|field| field.contains('='))
-        {
-            decoded_form_fields(&body)
-                .iter()
-                .map(|(key, value)| format!("{key}={value}"))
-                .collect::<Vec<_>>()
-                .join(" ")
+        let payload = if path.ends_with("/suspend.json") || path.ends_with("/silence.json") {
+            recorded_form(body)
         } else {
             body
         };
@@ -1382,6 +1373,19 @@ fn decoded_form_fields(body: &str) -> Vec<(String, String)> {
         .filter_map(|kv| kv.split_once('='))
         .map(|(key, value)| (percent_decode(key), percent_decode(value)))
         .collect()
+}
+
+/// Compare decoded fields in wire order, preserving any malformed body
+/// that the form decoder would otherwise silently shorten.
+fn recorded_form(body: String) -> String {
+    if body.split('&').any(|field| !field.contains('=')) {
+        return body;
+    }
+    decoded_form_fields(&body)
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Decode one `application/x-www-form-urlencoded` component (`+` and
@@ -1496,7 +1500,7 @@ fn assert_dry_run_plan_matches_real_run_with_stdin(
     );
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
-        "dry-run must issue zero PUT requests"
+        "dry-run must issue no writes"
     );
     let planned = parse_plan(&String::from_utf8_lossy(&dry_run_output.stdout));
     assert_eq!(&planned, expected_plan, "unexpected dry-run plan");
@@ -1523,7 +1527,7 @@ fn assert_dry_run_plan_matches_real_run_with_stdin(
     assert_eq!(
         planned, actual,
         "the dry-run plan's stated changes must exactly match the real run's \
-         PUT requests against the same frozen server state"
+         writes against the same frozen server state"
     );
 }
 
@@ -3820,233 +3824,28 @@ fn change_owner_refuses_ambiguous_or_missing_targets_in_both_phases() {
     }
 }
 
-#[test]
-fn user_suspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
-    // The reason can itself contain the request delimiter, spaces and form punctuation.
-    let reason = " Spam & abuse = 100% + more, café (PUT /example) ";
-    let until = "2026-12-31T00:00:00Z";
-    let flags = ["--until", until, "--reason", reason];
-    for (flags, until, reason) in [(&flags[..], until, reason), (&[][..], "forever", "")] {
-        let recorder = Arc::new(Mutex::new(Recorder::default()));
-        let url = start_mock(Arc::clone(&recorder));
-        let dir = TempDir::new().expect("tempdir");
-        let config_path = mock_config(&dir, &url);
-
-        let mut dry_args = vec!["--dry-run", "user", "suspend", "mock", "TroubleMaker"];
-        dry_args.extend_from_slice(flags);
-        let note = if reason.is_empty() { "<none>" } else { reason };
-        let prefix = format!(
-            "[dry-run] mock: would suspend troublemaker (id:4242) until {until} (reason: {note}) (PUT "
-        );
-        assert_dry_run_plan_matches_real_run(
-            &config_path,
-            &recorder,
-            &dry_args,
-            &dry_args[1..],
-            |stdout| {
-                let request = stdout
-                    .trim_end()
-                    .strip_prefix(&prefix)
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or_else(|| panic!("unexpected suspension plan: {stdout}"));
-                let (path, fields) = request.split_once(' ').expect("PUT path and form fields");
-                BTreeMap::from([(format!("PUT {path}"), fields.to_string())])
-            },
-            &BTreeMap::from([(
-                "PUT /admin/users/4242/suspend.json".to_string(),
-                format!("suspend_until={until} reason={reason}"),
-            )]),
-        );
-        assert_eq!(
-            recorder.lock().expect("recorder lock").puts.len(),
-            1,
-            "the real `user suspend {flags:?}` run must send exactly one PUT"
-        );
-    }
-}
-
-/// Check that both phases stop at the failed account lookup.
-fn assert_unknown_user_refused(command: &str, flags: &[&str]) {
-    assert_unknown_account_refused(&[command], flags);
-}
-
-/// `assert_unknown_user_refused` for a nested command such as `groups add`.
-fn assert_unknown_account_refused(command: &[&str], flags: &[&str]) {
-    let recorder = Arc::new(Mutex::new(Recorder::default()));
-    let dir = TempDir::new().expect("tempdir");
-    let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
-
-    let mut dry_args = vec!["--dry-run", "user"];
-    dry_args.extend_from_slice(command);
-    dry_args.extend_from_slice(&["mock", "nobody"]);
-    dry_args.extend_from_slice(flags);
-    for args in [&dry_args[..], &dry_args[1..]] {
-        let output = run_dsc(args, &config_path);
-        assert!(!output.status.success(), "{args:?} must fail");
-        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("user detail request"), "{args:?}: {stderr}");
-        assert!(
-            recorder.lock().expect("recorder lock").puts.is_empty(),
-            "{args:?} must stop at the failed lookup"
-        );
-    }
-}
-
-#[test]
-fn user_suspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("suspend", &[]);
-}
-
-/// Check the human-readable description and the exact PUT independently.
-fn assert_bodyless_user_action(command: &str, flags: &[&str], description: &str, action: &str) {
-    let recorder = Arc::new(Mutex::new(Recorder::default()));
-    let url = start_mock(Arc::clone(&recorder));
-    let dir = TempDir::new().expect("tempdir");
-    let config_path = mock_config(&dir, &url);
-
-    // The typed casing differs from the server's, so the plan must name the
-    // resolved account, and the request must carry no form fields at all.
-    let mut dry_args = vec!["--dry-run", "user", command, "mock", "TroubleMaker"];
-    dry_args.extend_from_slice(flags);
-    let prefix = format!("[dry-run] mock: would {description} troublemaker (id:4242) (");
-    assert_dry_run_plan_matches_real_run(
-        &config_path,
-        &recorder,
-        &dry_args,
-        &dry_args[1..],
-        |stdout| {
-            let request = stdout
-                .trim_end()
-                .strip_prefix(&prefix)
-                .and_then(|s| s.strip_suffix(')'))
-                .unwrap_or_else(|| panic!("unexpected {dry_args:?} plan: {stdout}"));
-            BTreeMap::from([(request.to_owned(), String::new())])
-        },
-        &BTreeMap::from([(
-            format!("PUT /admin/users/4242/{action}.json"),
-            String::new(),
-        )]),
-    );
-    assert_eq!(
-        recorder.lock().expect("recorder lock").puts.len(),
-        1,
-        "{:?} must send exactly one PUT",
-        &dry_args[1..]
-    );
-}
-
-#[test]
-fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
-    assert_bodyless_user_action("unsuspend", &[], "unsuspend", "unsuspend");
-}
-
-#[test]
-fn user_unsuspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("unsuspend", &[]);
-}
-
-#[test]
-fn user_silence_previews_only_the_fields_sent_to_the_resolved_account() {
-    let until = "2026-12-31T12:00:00+01:00";
-    let reason = " Spam & abuse = 100% + café (PUT /example) ";
-    for (flags, fields) in [
-        (vec![], String::new()),
-        (vec!["--until", until], format!("silenced_till={until}")),
-        (vec!["--reason", reason], format!("reason={reason}")),
-        (
-            vec!["--until", until, "--reason", reason],
-            format!("silenced_till={until} reason={reason}"),
-        ),
-    ] {
-        let recorder = Arc::new(Mutex::new(Recorder::default()));
-        let dir = TempDir::new().unwrap();
-        let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
-        let mut args = vec!["-n", "user", "silence", "mock", "TroubleMaker"];
-        args.extend(flags);
-        assert_dry_run_plan_matches_real_run(
-            &config,
-            &recorder,
-            &args,
-            &args[1..],
-            |stdout| {
-                let request = stdout
-                    .trim_end()
-                    .strip_prefix("[dry-run] mock: would silence troublemaker (id:4242) (PUT ")
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or_else(|| panic!("unexpected silence plan: {stdout}"));
-                let (path, body) = request.split_once(' ').unwrap_or((request, ""));
-                BTreeMap::from([(format!("PUT {path}"), body.to_string())])
-            },
-            &BTreeMap::from([("PUT /admin/users/4242/silence.json".to_string(), fields)]),
-        );
-        assert_eq!(recorder.lock().unwrap().puts.len(), 1);
-    }
-}
-
-#[test]
-fn user_silence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("silence", &[]);
-}
-
-#[test]
-fn user_unsilence_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
-    assert_bodyless_user_action("unsilence", &[], "unsilence", "unsilence");
-}
-
-#[test]
-fn user_unsilence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
-    assert_unknown_user_refused("unsilence", &[]);
-}
-
-#[test]
-fn user_promote_and_demote_preview_the_exact_role_request() {
-    for (role, grant, revoke) in [
-        ("admin", "grant_admin", "revoke_admin"),
-        ("moderator", "grant_moderation", "revoke_moderation"),
-    ] {
-        let flags = ["--role", role];
-        assert_bodyless_user_action("promote", &flags, &format!("grant {role} to"), grant);
-        assert_bodyless_user_action("demote", &flags, &format!("revoke {role} from"), revoke);
-    }
-}
-
-#[test]
-fn user_promote_and_demote_refuse_unknown_accounts_in_both_modes() {
-    for role in ["admin", "moderator"] {
-        assert_unknown_user_refused("promote", &["--role", role]);
-        assert_unknown_user_refused("demote", &["--role", role]);
-    }
-}
-
-/// Run `user groups <verb>` for TroubleMaker in group 41 in both modes and
-/// compare the previewed request with the one the real run sends.
-fn assert_user_groups_request(
-    verb: &str,
-    flags: &[&str],
+/// Check the resolved account, description and single write independently.
+/// The input casing differs from the account Discourse returns.
+fn assert_user_request(
+    command: &[&str],
+    args: &[&str],
     description: &str,
     request: &str,
     body: &str,
 ) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let dir = TempDir::new().expect("tempdir");
-    let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
-
-    // The typed casing differs from the server's, so the plan and the
-    // request must both carry the resolved account's canonical username.
-    let mut dry_args = vec![
-        "--dry-run",
-        "user",
-        "groups",
-        verb,
-        "mock",
-        "TroubleMaker",
-        "41",
-    ];
-    dry_args.extend_from_slice(flags);
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let dry_args = [
+        &["--dry-run", "user"][..],
+        command,
+        &["mock", "TroubleMaker"],
+        args,
+    ]
+    .concat();
     let prefix = format!("[dry-run] mock: would {description} (");
     assert_dry_run_plan_matches_real_run(
-        &config_path,
+        &config,
         &recorder,
         &dry_args,
         &dry_args[1..],
@@ -4065,19 +3864,146 @@ fn assert_user_groups_request(
     assert_eq!(
         recorder.lock().expect("recorder lock").puts.len(),
         1,
-        "{:?} must send exactly one request",
+        "{:?} must send exactly one write",
         &dry_args[1..]
     );
+}
+
+/// Check that both phases stop at the failed account lookup.
+fn assert_unknown_user_refused(command: &[&str], args: &[&str]) {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+
+    let dry_args = [
+        &["--dry-run", "user"][..],
+        command,
+        &["mock", "nobody"],
+        args,
+    ]
+    .concat();
+    for args in [&dry_args[..], &dry_args[1..]] {
+        let output = run_dsc(args, &config_path);
+        assert!(!output.status.success(), "{args:?} must fail");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("user detail request"), "{args:?}: {stderr}");
+        assert!(
+            recorder.lock().expect("recorder lock").puts.is_empty(),
+            "{args:?} must stop at the failed lookup"
+        );
+    }
+}
+
+#[test]
+fn user_suspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // The reason can itself contain the request delimiter, spaces and form punctuation.
+    let reason = " Spam & abuse = 100% + more, café (PUT /example) ";
+    let until = "2026-12-31T00:00:00Z";
+    let flags = ["--until", until, "--reason", reason];
+    for (flags, until, reason) in [(&flags[..], until, reason), (&[][..], "forever", "")] {
+        let note = if reason.is_empty() { "<none>" } else { reason };
+        assert_user_request(
+            &["suspend"],
+            flags,
+            &format!("suspend troublemaker (id:4242) until {until} (reason: {note})"),
+            "PUT /admin/users/4242/suspend.json",
+            &format!("suspend_until={until} reason={reason}"),
+        );
+    }
+}
+
+#[test]
+fn user_suspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused(&["suspend"], &[]);
+}
+
+fn assert_bodyless_user_action(command: &str, flags: &[&str], description: &str, action: &str) {
+    assert_user_request(
+        &[command],
+        flags,
+        &format!("{description} troublemaker (id:4242)"),
+        &format!("PUT /admin/users/4242/{action}.json"),
+        "",
+    );
+}
+
+#[test]
+fn user_unsuspend_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    assert_bodyless_user_action("unsuspend", &[], "unsuspend", "unsuspend");
+}
+
+#[test]
+fn user_unsuspend_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused(&["unsuspend"], &[]);
+}
+
+#[test]
+fn user_silence_previews_only_the_fields_sent_to_the_resolved_account() {
+    let until = "2026-12-31T12:00:00+01:00";
+    let reason = " Spam & abuse = 100% + café (PUT /example) ";
+    for (flags, fields) in [
+        (vec![], String::new()),
+        (vec!["--until", until], format!("silenced_till={until}")),
+        (vec!["--reason", reason], format!("reason={reason}")),
+        (
+            vec!["--until", until, "--reason", reason],
+            format!("silenced_till={until} reason={reason}"),
+        ),
+    ] {
+        assert_user_request(
+            &["silence"],
+            &flags,
+            "silence troublemaker (id:4242)",
+            "PUT /admin/users/4242/silence.json",
+            &fields,
+        );
+    }
+}
+
+#[test]
+fn user_silence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused(&["silence"], &[]);
+}
+
+#[test]
+fn user_unsilence_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    assert_bodyless_user_action("unsilence", &[], "unsilence", "unsilence");
+}
+
+#[test]
+fn user_unsilence_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused(&["unsilence"], &[]);
+}
+
+#[test]
+fn user_promote_and_demote_preview_the_exact_role_request() {
+    for (role, grant, revoke) in [
+        ("admin", "grant_admin", "revoke_admin"),
+        ("moderator", "grant_moderation", "revoke_moderation"),
+    ] {
+        let flags = ["--role", role];
+        assert_bodyless_user_action("promote", &flags, &format!("grant {role} to"), grant);
+        assert_bodyless_user_action("demote", &flags, &format!("revoke {role} from"), revoke);
+    }
+}
+
+#[test]
+fn user_promote_and_demote_refuse_unknown_accounts_in_both_modes() {
+    for role in ["admin", "moderator"] {
+        assert_unknown_user_refused(&["promote"], &["--role", role]);
+        assert_unknown_user_refused(&["demote"], &["--role", role]);
+    }
 }
 
 #[test]
 fn user_groups_add_previews_the_exact_membership_request() {
     // Discourse reads `notify_users` on every username add, so both values
     // are previewed and sent explicitly.
-    for (flags, notify) in [(&[][..], "false"), (&["--notify"][..], "true")] {
-        assert_user_groups_request(
-            "add",
-            flags,
+    for (args, notify) in [(&["41"][..], "false"), (&["41", "--notify"][..], "true")] {
+        assert_user_request(
+            &["groups", "add"],
+            args,
             "add troublemaker (id:4242) to group 41",
             "PUT /groups/41/members.json",
             &format!("usernames=troublemaker notify_users={notify}"),
@@ -4087,9 +4013,9 @@ fn user_groups_add_previews_the_exact_membership_request() {
 
 #[test]
 fn user_groups_remove_previews_the_exact_membership_request() {
-    assert_user_groups_request(
-        "remove",
-        &[],
+    assert_user_request(
+        &["groups", "remove"],
+        &["41"],
         "remove troublemaker (id:4242) from group 41",
         "DELETE /groups/41/members.json?usernames=troublemaker",
         "",
@@ -4098,7 +4024,7 @@ fn user_groups_remove_previews_the_exact_membership_request() {
 
 #[test]
 fn user_groups_add_and_remove_refuse_unknown_accounts_in_both_modes() {
-    assert_unknown_account_refused(&["groups", "add"], &["41"]);
-    assert_unknown_account_refused(&["groups", "add"], &["41", "--notify"]);
-    assert_unknown_account_refused(&["groups", "remove"], &["41"]);
+    assert_unknown_user_refused(&["groups", "add"], &["41"]);
+    assert_unknown_user_refused(&["groups", "add"], &["41", "--notify"]);
+    assert_unknown_user_refused(&["groups", "remove"], &["41"]);
 }
