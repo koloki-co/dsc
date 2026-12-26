@@ -438,3 +438,176 @@ fn user_demote_moderator_hits_revoke_moderation() {
     assert_eq!(seen[1].method, "PUT");
     assert_eq!(seen[1].path, "/admin/users/42/revoke_moderation.json");
 }
+
+#[test]
+fn mismatched_profile_stops_the_preview_and_the_write() {
+    for command in [
+        &["user", "groups", "add", "mock", "other", "41"][..],
+        &["user", "groups", "remove", "mock", "other", "41"],
+        &["user", "groups", "list", "mock", "other"],
+        &["user", "promote", "mock", "other", "--role", "moderator"],
+    ] {
+        let (url, requests) = start_mock(vec![
+            MockResponse {
+                status: "200 OK",
+                body: USER_DETAIL_BODY,
+            },
+            MockResponse {
+                status: "200 OK",
+                body: USER_DETAIL_BODY,
+            },
+        ]);
+        let dir = TempDir::new().expect("tempdir");
+        let config = config_for(&url, &dir);
+        let preview = [&["--dry-run"][..], command].concat();
+        for args in [&preview[..], command] {
+            let output = run_dsc(args, &config);
+            assert!(!output.status.success(), "{args:?}");
+            assert!(output.stdout.is_empty(), "{args:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("different account"), "{args:?}: {error}");
+        }
+        let seen = requests.lock().expect("request log");
+        assert_eq!(seen.len(), 2);
+        for request in seen.iter() {
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.path, "/u/other.json?skip_track_visit=true");
+        }
+    }
+}
+
+#[test]
+fn user_groups_refuses_a_list_of_names_before_any_request() {
+    let (url, requests) = start_mock(vec![MockResponse {
+        status: "200 OK",
+        body: USER_DETAIL_BODY,
+    }]);
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    for verb in ["add", "remove"] {
+        let args = ["-n", "user", "groups", verb, "mock", "alice,bob", "41"];
+        for args in [&args[..], &args[1..]] {
+            let output = run_dsc(args, &config);
+            assert!(!output.status.success(), "{args:?}");
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("single non-empty username"));
+        }
+    }
+    assert!(requests.lock().expect("request log").is_empty());
+}
+
+#[test]
+fn user_groups_preview_encodes_the_canonical_username_and_shows_a_signed_id() {
+    let (url, requests) = start_mock(vec![MockResponse {
+        status: "200 OK",
+        body: r#"{"user":{"id":-2,"username":"Zoë"}}"#,
+    }]);
+    let dir = TempDir::new().expect("tempdir");
+    let output = run_dsc(
+        &["-n", "user", "groups", "remove", "mock", "zoË", "41"],
+        &config_for(&url, &dir),
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[dry-run] mock: would remove Zoë (id:-2) from group 41 (DELETE /groups/41/members.json?usernames=Zo%C3%AB)\n"
+    );
+    let seen = requests.lock().expect("request log");
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path, "/u/zo%C3%8B.json?skip_track_visit=true");
+}
+
+fn run_group_change(verb: &str, reply: &'static str) -> std::process::Output {
+    let (url, requests) = start_mock(vec![
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"user":{"id":42,"username":"Zoë"}}"#,
+        },
+        MockResponse {
+            status: "200 OK",
+            body: reply,
+        },
+    ]);
+    let dir = TempDir::new().expect("tempdir");
+    let output = run_dsc(
+        &["user", "groups", verb, "mock", "zoË", "41"],
+        &config_for(&url, &dir),
+    );
+    let seen = requests.lock().expect("request log");
+    assert_eq!(seen.len(), 2, "{output:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path, "/u/zo%C3%8B.json?skip_track_visit=true");
+    let write = &seen[1];
+    match verb {
+        "add" => {
+            assert_eq!(write.method, "PUT");
+            assert_eq!(write.path, "/groups/41/members.json");
+            assert_eq!(write.body, "usernames=Zo%C3%AB&notify_users=false");
+        }
+        "remove" => {
+            assert_eq!(write.method, "DELETE");
+            assert_eq!(write.path, "/groups/41/members.json?usernames=Zo%C3%AB");
+            assert!(
+                write.body.is_empty(),
+                "unexpected DELETE body: {:?}",
+                write.body
+            );
+        }
+        _ => unreachable!(),
+    }
+    output
+}
+
+#[test]
+fn user_groups_reports_the_change_for_the_resolved_account() {
+    for (verb, reply, expected) in [
+        (
+            "add",
+            r#"{"success":"OK","usernames":["Zoë"],"emails":[]}"#,
+            "Added Zoë to group 41",
+        ),
+        (
+            "remove",
+            r#"{"success":"OK","usernames":["Zoë"],"skipped_usernames":[]}"#,
+            "Removed Zoë from group 41",
+        ),
+        (
+            "remove",
+            r#"{"success":"OK","usernames":[],"skipped_usernames":["Zoë"]}"#,
+            "Zoë was not a member of group 41",
+        ),
+    ] {
+        let output = run_group_change(verb, reply);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+    }
+}
+
+#[test]
+fn user_groups_does_not_claim_unconfirmed_changes() {
+    for (verb, reply) in [
+        ("add", r#"{"success":"OK","usernames":["other"]}"#),
+        ("add", r#"{"success":"OK","usernames":["Zoë",42]}"#),
+        ("add", r#"{"success":false,"usernames":["Zoë"]}"#),
+        ("add", r#"{"errors":["could not add user"]}"#),
+        ("remove", r#"{"success":"OK","usernames":["other"]}"#),
+        ("remove", r#"{"failed":"FAILED","usernames":["Zoë"]}"#),
+        (
+            "remove",
+            r#"{"errors":["could not remove user"],"usernames":["Zoë"]}"#,
+        ),
+        (
+            "remove",
+            r#"{"success":"OK","usernames":["Zoë"],"skipped_usernames":["Zoë"]}"#,
+        ),
+        ("remove", r#"{"usernames":[],"skipped_usernames":[]}"#),
+        ("remove", "<html>Unexpected response</html>"),
+    ] {
+        let output = run_group_change(verb, reply);
+        assert!(!output.status.success(), "{verb} {reply}");
+        assert!(output.stdout.is_empty(), "{verb} {reply}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("group 41"), "{verb} {reply}: {error}");
+    }
+}

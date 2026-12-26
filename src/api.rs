@@ -56,7 +56,10 @@ pub use explorer::{
     ExplorerRunResult,
 };
 pub use groups::AddMembersOutcome;
-pub(crate) use groups::group_add_by_email_payload;
+pub(crate) use groups::{
+    group_add_by_email_payload, group_add_by_username_payload, group_members_path,
+    group_remove_by_username_path,
+};
 pub use invites::InviteResult;
 pub use models::*;
 pub use notifications::{Notification, NotificationFilter, NotificationPage};

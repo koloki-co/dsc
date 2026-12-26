@@ -264,6 +264,8 @@ dsc user groups add <discourse> <username> <group-id> [--notify]
 
 Adds the user to the group. With `--notify`, Discourse sends a notification to the user. Honours `--dry-run`.
 
+**On `main`, after 0.30.0:** `--dry-run` shows the resolved username, user ID and planned `PUT /groups/{id}/members.json usernames=... notify_users=true|false`. In 0.30.0 the preview only echoes the supplied username and the notify flag.
+
 ## dsc user groups remove
 
 ```text
@@ -271,6 +273,14 @@ dsc user groups remove <discourse> <username> <group-id>
 ```
 
 Removes the user from the group. Honours `--dry-run`.
+
+**On `main`, after 0.30.0:** `--dry-run` shows the resolved username, user ID and planned `DELETE /groups/{id}/members.json?usernames=...` request, with the username percent-encoded. In 0.30.0 the preview only echoes the supplied username. If Discourse reports that the account was already absent, `dsc` says so and exits successfully.
+
+### Account checks for both group changes
+
+On `main`, both modes look up one account without recording a profile visit. Unknown names, comma-separated lists and profiles that differ from the requested username beyond letter case stop the command before any write.
+
+The preview shows the request. Discourse decides whether it can change the membership when it receives the write. If the reply fails to confirm the requested account, `dsc` exits non-zero. Check `dsc user groups list <discourse> <username>` before retrying.
 
 ## Notes
 

@@ -4,7 +4,8 @@
 
 use crate::api::{
     DiscourseClient, GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, UserAction,
-    UserDetail, UserSummary, admin_user_action_path, silence_user_payload, suspend_user_payload,
+    UserDetail, UserSummary, admin_user_action_path, group_add_by_username_payload,
+    group_members_path, group_remove_by_username_path, silence_user_payload, suspend_user_payload,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -13,7 +14,7 @@ use crate::commands::common::{
 use crate::config::{Config, DiscourseConfig};
 use crate::timestamps::parse_utc;
 use crate::utils::{current_utc_iso8601, normalize_baseurl, parse_since_cutoff};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 use std::io::{self, Read};
 
@@ -223,14 +224,6 @@ pub fn user_info_admin(
     let client = DiscourseClient::new(discourse)?;
 
     let public = client.fetch_user_detail(username)?;
-    if !public.username.eq_ignore_ascii_case(username) {
-        return Err(anyhow!(
-            "username {:?} resolved to a different account ({:?}, id {}); refusing to inspect it",
-            username,
-            public.username,
-            public.id
-        ));
-    }
     let user_id = public.id;
     let admin_endpoint = format!("/admin/users/{}.json", user_id);
     let admin = client.fetch_admin_user_detail(user_id).with_context(|| {
@@ -621,6 +614,9 @@ pub fn user_groups_list(
     })
 }
 
+/// Preview or apply adding one account to a group. Both modes resolve the
+/// account first, so an unknown username fails before any write and the
+/// request carries Discourse's canonical spelling.
 pub fn user_groups_add(
     config: &Config,
     discourse_name: &str,
@@ -629,37 +625,43 @@ pub fn user_groups_add(
     notify: bool,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let usernames = std::slice::from_ref(&detail.username);
 
     if dry_run {
+        let payload = group_add_by_username_payload(usernames, notify);
         println!(
-            "[dry-run] {}: would add {} to group {} (notify={})",
-            discourse.name, username, group_id, notify
+            "[dry-run] {discourse_name}: would add {} (id:{}) to group {group_id} (PUT {} {})",
+            detail.username,
+            detail.id,
+            group_members_path(group_id),
+            render_form_fields(&payload)
         );
         return Ok(());
     }
 
-    let usernames = vec![username.to_string()];
-    let outcome = client.add_group_members_by_username(group_id, &usernames, notify)?;
-    if outcome.usernames.is_empty() {
-        println!(
-            "{} was already a member of group {} (or Discourse reported no change)",
-            username, group_id
-        );
-    } else {
-        println!("Added {} to group {}", username, group_id);
-    }
+    let outcome = client
+        .add_group_members_by_username(group_id, usernames, notify)
+        .with_context(|| format!("adding {} to group {group_id}", detail.username))?;
     if !outcome.errors.is_empty() {
-        eprintln!("Server notes:");
-        for msg in &outcome.errors {
-            eprintln!("  - {}", msg);
-        }
+        bail!(
+            "adding {} to group {group_id}: {}",
+            detail.username,
+            outcome.errors.join("; ")
+        );
     }
+    if outcome.usernames != usernames {
+        bail!(
+            "Discourse did not confirm adding {} to group {group_id}; check membership before retrying",
+            detail.username
+        );
+    }
+    println!("Added {} to group {group_id}", detail.username);
     Ok(())
 }
 
+/// Preview or apply removing one account from a group, resolving the account
+/// first as `user_groups_add` does.
 pub fn user_groups_remove(
     config: &Config,
     discourse_name: &str,
@@ -667,21 +669,32 @@ pub fn user_groups_remove(
     group_id: u64,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let usernames = std::slice::from_ref(&detail.username);
 
     if dry_run {
         println!(
-            "[dry-run] {}: would remove {} from group {}",
-            discourse.name, username, group_id
+            "[dry-run] {discourse_name}: would remove {} (id:{}) from group {group_id} (DELETE {})",
+            detail.username,
+            detail.id,
+            group_remove_by_username_path(group_id, usernames)
         );
         return Ok(());
     }
 
-    let usernames = vec![username.to_string()];
-    client.remove_group_members_by_username(group_id, &usernames)?;
-    println!("Removed {} from group {}", username, group_id);
+    let outcome = client
+        .remove_group_members_with_outcome(group_id, usernames)
+        .with_context(|| format!("removing {} from group {group_id}", detail.username))?;
+    if outcome.usernames == usernames && outcome.skipped_usernames.is_empty() {
+        println!("Removed {} from group {group_id}", detail.username);
+    } else if outcome.skipped_usernames == usernames && outcome.usernames.is_empty() {
+        println!("{} was not a member of group {group_id}", detail.username);
+    } else {
+        bail!(
+            "Discourse did not confirm removing {} from group {group_id}; check membership before retrying",
+            detail.username
+        );
+    }
     Ok(())
 }
 
