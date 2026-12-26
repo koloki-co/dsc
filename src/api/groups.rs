@@ -7,7 +7,7 @@ use super::error::http_error;
 use super::models::{
     GroupDetail, GroupDetailResponse, GroupMember, GroupMembersResponse, GroupSummary,
 };
-use super::users::user_detail_path;
+use super::users::{encode_query_value, user_detail_path};
 use anyhow::{Context, Result, anyhow};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,36 @@ pub(crate) fn group_add_by_email_payload(
         payload.push(("notify_users", "true".to_string()));
     }
     payload
+}
+
+/// Path of a group's member list, the target of username adds.
+pub(crate) fn group_members_path(group_id: u64) -> String {
+    format!("/groups/{group_id}/members.json")
+}
+
+/// Exact form body for adding members by username, shared by the preview
+/// and the request. Unlike the email form, `notify_users` is always sent.
+pub(crate) fn group_add_by_username_payload(
+    usernames: &[String],
+    notify_users: bool,
+) -> [(&'static str, String); 2] {
+    [
+        ("usernames", usernames.join(",")),
+        ("notify_users", notify_users.to_string()),
+    ]
+}
+
+/// Exact DELETE path for removing members by username, shared by the
+/// preview and the request. Each name is percent-encoded so that `&`, `#`
+/// or a space cannot end the query value early; the commas between names
+/// stay literal because Discourse splits on them.
+pub(crate) fn group_remove_by_username_path(group_id: u64, usernames: &[String]) -> String {
+    let names = usernames
+        .iter()
+        .map(|name| encode_query_value(name))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{}?usernames={names}", group_members_path(group_id))
 }
 
 impl DiscourseClient {
@@ -286,10 +316,8 @@ impl DiscourseClient {
         if usernames.is_empty() {
             return Ok(AddMembersOutcome::default());
         }
-        let path = format!("/groups/{}/members.json", group_id);
-        let joined = usernames.join(",");
-        let notify = if notify_users { "true" } else { "false" };
-        let payload = [("usernames", joined.as_str()), ("notify_users", notify)];
+        let path = group_members_path(group_id);
+        let payload = group_add_by_username_payload(usernames, notify_users);
         let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)))?;
         let status = response.status();
         let text = response
@@ -310,11 +338,7 @@ impl DiscourseClient {
         if usernames.is_empty() {
             return Ok(());
         }
-        let path = format!(
-            "/groups/{}/members.json?usernames={}",
-            group_id,
-            usernames.join(",")
-        );
+        let path = group_remove_by_username_path(group_id, usernames);
         let response = self.send_retrying(|| self.delete_builder(&path))?;
         let status = response.status();
         if !status.is_success() {
@@ -572,6 +596,28 @@ fn parse_add_members_outcome(body: &str) -> Result<AddMembersOutcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_remove_path_keeps_each_username_inside_the_query_value() {
+        let names = ["jane".to_string(), "a&usernames=b#c d".to_string()];
+        assert_eq!(
+            group_remove_by_username_path(41, &names),
+            "/groups/41/members.json?usernames=jane,a%26usernames%3Db%23c%20d"
+        );
+    }
+
+    #[test]
+    fn group_add_by_username_sends_notify_users_either_way() {
+        let names = ["jane".to_string()];
+        assert_eq!(
+            group_add_by_username_payload(&names, false),
+            [
+                ("usernames", "jane".to_string()),
+                ("notify_users", "false".to_string())
+            ]
+        );
+        assert_eq!(group_add_by_username_payload(&names, true)[1].1, "true");
+    }
 
     #[test]
     fn group_detail_deserializes_notification_defaults() {

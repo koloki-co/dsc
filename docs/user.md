@@ -264,6 +264,8 @@ dsc user groups add <discourse> <username> <group-id> [--notify]
 
 Adds the user to the group. With `--notify`, Discourse sends a notification to the user. Honours `--dry-run`.
 
+**On `main`, after 0.30.0:** both modes look up the account without recording a profile visit and fail if the username is unknown. `--dry-run` shows the resolved username, user ID and planned request, `PUT /groups/{id}/members.json usernames=... notify_users=true|false`. In 0.30.0 the preview only echoes the supplied username and the notify flag.
+
 ## dsc user groups remove
 
 ```text
@@ -271,6 +273,8 @@ dsc user groups remove <discourse> <username> <group-id>
 ```
 
 Removes the user from the group. Honours `--dry-run`.
+
+**On `main`, after 0.30.0:** both modes look up the account without recording a profile visit and fail if the username is unknown. `--dry-run` shows the resolved username, user ID and planned `DELETE /groups/{id}/members.json?usernames=...` request, with the username percent-encoded. In 0.30.0 the preview only echoes the supplied username.
 
 ## Notes
 

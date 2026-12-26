@@ -4,7 +4,8 @@
 
 use crate::api::{
     DiscourseClient, GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, UserAction,
-    UserDetail, UserSummary, admin_user_action_path, silence_user_payload, suspend_user_payload,
+    UserDetail, UserSummary, admin_user_action_path, group_add_by_username_payload,
+    group_members_path, group_remove_by_username_path, silence_user_payload, suspend_user_payload,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -621,6 +622,9 @@ pub fn user_groups_list(
     })
 }
 
+/// Preview or apply adding one account to a group. Both modes resolve the
+/// account first, so an unknown username fails before any write and the
+/// request carries Discourse's canonical spelling.
 pub fn user_groups_add(
     config: &Config,
     discourse_name: &str,
@@ -629,27 +633,29 @@ pub fn user_groups_add(
     notify: bool,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let usernames = vec![detail.username.clone()];
 
     if dry_run {
+        let payload = group_add_by_username_payload(&usernames, notify);
         println!(
-            "[dry-run] {}: would add {} to group {} (notify={})",
-            discourse.name, username, group_id, notify
+            "[dry-run] {discourse_name}: would add {} (id:{}) to group {group_id} (PUT {} {})",
+            detail.username,
+            detail.id,
+            group_members_path(group_id),
+            render_form_fields(&payload)
         );
         return Ok(());
     }
 
-    let usernames = vec![username.to_string()];
     let outcome = client.add_group_members_by_username(group_id, &usernames, notify)?;
     if outcome.usernames.is_empty() {
         println!(
             "{} was already a member of group {} (or Discourse reported no change)",
-            username, group_id
+            detail.username, group_id
         );
     } else {
-        println!("Added {} to group {}", username, group_id);
+        println!("Added {} to group {}", detail.username, group_id);
     }
     if !outcome.errors.is_empty() {
         eprintln!("Server notes:");
@@ -660,6 +666,8 @@ pub fn user_groups_add(
     Ok(())
 }
 
+/// Preview or apply removing one account from a group, resolving the account
+/// first as `user_groups_add` does.
 pub fn user_groups_remove(
     config: &Config,
     discourse_name: &str,
@@ -667,21 +675,21 @@ pub fn user_groups_remove(
     group_id: u64,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let usernames = vec![detail.username.clone()];
 
     if dry_run {
         println!(
-            "[dry-run] {}: would remove {} from group {}",
-            discourse.name, username, group_id
+            "[dry-run] {discourse_name}: would remove {} (id:{}) from group {group_id} (DELETE {})",
+            detail.username,
+            detail.id,
+            group_remove_by_username_path(group_id, &usernames)
         );
         return Ok(());
     }
 
-    let usernames = vec![username.to_string()];
     client.remove_group_members_by_username(group_id, &usernames)?;
-    println!("Removed {} from group {}", username, group_id);
+    println!("Removed {} from group {}", detail.username, group_id);
     Ok(())
 }
 
