@@ -597,6 +597,30 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "HTTP/1.1 200 OK",
             serde_json::json!({ "permalink": { "id": id, "url": sent_url } }).to_string(),
         )
+    } else if method == "DELETE"
+        && let Some(id) = path
+            .strip_prefix("/admin/permalinks/")
+            .and_then(|rest| rest.strip_suffix(".json"))
+    {
+        // `permalink delete`: recorded as the request line the plan names,
+        // valued with the frozen path of that ID (or `<unknown>`), so a
+        // delete of the wrong ID cannot match the planned entry. A body,
+        // which the endpoint does not take, is recorded in place of the path.
+        let value = if body.is_empty() {
+            id.parse::<u64>()
+                .ok()
+                .and_then(server_permalink)
+                .and_then(|row| row["url"].as_str().map(str::to_string))
+                .unwrap_or_else(|| "<unknown>".to_string())
+        } else {
+            format!("unexpected body: {body}")
+        };
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("DELETE {path}"), value));
+        ("HTTP/1.1 204 No Content", String::new())
     } else if method == "GET" && path == "/admin/customize/emojis.json" {
         let recorder = recorder.lock().expect("recorder lock");
         let remaining: Vec<serde_json::Value> = SERVER_EMOJI_NAMES
@@ -3319,6 +3343,111 @@ fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
     assert!(
         recorder.lock().expect("recorder lock").puts.is_empty(),
         "no-ops and conflicts must send no mutating request"
+    );
+}
+
+/// Parse `dsc permalink delete`'s `[dry-run] <forum>: would delete permalink
+/// id:<id> <path> -> <target> (DELETE <request path>)` line into
+/// `DELETE <request path> -> <path>`, matching how the mock records each real
+/// `DELETE /admin/permalinks/:id.json`.
+fn parse_permalink_delete_planned_changes(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .filter_map(|line| line.split_once(": would delete permalink id:"))
+        .filter_map(|(_, rest)| {
+            let (_, rest) = rest.split_once(' ')?;
+            let (url, _) = rest.split_once(" -> ")?;
+            let (_, request) = rest
+                .trim_end()
+                .strip_suffix(')')?
+                .rsplit_once(" (DELETE ")?;
+            Some((format!("DELETE {request}"), url.to_string()))
+        })
+        .collect()
+}
+
+/// The `<path> -> <target>` description a `permalink delete` plan or report
+/// line gives for the permalink it names.
+fn permalink_delete_description<'a>(stdout: &'a str, verb: &str) -> Option<&'a str> {
+    stdout.lines().find_map(|line| {
+        let (_, rest) = line.split_once(&format!("{verb} permalink id:"))?;
+        let (_, rest) = rest.split_once(' ')?;
+        Some(rest.split(" (DELETE ").next().unwrap_or(rest).trim_end())
+    })
+}
+
+#[test]
+fn permalink_delete_dry_run_plan_matches_the_real_run_against_the_same_frozen_state() {
+    // Permalink 11 redirects to a topic and 12 to an external URL. Each plan
+    // must name the frozen path and the request a real run then sends, and
+    // the real run's report must describe the same redirect the plan named.
+    for (id, request, path) in [
+        ("11", "DELETE /admin/permalinks/11.json", "t/kept/35"),
+        ("12", "DELETE /admin/permalinks/12.json", "t/old-topic/34"),
+    ] {
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        let url = start_mock(Arc::clone(&recorder));
+        let dir = TempDir::new().expect("tempdir");
+        let config_path = mock_config(&dir, &url);
+        let [dry_args, real_args] = permalink_invocations(&["delete", "mock", id]);
+
+        let planned = run_dsc(&dry_args, &config_path);
+        let planned_stdout = String::from_utf8_lossy(&planned.stdout).into_owned();
+        assert_dry_run_plan_matches_real_run(
+            &config_path,
+            &recorder,
+            &dry_args,
+            &real_args,
+            parse_permalink_delete_planned_changes,
+            &BTreeMap::from([(request.to_string(), path.to_string())]),
+        );
+        assert_eq!(
+            recorder.lock().expect("recorder lock").puts.len(),
+            1,
+            "the real `permalink delete {id}` run must send exactly one DELETE"
+        );
+
+        let reported = run_dsc(&real_args, &config_path);
+        assert!(
+            reported.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reported.stderr)
+        );
+        let reported_stdout = String::from_utf8_lossy(&reported.stdout);
+        let plan_description = permalink_delete_description(&planned_stdout, "would delete");
+        assert!(plan_description.is_some(), "no plan line: {planned_stdout}");
+        assert_eq!(
+            plan_description,
+            permalink_delete_description(&reported_stdout, "Deleted"),
+            "the real run must report the redirect the plan named"
+        );
+    }
+}
+
+#[test]
+fn permalink_delete_of_an_unknown_id_is_refused_identically_by_plan_and_real_run() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let url = start_mock(Arc::clone(&recorder));
+    let dir = TempDir::new().expect("tempdir");
+    let config_path = mock_config(&dir, &url);
+
+    for full in permalink_invocations(&["delete", "mock", "99"]) {
+        let output = run_dsc(&full, &config_path);
+        assert!(!output.status.success(), "{full:?} must refuse");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("permalink not found: 99"),
+            "{full:?}: {stderr}"
+        );
+        assert!(
+            parse_permalink_delete_planned_changes(&String::from_utf8_lossy(&output.stdout))
+                .is_empty(),
+            "{full:?} must not plan a request"
+        );
+    }
+    assert!(
+        recorder.lock().expect("recorder lock").puts.is_empty(),
+        "an unknown permalink must send no DELETE"
     );
 }
 
