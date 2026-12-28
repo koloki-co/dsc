@@ -5,6 +5,30 @@ All notable changes to `dsc` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Releases are grouped from conventional-commit messages by [git-cliff](https://git-cliff.org).
 
+## [0.30.1] - 2026-12-28
+
+### Bug fixes
+
+- **release**: Restore the missing 0.30.0 notes and reject stale release PRs (R122) ([87f2852](https://github.com/koloki-co/dsc/commit/87f285266d922a627990e4048c97912967af2213))
+
+- **permalink**: Reject mismatched IDs before updating or deleting (R121) ([8754f70](https://github.com/koloki-co/dsc/commit/8754f70f18a888ab0a2221845509a6b3a57331f0))
+
+- **user**: Verify the account and report skipped group removals (R120) ([4a8872d](https://github.com/koloki-co/dsc/commit/4a8872df01706e3058e3b7c600075ff89ac40dce))
+
+- **user**: Resolve the account and preview the exact request for groups add and remove (R73) ([6f3fa46](https://github.com/koloki-co/dsc/commit/6f3fa46c1068f98e2dc335d64d498130c6b973dd))
+
+- **user**: Preview role revocations and report pending admin grants ([2739fec](https://github.com/koloki-co/dsc/commit/2739fec4d37018451360233c589b3057f4f9ded0))
+
+- **user**: Preview the resolved promote request (R73) ([1e35a0e](https://github.com/koloki-co/dsc/commit/1e35a0e3c2a230dc6d7c64499489dccc29169489))
+
+- **user**: Preserve the profile visit flag and share moderation lookups ([cdc9c8b](https://github.com/koloki-co/dsc/commit/cdc9c8b682acd90b2f9a721536905d4dd3505a3f))
+
+- **user**: Preview the resolved unsilence request (R73) ([a1e0d58](https://github.com/koloki-co/dsc/commit/a1e0d580ec6ca5b62e8d2cfe85012cedc004445d))
+
+### Tests
+
+- **permalink**: Check the delete preview against the real request (R73) ([d5e352b](https://github.com/koloki-co/dsc/commit/d5e352bed1b73e6959c6f2e7fe95e078e99946bf))
+
 ## [0.30.0] - 2026-12-23
 
 ### Bug fixes
