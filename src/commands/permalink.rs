@@ -7,8 +7,8 @@
 //! paths such as a deleted topic's `t/<slug>/<id>`.
 
 use crate::api::{
-    DiscourseClient, PERMALINK_LIST_LIMIT, Permalink, PermalinkTarget, normalize_permalink_url,
-    permalink_payload,
+    DiscourseClient, PERMALINK_LIST_LIMIT, PERMALINKS_PATH, Permalink, PermalinkTarget,
+    normalize_permalink_url, permalink_path, permalink_payload,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -118,7 +118,7 @@ pub fn permalink_create(
 
     if dry_run {
         println!(
-            "[dry-run] {}: would create permalink {url} -> {target} (POST /admin/permalinks.json {})",
+            "[dry-run] {}: would create permalink {url} -> {target} (POST {PERMALINKS_PATH} {})",
             discourse.name,
             render_form_fields(&permalink_payload(&url, &target))
         );
@@ -210,17 +210,16 @@ pub fn permalink_update(
             changes.push(format!("target {} -> {target}", describe_target(&current)));
         }
         println!(
-            "[dry-run] {}: would update permalink id:{}: {} (PUT /admin/permalinks/{}.json {})",
+            "[dry-run] {}: would update permalink id:{permalink_id}: {} (PUT {} {})",
             discourse.name,
-            current.id,
             changes.join("; "),
-            current.id,
+            permalink_path(permalink_id),
             render_form_fields(&permalink_payload(&url, &target))
         );
         return Ok(());
     }
 
-    let updated = client.update_permalink(current.id, &url, &target)?;
+    let updated = client.update_permalink(permalink_id, &url, &target)?;
     emit_action(options.format, PermalinkAction::Updated, &updated)
 }
 
@@ -240,17 +239,16 @@ pub fn permalink_delete(
 
     if dry_run {
         println!(
-            "[dry-run] {}: would delete permalink id:{} {} -> {} (DELETE /admin/permalinks/{}.json)",
+            "[dry-run] {}: would delete permalink id:{permalink_id} {} -> {} (DELETE {})",
             discourse.name,
-            current.id,
             current.url,
             describe_target(&current),
-            current.id
+            permalink_path(permalink_id)
         );
         return Ok(());
     }
 
-    client.delete_permalink(current.id)?;
+    client.delete_permalink(permalink_id)?;
     emit_action(format, PermalinkAction::Deleted, &current)
 }
 

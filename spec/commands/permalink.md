@@ -32,6 +32,8 @@ dsc permalink delete <discourse> <permalink_id> [--format text|json|yaml]
 - `update` - reads the current row, fills the omitted part (URL or target) from it, reports `unchanged` when nothing differs, refuses a new URL that another permalink already uses, then PUTs the full record.
 - `delete` - reads the row (so the plan and output name what is removed), then DELETEs.
 
+`show`, `update` and `delete` require the ID in the GET response to match the requested ID (R121). A mismatch stops the command before any plan, result or write. The PUT response must also identify the requested permalink. A different ID there leaves the update unconfirmed, so check the permalink before retrying.
+
 Validation before any request: the path is trimmed and one leading `/` is dropped; empty paths and absolute URLs (`scheme://`) are refused; `--to-external-url` must be an absolute HTTP(S) URL or a path starting with a single `/`; IDs for topic, post, category, permalink are positive; `--to-user` is signed (built-in users have negative IDs) but non-zero; `--to-tag` has no surrounding whitespace.
 
 `create`, `update`, and `delete` honour `--dry-run`: they make the same read-only GETs as a real run and print `[dry-run] <forum>: would ...` with the exact method, path, and form fields, or the `nothing to do` / refusal outcome. They never send POST, PUT, or DELETE.
@@ -95,7 +97,8 @@ On koloki-demo (Discourse 2026.12.0-latest) on 2026-12-08, with disposable `dsc-
 
 ## Tests
 
-- `tests/permalink-test.rs` - mock Discourse: list filter encoding and formats, show 404, create dry-run plan compared field by field with the real POST body, idempotent `unchanged`, conflict refusal (including a substring-only match that must not count), offline validation with zero requests, the missing-tag refusal, update fill-in, dry-run plans that name only what changes, no-op and URL clash, and delete read-then-DELETE.
+- `tests/dry-run-plan-fidelity-test.rs` compares the `create`, `update` and `delete` previews with recorded requests. For deletion it checks the ID, path and destination in both the preview and the result, and exactly one DELETE with an empty body.
+- `tests/permalink-test.rs` covers filter encoding, formats, 404s, input validation, missing tags, exact path matching, no-ops, conflicts, omitted update fields and the lookup before deletion. A mismatched lookup stops `show`, `update` and `delete` after the GET. A mismatched PUT response fails without a success report or a second write.
 - `tests/dry-run-mutation-test.rs` - `permalink create|update|delete` in `CASES` (zero mutating requests under `-n`, plan printed); `list`/`show` in `NO_SERVER_MUTATION_LEAVES`.
 - `src/cli.rs` - target exclusivity, required target/change, positive IDs, negative `--to-user`, and the dry-run allow list.
 

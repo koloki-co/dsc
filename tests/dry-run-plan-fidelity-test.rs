@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
@@ -597,6 +598,13 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "HTTP/1.1 200 OK",
             serde_json::json!({ "permalink": { "id": id, "url": sent_url } }).to_string(),
         )
+    } else if method == "DELETE" && path.starts_with("/admin/permalinks/") {
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("DELETE {path}"), body));
+        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
     } else if method == "GET" && path == "/admin/customize/emojis.json" {
         let recorder = recorder.lock().expect("recorder lock");
         let remaining: Vec<serde_json::Value> = SERVER_EMOJI_NAMES
@@ -1447,13 +1455,9 @@ fn write_file(dir: &TempDir, name: &str, content: &str) -> PathBuf {
     path
 }
 
-/// Run a declarative-push command twice against the same frozen mock state -
-/// once under `--dry-run`, once for real - and assert the dry-run plan's
-/// parsed `(name, value)` pairs exactly match the real run's PUT requests.
-/// This is R73's core check, factored out once a second declarative-push
-/// family (`theme setting push`, alongside `setting push`) needed the same
-/// shape; each family keeps its own frozen fixtures and plan-line parser,
-/// since those differ, but the two-phase run/compare logic does not.
+/// Compare the printed plan and recorded writes against the same frozen
+/// state. Return the real run's output so callers can check its report
+/// without repeating the mutation.
 fn assert_dry_run_plan_matches_real_run(
     config_path: &Path,
     recorder: &Mutex<Recorder>,
@@ -1461,7 +1465,7 @@ fn assert_dry_run_plan_matches_real_run(
     real_args: &[&str],
     parse_plan: impl Fn(&str) -> BTreeMap<String, String>,
     expected_plan: &BTreeMap<String, String>,
-) {
+) -> Output {
     assert_dry_run_plan_matches_real_run_with_stdin(
         config_path,
         recorder,
@@ -1470,7 +1474,7 @@ fn assert_dry_run_plan_matches_real_run(
         None,
         parse_plan,
         expected_plan,
-    );
+    )
 }
 
 /// `assert_dry_run_plan_matches_real_run`, feeding the same `stdin` to both
@@ -1484,7 +1488,7 @@ fn assert_dry_run_plan_matches_real_run_with_stdin(
     stdin: Option<&str>,
     parse_plan: impl Fn(&str) -> BTreeMap<String, String>,
     expected_plan: &BTreeMap<String, String>,
-) {
+) -> Output {
     let run = |args: &[&str]| match stdin {
         Some(input) => run_dsc_with_stdin(args, config_path, input),
         None => run_dsc(args, config_path),
@@ -1529,6 +1533,59 @@ fn assert_dry_run_plan_matches_real_run_with_stdin(
         "the dry-run plan's stated changes must exactly match the real run's \
          writes against the same frozen server state"
     );
+    real_output
+}
+
+/// Check the full description and the one request printed in parentheses.
+/// Descriptions can contain parentheses, including text that looks like a request.
+fn assert_single_request(args: &[&str], description: &str, request: &str, body: &str) -> Output {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let dry_args = [&["--dry-run"][..], args].concat();
+    let prefix = format!("[dry-run] mock: would {description} (");
+    let output = assert_dry_run_plan_matches_real_run(
+        &config,
+        &recorder,
+        &dry_args,
+        args,
+        |stdout| {
+            let planned = stdout
+                .trim_end()
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("unexpected {dry_args:?} plan: {stdout}"));
+            let (method, rest) = planned.split_once(' ').expect("method and path");
+            let (path, fields) = rest.split_once(' ').unwrap_or((rest, ""));
+            BTreeMap::from([(format!("{method} {path}"), fields.to_string())])
+        },
+        &BTreeMap::from([(request.to_string(), body.to_string())]),
+    );
+    assert_eq!(
+        recorder.lock().expect("recorder lock").puts.len(),
+        1,
+        "{args:?} must send exactly one write"
+    );
+    output
+}
+
+/// Both phases must stop at the failed lookup, without a plan or a write.
+fn assert_lookup_refused(args: &[&str], reason: &str) {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().expect("tempdir");
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let dry_args = [&["--dry-run"][..], args].concat();
+    for command in [&dry_args[..], args] {
+        let output = run_dsc(command, &config);
+        assert!(!output.status.success(), "{command:?} must fail");
+        assert!(output.stdout.is_empty(), "{command:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(reason), "{command:?}: {stderr}");
+        assert!(
+            recorder.lock().expect("recorder lock").puts.is_empty(),
+            "{command:?} must stop at the failed lookup"
+        );
+    }
 }
 
 /// Parse `dsc setting push`'s plan output for its `~ name: "from" → "to"`
@@ -3322,6 +3379,39 @@ fn permalink_no_ops_and_conflicts_plan_and_send_nothing() {
     );
 }
 
+#[test]
+fn permalink_delete_previews_and_reports_the_requested_redirect() {
+    for (id, redirect) in [
+        ("11", "t/kept/35 -> topic:80 (Kept topic)"),
+        (
+            "12",
+            "t/old-topic/34 -> external_url:https://example.test/blog/old-topic/",
+        ),
+    ] {
+        let permalink = format!("permalink id:{id} {redirect}");
+        let output = assert_single_request(
+            &["permalink", "delete", "mock", id],
+            &format!("delete {permalink}"),
+            &format!("DELETE /admin/permalinks/{id}.json"),
+            "",
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            format!("Deleted {permalink}")
+        );
+    }
+}
+
+#[test]
+fn permalink_delete_and_update_refuse_unknown_ids_in_both_modes() {
+    for args in [
+        &["permalink", "delete", "mock", "99"][..],
+        &["permalink", "update", "mock", "99", "--to-category", "4"],
+    ] {
+        assert_lookup_refused(args, "permalink not found: 99");
+    }
+}
+
 /// Parse `dsc upcoming-change enable|disable`'s `[dry-run] <forum>: would
 /// <enable|disable> <setting> (value:<v> -> <t>, enabled_for:<scope>) via PUT
 /// <path> <k=v> <k=v>` line into `PUT <path> -> <k=v&k=v, in printed order>`,
@@ -3824,7 +3914,6 @@ fn change_owner_refuses_ambiguous_or_missing_targets_in_both_phases() {
     }
 }
 
-/// Check the resolved account, description and single write independently.
 /// The input casing differs from the account Discourse returns.
 fn assert_user_request(
     command: &[&str],
@@ -3833,66 +3922,13 @@ fn assert_user_request(
     request: &str,
     body: &str,
 ) {
-    let recorder = Arc::new(Mutex::new(Recorder::default()));
-    let dir = TempDir::new().expect("tempdir");
-    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
-    let dry_args = [
-        &["--dry-run", "user"][..],
-        command,
-        &["mock", "TroubleMaker"],
-        args,
-    ]
-    .concat();
-    let prefix = format!("[dry-run] mock: would {description} (");
-    assert_dry_run_plan_matches_real_run(
-        &config,
-        &recorder,
-        &dry_args,
-        &dry_args[1..],
-        |stdout| {
-            let planned = stdout
-                .trim_end()
-                .strip_prefix(&prefix)
-                .and_then(|s| s.strip_suffix(')'))
-                .unwrap_or_else(|| panic!("unexpected {dry_args:?} plan: {stdout}"));
-            let (method, rest) = planned.split_once(' ').expect("method and path");
-            let (path, fields) = rest.split_once(' ').unwrap_or((rest, ""));
-            BTreeMap::from([(format!("{method} {path}"), fields.to_string())])
-        },
-        &BTreeMap::from([(request.to_string(), body.to_string())]),
-    );
-    assert_eq!(
-        recorder.lock().expect("recorder lock").puts.len(),
-        1,
-        "{:?} must send exactly one write",
-        &dry_args[1..]
-    );
+    let args = [&["user"][..], command, &["mock", "TroubleMaker"], args].concat();
+    assert_single_request(&args, description, request, body);
 }
 
-/// Check that both phases stop at the failed account lookup.
 fn assert_unknown_user_refused(command: &[&str], args: &[&str]) {
-    let recorder = Arc::new(Mutex::new(Recorder::default()));
-    let dir = TempDir::new().expect("tempdir");
-    let config_path = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
-
-    let dry_args = [
-        &["--dry-run", "user"][..],
-        command,
-        &["mock", "nobody"],
-        args,
-    ]
-    .concat();
-    for args in [&dry_args[..], &dry_args[1..]] {
-        let output = run_dsc(args, &config_path);
-        assert!(!output.status.success(), "{args:?} must fail");
-        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("user detail request"), "{args:?}: {stderr}");
-        assert!(
-            recorder.lock().expect("recorder lock").puts.is_empty(),
-            "{args:?} must stop at the failed lookup"
-        );
-    }
+    let args = [&["user"][..], command, &["mock", "nobody"], args].concat();
+    assert_lookup_refused(&args, "user detail request");
 }
 
 #[test]

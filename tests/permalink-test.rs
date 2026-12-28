@@ -24,6 +24,13 @@ const LIST: &str = r#"[
 type Log = Arc<Mutex<Vec<String>>>;
 
 fn respond(method: &str, path: &str) -> (u16, String) {
+    let rows = || serde_json::from_str::<Vec<serde_json::Value>>(LIST).expect("permalink fixture");
+    let row = |id: u64| {
+        rows()
+            .into_iter()
+            .find(|row| row["id"] == id)
+            .expect("known permalink")
+    };
     let route = path.split('?').next().unwrap_or(path);
     match (method, route) {
         ("GET", "/admin/permalinks.json") => {
@@ -31,8 +38,7 @@ fn respond(method: &str, path: &str) -> (u16, String) {
                 .split_once("filter=")
                 .map(|(_, f)| f.replace("%2F", "/"))
                 .unwrap_or_default();
-            let rows: Vec<serde_json::Value> = serde_json::from_str::<Vec<serde_json::Value>>(LIST)
-                .unwrap()
+            let rows: Vec<_> = rows()
                 .into_iter()
                 .filter(|row| {
                     let url = row["url"].as_str().unwrap_or_default();
@@ -42,10 +48,12 @@ fn respond(method: &str, path: &str) -> (u16, String) {
                 .collect();
             (200, serde_json::to_string(&rows).unwrap())
         }
-        ("GET", "/admin/permalinks/12.json") => {
-            let row = serde_json::from_str::<Vec<serde_json::Value>>(LIST).unwrap()[0].clone();
-            (200, serde_json::json!({ "permalink": row }).to_string())
+        // The lookup for 98 deliberately returns 12. The update for 11
+        // below also returns 12, but only after a correct lookup.
+        ("GET", "/admin/permalinks/12.json" | "/admin/permalinks/98.json") => {
+            (200, serde_json::json!({ "permalink": row(12) }).to_string())
         }
+        ("GET", "/admin/permalinks/11.json") => (200, row(11).to_string()),
         ("GET", "/admin/permalinks/99.json") => (404, r#"{"errors":["not found"]}"#.to_string()),
         ("GET", "/tags.json") => (
             200,
@@ -55,7 +63,7 @@ fn respond(method: &str, path: &str) -> (u16, String) {
             200,
             r#"{"permalink":{"id":13,"url":"t/retired/9","external_url":"https://example.test/new/","topic_id":null,"tag_id":null,"user_id":null}}"#.to_string(),
         ),
-        ("PUT", "/admin/permalinks/12.json") => (
+        ("PUT", "/admin/permalinks/11.json" | "/admin/permalinks/12.json") => (
             200,
             r#"{"permalink":{"id":12,"url":"t/old-topic/34","category_id":4,"category_name":"News","external_url":null,"tag_id":null,"user_id":null}}"#.to_string(),
         ),
@@ -183,6 +191,51 @@ fn show_reports_missing_permalinks() {
     let (_, stderr, ok) = run(&["permalink", "show", "mock", "99"], &config);
     assert!(!ok);
     assert!(stderr.contains("permalink not found: 99"), "{stderr}");
+}
+
+#[test]
+fn mismatched_lookup_stops_before_displaying_planning_or_writing() {
+    let (_dir, config, log) = setup();
+    let cases: &[&[&str]] = &[
+        &["permalink", "show", "mock", "98", "-f", "json"],
+        &["-n", "permalink", "delete", "mock", "98"],
+        &["permalink", "delete", "mock", "98"],
+        &["-n", "permalink", "update", "mock", "98", "--to-topic", "4"],
+        &["permalink", "update", "mock", "98", "--to-topic", "4"],
+    ];
+    for args in cases {
+        let (stdout, stderr, ok) = run(args, &config);
+        assert!(!ok && stdout.is_empty(), "{args:?}: {stdout}");
+        assert!(
+            stderr.contains("requested permalink 98, got 12"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(
+        requests(&log),
+        vec!["GET /admin/permalinks/98.json\n"; cases.len()]
+    );
+}
+
+#[test]
+fn update_does_not_report_success_for_another_permalink() {
+    let (_dir, config, log) = setup();
+    let (stdout, stderr, ok) = run(
+        &["permalink", "update", "mock", "11", "--to-category", "4"],
+        &config,
+    );
+    assert!(!ok && stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.contains("requested permalink 11, got 12"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("check its state before retrying"),
+        "{stderr}"
+    );
+    let writes = mutating(&log);
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert!(writes[0].starts_with("PUT /admin/permalinks/11.json\n"));
 }
 
 #[test]
