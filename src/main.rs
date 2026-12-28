@@ -75,6 +75,7 @@ fn run_update(config: &dsc::config::Config, args: UpdateArgs, check: bool) -> Re
         post_changelog,
         yes,
         force,
+        prune_base_images,
         skip_recent,
         branch,
         format,
@@ -93,47 +94,22 @@ fn run_update(config: &dsc::config::Config, args: UpdateArgs, check: bool) -> Re
     if name != "all" && parallel.is_some() {
         return Err(anyhow!("--parallel only applies to 'dsc update all'"));
     }
-    if check {
-        return commands::update::update_check(
-            config,
-            &name,
-            &commands::update::CheckOptions {
-                parallel,
-                post_changelog,
-                yes,
-                force,
-                skip_recent,
-                branch: branch.as_deref(),
-                format: format.unwrap_or(ListFormat::Text),
-            },
-        );
-    }
-    if format.is_some() {
+    if !check && format.is_some() {
         return Err(anyhow!(
             "--format only applies to 'dsc update check' or --dry-run"
         ));
     }
-    if name == "all" {
-        commands::update::update_all(
-            config,
-            parallel,
-            post_changelog,
-            yes,
-            force,
-            skip_recent,
-            branch.as_deref(),
-        )
-    } else {
-        commands::update::update_one(
-            config,
-            &name,
-            post_changelog,
-            yes,
-            force,
-            skip_recent,
-            branch.as_deref(),
-        )
-    }
+    let options = commands::update::UpdateOptions {
+        parallel,
+        post_changelog,
+        yes,
+        force,
+        prune_base_images,
+        skip_recent,
+        branch,
+        format: format.unwrap_or(ListFormat::Text),
+    };
+    options.run(config, &name, check)
 }
 
 /// Dispatch a palette subcommand. Shared by the top-level `dsc palette`

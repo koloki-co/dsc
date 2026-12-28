@@ -23,7 +23,6 @@ The [Meta announcement](https://meta.discourse.org/t/dsc-a-comprehensive-admin-c
 
 ### Fleet operations and administration
 
-- [ ] **R116 - Disk headroom for new base images.** The 5 GiB minimum ignores the roughly 3.5 GB base image that a rebuild may download. Add an allowance when the target image is missing. After a verified update, report unused `discourse/base` images and offer to remove them explicitly. Extends R42's disk recovery. [Measurements and requirements](commands/update-check.md#base-image-headroom-r116).
 - [ ] **R54 - Agent-facing mutation controls.** Coordinate per-host throttling after a 429, require fresh preconditions and verification for high-impact writes, and bound and redact diagnostics. If a job runner is added, allowlist command families. Arbitrary shell/API execution, dynamic tool discovery and an MCP transport are outside scope.
 - [ ] **R12 - Deterministic Chat archival and SAR inclusion.** Discover what the admin API can retrieve from public and private channels, DMs and deleted or expired history. Export bounded records with thread, edit and upload references and explicit completeness warnings before adding opt-in SAR coverage. [Chat archival](commands/chat-archival.md).
 - [ ] **R78 - Email branding and previews.** Verify the supported HTML/CSS endpoints before implementing `email-style show|pull|diff|push|reset`, rollback and rendered previews. Site settings already cover basic colours. [Email style](commands/email-style.md).
@@ -91,6 +90,8 @@ These need operator demand and do not block 1.0.
 - [ ] **R27 - Discourse User API authentication.** R36's [isolated live runner](live-compatibility-tests.md) is available. Require a CLI workflow needing user identity before adding device-code login, logout and per-forum profiles. Preserve Admin API authentication without silent fallback. [User API authentication](commands/user-api-authentication.md).
 
 ## Completed
+
+- [x] **R116 - Disk headroom for new base images (unreleased).** `update check`, `--dry-run` and live recovery require 5 GiB above the configured minimum when a rebuild may download an image. Verified updates list unused `discourse/base` images. Only `--prune-base-images` authorises removal after fresh checks. [Measurements and safeguards](commands/update-check.md#base-image-headroom-r116) · [Offline tests](../tests/update-check-test.rs).
 
 - [x] **R122 - Reject stale release notes.** `s/version++` generated the 0.30.0 notes before six more PRs landed. The tag included those PRs but the notes omitted eight commits. The corrected section comes from `v0.29.1..v0.30.0`. [CI and the tagging workflow](spec.md#release--distribution) now check the commit used to generate the notes. [Regression tests](../tests/changelog-test.rs).
 
