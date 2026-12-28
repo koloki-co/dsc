@@ -66,4 +66,6 @@ Deletes a permalink by ID. `dsc` reads it first so the output and the dry-run pl
 
 `create`, `update`, and `delete` honour global `-n` / `--dry-run`. Each prints a `[dry-run]` plan with the exact request and form fields it would send, and sends no POST, PUT, or DELETE. The plan comes from the same read-only lookups a real run makes, so it also reports when nothing would change or when the command would refuse.
 
+**On `main`, after 0.30.0:** If the lookup returns a different permalink ID, `show`, `update` and `delete` stop before printing a result or sending a write. If the mismatch occurs in the response to an update, the change may already have taken effect. Check `dsc permalink show <discourse> <permalink_id>` before retrying.
+
 With `--format json` or `yaml`, the mutating subcommands print `{"action": "created|unchanged|updated|deleted", "permalink": {...}}`. Permalinks are admin-only: a moderator's API key gets a 404.

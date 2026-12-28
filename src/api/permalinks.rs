@@ -8,12 +8,12 @@
 use super::client::{DiscourseClient, ResponseBody};
 use super::error::http_error;
 use super::users::encode_query_value;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-const PERMALINKS_PATH: &str = "/admin/permalinks.json";
+pub(crate) const PERMALINKS_PATH: &str = "/admin/permalinks.json";
 
 /// Discourse's `Permalink.filter_by` caps the index at this many rows, newest
 /// first, with no pagination.
@@ -176,7 +176,7 @@ pub fn permalink_payload(url: &str, target: &PermalinkTarget) -> Vec<(&'static s
 }
 
 /// Return the path for one permalink.
-pub fn permalink_path(id: u64) -> String {
+pub(crate) fn permalink_path(id: u64) -> String {
     format!("/admin/permalinks/{id}.json")
 }
 
@@ -200,7 +200,8 @@ impl DiscourseClient {
         parse_permalink_list(&text)
     }
 
-    /// Fetch one permalink by ID. Returns `None` on 404.
+    /// Fetch one permalink by ID. Return `None` on 404 and reject a different
+    /// ID before a caller can use that row to plan or send a write.
     pub fn get_permalink(&self, id: u64) -> Result<Option<Permalink>> {
         let response = self.get(&permalink_path(id))?;
         let status = response.status();
@@ -213,7 +214,7 @@ impl DiscourseClient {
         if !status.is_success() {
             return Err(http_error("permalink show request", status, &text));
         }
-        parse_permalink(&text).map(Some)
+        parse_permalink_for_id(&text, id).map(Some)
     }
 
     /// Create a permalink. `url` must already be normalised.
@@ -247,9 +248,12 @@ impl DiscourseClient {
         if !status.is_success() {
             return Err(http_error("permalink update request", status, &text));
         }
-        parse_permalink(&text)
+        parse_permalink_for_id(&text, id).with_context(|| {
+            format!("could not confirm update to permalink {id}; check its state before retrying")
+        })
     }
 
+    /// Delete the permalink at the requested ID.
     pub fn delete_permalink(&self, id: u64) -> Result<()> {
         let path = permalink_path(id);
         let response = self.send_retrying(|| self.delete_builder(&path))?;
@@ -280,6 +284,12 @@ fn parse_permalink(text: &str) -> Result<Permalink> {
         serde_json::from_str(text).context("parsing permalink response")?;
     let row = value.get("permalink").unwrap_or(&value).clone();
     serde_json::from_value(row).context("parsing permalink")
+}
+
+fn parse_permalink_for_id(text: &str, id: u64) -> Result<Permalink> {
+    let row = parse_permalink(text)?;
+    ensure!(row.id == id, "requested permalink {id}, got {}", row.id);
+    Ok(row)
 }
 
 #[cfg(test)]
@@ -340,9 +350,13 @@ mod tests {
                 "https://example.test/x".into()
             ))
         );
-        let rooted = parse_permalink(&format!(r#"{{"permalink":{row}}}"#)).unwrap();
-        assert_eq!(rooted.id, 3);
-        assert_eq!(parse_permalink(row).unwrap().url, "t/12");
+        let rooted = format!(r#"{{"permalink":{row}}}"#);
+        for response in [row, &rooted] {
+            let permalink = parse_permalink_for_id(response, 3).unwrap();
+            assert_eq!(permalink.id, 3);
+            assert_eq!(permalink.url, "t/12");
+            assert!(parse_permalink_for_id(response, 4).is_err());
+        }
     }
 
     #[test]
