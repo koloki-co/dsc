@@ -24,7 +24,7 @@ If `<local-path>` is omitted, the topic is written to a new file in the current 
 
     In 0.29.1, pushing or syncing a full thread can replace the opening post with every reply. A sync in the other direction can erase your archive. Keep archives outside any directory you use for `category push`.
 
-    **Unreleased:** `topic push`, `topic sync`, `post push` and `category push` refuse recognisable archives. Editing the metadata or post headings can defeat this check. Always pull a fresh draft without `--full` for edits.
+    **Since 0.30.0:** `topic push`, `topic sync`, `post push` and `category push` refuse recognisable archives. Editing the metadata or post headings can defeat this check. Always pull a fresh draft without `--full` for edits.
 
 ``` { .bash .copy }
 dsc topic pull myforum 364 ./archive/thread.md --full

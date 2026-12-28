@@ -55,6 +55,7 @@ jobs:
               exit 1
             fi
             commit="$REQUESTED_COMMIT"
+            before="$commit^1"
             current="$(git show "$commit:Cargo.toml" | awk -F'"' '/^version = / {print $2; exit}')"
             if [[ "$REQUESTED_TAG" != "v$current" ]]; then
               echo "Recovery tag $REQUESTED_TAG does not match $commit's version v$current." >&2
@@ -76,6 +77,7 @@ jobs:
             tag="v$current"
           fi
 
+          bash s/check-release-base "$before" "$commit"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
             echo "Tag $tag already exists; refusing to retag a version." >&2
             exit 1

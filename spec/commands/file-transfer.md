@@ -28,7 +28,7 @@ dsc list --format json | jq -r '.[] | select(.ssh_host != null and .ssh_host != 
 
 ## CLI surface
 
-Single-host audit and push shipped in 0.17.0. Fleet operations and pull shipped in 0.18.0. [Regression tests](../../tests/file-transfer-test.rs) cover R109 to R112 on `main` after 0.29.1. See the [command reference](../../docs/file.md) for migration notes.
+Single-host audit and push shipped in 0.17.0. Fleet operations and pull shipped in 0.18.0. [Regression tests](../../tests/file-transfer-test.rs) cover R109 to R112, shipped in 0.30.0. See the [command reference](../../docs/file.md) for migration notes.
 
 ```text
 dsc file audit <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [-p] [-m <N>] [--format text|json|yaml]

@@ -2,7 +2,7 @@
 
 Spec for R115, a preflight that shows whether each forum can be updated and what the update would do, and R116, disk headroom for new base images. Driver: the 23 December 2026 fleet update.
 
-Status: R115 is implemented on `main` (unreleased). R116 is open, except that the check already warns when a missing base image may not fit. [Usage](../../docs/update.md#check-before-updating).
+Status: R115 shipped in 0.30.0. R116 is open, except that the check already warns when a missing base image may not fit. [Usage](../../docs/update.md#check-before-updating).
 
 ## Motivation
 

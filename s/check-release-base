@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Marcus Baw and Koloki Ltd
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Check the proposed merge in PR CI and the actual push before tagging.
+# A rebase can make the parent look current without refreshing the notes.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+base=$(git rev-parse --verify "${1:?missing base}^{commit}")
+tip=$(git rev-parse --verify "${2:?missing tip}^{commit}")
+
+version() {
+  git show "$1:Cargo.toml" | awk -F'"' '/^version = / {print $2; exit}'
+}
+old=$(version "$base")
+new=$(version "$tip")
+[[ -n "$old" && -n "$new" ]] || { echo "Cannot read release versions." >&2; exit 1; }
+if [[ "$old" == "$new" ]]; then
+  [[ "${3:-}" == --allow-unchanged ]] && exit 0
+  echo "No version bump at $tip. Select the merged release commit." >&2
+  exit 1
+fi
+
+# A direct release has one parent. GitHub's test and final merge commits
+# have the release commit as their second parent.
+release=$tip
+if git rev-parse --verify -q "$tip^2" >/dev/null; then
+  release=$(git rev-parse "$tip^2")
+fi
+recorded=$(git show -s --format='%(trailers:key=Release-Base,valueonly)' "$release")
+if [[ "$recorded" != "$base" ||
+      $(git show -s --format=%P "$release") != "$base" ||
+      $(git rev-parse "$tip^1") != "$base" ||
+      $(git rev-parse "$tip^{tree}") != "$(git rev-parse "$release^{tree}")" ]]; then
+  echo "Stale or missing release base for v$new. Regenerate with s/version++ from current main; do not rebase the existing bump." >&2
+  exit 1
+fi
