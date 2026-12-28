@@ -939,6 +939,9 @@ pub struct UpdateArgs {
     /// Auto-confirm changelog posting prompt (non-interactive mode).
     #[arg(long, short = 'y')]
     pub yes: bool,
+    /// Remove unused tagged discourse/base images after verification. By default, only list them.
+    #[arg(long, short = 'r')]
+    pub prune_base_images: bool,
     /// Update even if a `./launcher rebuild` is already running on the host,
     /// or if the forum was updated recently (skips both guards).
     #[arg(long)]

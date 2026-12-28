@@ -10,19 +10,14 @@
 //! forum or the update log. See spec/commands/update-check.md.
 
 use super::*;
-use crate::cli::ListFormat;
 use crate::commands::backup::{backup_created_at, effective_stale_after_days, extract_backups};
 use crate::commands::common::{emit_with, fleet_worker_count, run_fleet};
+use crate::commands::ssh::run_ssh_text;
 use crate::commands::update_daemon::{DAEMON_PROBE_CMD, classify_daemons, parse_daemon_probe};
 use crate::timestamps::parse_utc;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use time::UtcDateTime;
-
-/// Room to allow for a base image that still has to be downloaded, on top of
-/// the configured minimum. Rebuilds on 23 December 2026 used up to 4.75 GiB
-/// before launcher finished, including OS packages.
-const BASE_IMAGE_ALLOWANCE: u64 = 5 * GIBIBYTE;
 
 /// Read-only counterpart of [`DISCOURSE_DOCKER_PREFLIGHT_CMD`], with the same
 /// status lines. It asks the remote for its tip instead of fetching, turns off
@@ -46,17 +41,6 @@ elif git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
 else
   echo NOT_FAST_FORWARD
 fi"#;
-
-/// Options shared with the live command.
-pub struct CheckOptions<'a> {
-    pub parallel: Option<usize>,
-    pub post_changelog: bool,
-    pub yes: bool,
-    pub force: bool,
-    pub skip_recent: Option<Duration>,
-    pub branch: Option<&'a str>,
-    pub format: ListFormat,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,7 +135,8 @@ struct Upstream {
     base_image: Option<String>,
 }
 
-pub fn update_check(config: &Config, name: &str, options: &CheckOptions) -> Result<()> {
+/// Report readiness and the planned operations without changing any host.
+pub fn update_check(config: &Config, name: &str, options: &UpdateOptions) -> Result<()> {
     let targets: Vec<&DiscourseConfig> = if name == "all" {
         config
             .discourse
@@ -176,11 +161,11 @@ pub fn update_check(config: &Config, name: &str, options: &CheckOptions) -> Resu
     for discourse in targets.iter().filter(|d| !recent.contains(&d.name)) {
         upstream
             .commits
-            .entry(resolve_branch(discourse, options.branch))
+            .entry(resolve_branch(discourse, options.branch.as_deref()))
             .or_insert_with_key(|branch| fetch_latest_discourse_commit(branch));
     }
     if !upstream.commits.is_empty() {
-        upstream.base_image = fetch_target_base_image();
+        upstream.base_image = images::fetch_target_base_image();
     }
 
     let workers = fleet_worker_count(
@@ -245,12 +230,12 @@ fn skipped_recent(discourse: &DiscourseConfig) -> ForumCheck {
 
 fn check_forum(
     discourse: &DiscourseConfig,
-    options: &CheckOptions,
+    options: &UpdateOptions,
     upstream: &Upstream,
 ) -> ForumCheck {
     let target = ssh_target(discourse);
     let rootless = discourse.docker_rootless.unwrap_or(false);
-    let branch = resolve_branch(discourse, options.branch);
+    let branch = resolve_branch(discourse, options.branch.as_deref());
     let tip = upstream.commits.get(&branch).cloned().flatten();
     let mut checks = Vec::new();
 
@@ -265,8 +250,9 @@ fn check_forum(
     checks.push(check_backup(discourse, &client));
 
     let mut rebuilding = false;
-    let mut disk_short = false;
-    match run_ssh_command_named(&target, &probe_command(rootless), "SSH check") {
+    let current = running.as_ref().and_then(|info| info.commit.as_deref());
+    let mut disk_plan = DiskPlan::default();
+    match run_ssh_text(&target, &probe_command(rootless, options.prune_base_images)) {
         Err(error) => checks.push(
             Check::new(
                 "ssh",
@@ -279,7 +265,12 @@ fn check_forum(
         ),
         Ok(output) => {
             let probe = Sections::parse(&output);
-            checks.push(Check::new("ssh", Status::Ok, "reachable").required());
+            let ssh = if output.trim_end().ends_with("\n@@end") {
+                Check::new("ssh", Status::Ok, "reachable")
+            } else {
+                Check::new("ssh", Status::Unknown, "incomplete SSH probe")
+            };
+            checks.push(ssh.required());
             let rebuild = check_rebuild(&probe, options.force);
             rebuilding = rebuild.status == Status::Warn;
             checks.push(rebuild);
@@ -287,8 +278,33 @@ fn check_forum(
             if rootless {
                 checks.push(check_checkout(&probe));
             }
-            let disk = check_disk(&probe, minimum_free_bytes(), upstream.base_image.as_deref());
-            disk_short = disk.status == Status::Blocked;
+            let cache = if UpdateCommands::resolve(rootless)
+                .rebuild
+                .override_var
+                .is_some()
+            {
+                &[][..]
+            } else {
+                probe.lines("images")
+            };
+            let rebuild = !commits_match(current, tip.as_deref()) && (!rebuilding || options.force);
+            let requirement = images::Requirement::resolve(
+                minimum_free_bytes(),
+                rebuild,
+                upstream.base_image.as_deref(),
+                cache,
+            );
+            let disk = check_disk(&probe, &requirement);
+            disk_plan.short = (disk.status == Status::Blocked).then_some(requirement.minimum);
+            if options.prune_base_images {
+                let inventory = images::Inventory::parse(probe.lines("inventory"));
+                if requirement.can_plan_removal(rebuild, tip.as_deref())
+                    && let Some(inventory) = inventory
+                {
+                    disk_plan.removals =
+                        Some(inventory.preview(rootless, requirement.target.as_deref()));
+                }
+            }
             checks.push(disk);
             checks.push(check_reboot(&probe));
             checks.push(check_packages(&probe));
@@ -318,8 +334,8 @@ fn check_forum(
             discourse,
             options,
             rootless,
-            disk_short,
-            running.as_ref().and_then(|info| info.commit.as_deref()),
+            disk_plan,
+            current,
             tip.as_deref(),
             &branch,
         )
@@ -477,47 +493,22 @@ fn assess_backup(
     }
 }
 
-/// The `base_image` that launcher will use once it has pulled its templates.
-fn fetch_target_base_image() -> Option<String> {
-    let base = github_base("https://raw.githubusercontent.com");
-    let response = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .ok()?
-        .get(format!(
-            "{base}/discourse/discourse_docker/main/templates/web.template.yml"
-        ))
-        .header("User-Agent", "dsc-cli")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    parse_base_image(&response.text().ok()?)
-}
-
-fn parse_base_image(template: &str) -> Option<String> {
-    let value = template
-        .lines()
-        .find_map(|line| line.strip_prefix("base_image:"))?
-        .trim()
-        .trim_matches(['"', '\'']);
-    let valid = value.starts_with("discourse/base:")
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/:._-".contains(c));
-    valid.then(|| value.to_string())
-}
-
 // ─── host checks ──────────────────────────────────────────────────────────────
 
 /// One read-only script, so a check opens a single SSH session per forum.
 /// Each section starts with an `@@name` line; `@@end` proves it finished.
-fn probe_command(rootless: bool) -> String {
-    let images = docker_command(
-        rootless,
-        "image ls --format '{{.Repository}}:{{.Tag}}' discourse/base",
-    );
+fn probe_command(rootless: bool, prune_base_images: bool) -> String {
+    let images = images::cache_command(rootless);
+    let inventory = if prune_base_images {
+        // A separate shell keeps `set -e` active inside the inspection even
+        // though its failure is advisory for the rest of the SSH probe.
+        format!(
+            "echo '@@inventory'\nsh -c {} 2>/dev/null || echo '?'\n",
+            shell_quote(&images::inventory_command(rootless))
+        )
+    } else {
+        String::new()
+    };
     let checkout = if rootless {
         format!("echo '@@checkout'\n( {CHECKOUT_PROBE_CMD}\n)\n")
     } else {
@@ -536,8 +527,9 @@ if [ -f /var/run/reboot-required ]; then echo REQUIRED; sort -u /var/run/reboot-
 echo '@@packages'
 if list=$(apt list --upgradable 2>/dev/null); then printf '%s\n' "$list" | sed -n 's#^\([^/ ]*\)/.*#\1#p'; else echo '?'; fi
 echo '@@images'
-{images} 2>/dev/null || echo '?'
-{checkout}echo '@@end'"#
+( {images}
+) 2>/dev/null || echo '?'
+{inventory}{checkout}echo '@@end'"#
     )
 }
 
@@ -625,33 +617,23 @@ fn check_checkout(probe: &Sections) -> Check {
     .required()
 }
 
-fn check_disk(probe: &Sections, minimum: u64, base_image: Option<&str>) -> Check {
+fn check_disk(probe: &Sections, requirement: &images::Requirement) -> Check {
     let available = match parse_root_disk_available_bytes(&probe.lines("disk").join("\n")) {
         Ok(available) => available,
         Err(error) => return Check::new("disk", Status::Unknown, error.to_string()).required(),
     };
-    let free = format!("{} free on /", format_gib(available));
-    if available < minimum {
+    let free = format!(
+        "{} free on /, {} required ({})",
+        format_gib(available),
+        format_gib(requirement.minimum),
+        requirement.detail
+    );
+    if available < requirement.minimum {
         return Check::new(
             "disk",
             Status::Blocked,
             format!(
-                "{free}, below the {} minimum. An update would prune dangling images and continue only if that frees enough",
-                format_gib(minimum)
-            ),
-        )
-        .required();
-    }
-    let images = probe.lines("images");
-    let missing = base_image.filter(|image| !images.contains(image));
-    if let Some(image) = missing
-        && available < minimum.saturating_add(BASE_IMAGE_ALLOWANCE)
-    {
-        return Check::new(
-            "disk",
-            Status::Warn,
-            format!(
-                "{free}. That passes the minimum, but {image} is not on the host and downloading it could use most of the space. Consider removing unused discourse/base images first"
+                "{free}. An update would prune dangling images and continue only if that frees enough"
             ),
         )
         .required();
@@ -726,22 +708,28 @@ fn package_names<'a>(lines: &[&'a str]) -> Vec<&'a str> {
 
 // ─── plan and output ──────────────────────────────────────────────────────────
 
+#[derive(Default)]
+struct DiskPlan {
+    short: Option<u64>,
+    removals: Option<Vec<String>>,
+}
+
 fn plan_steps(
     discourse: &DiscourseConfig,
-    options: &CheckOptions,
+    options: &UpdateOptions,
     rootless: bool,
-    disk_short: bool,
+    disk: DiskPlan,
     running: Option<&str>,
     tip: Option<&str>,
     branch: &str,
 ) -> Vec<String> {
     let commands = UpdateCommands::resolve(rootless);
     let mut steps = Vec::new();
-    if disk_short {
+    if let Some(minimum) = disk.short {
         steps.push(format!(
             "Free disk space with `{}`, and stop if / is still below {}",
             preflight_cleanup_command(rootless),
-            format_gib(minimum_free_bytes())
+            format_gib(minimum)
         ));
     }
     let rollback = if os_update_rollback_cmd().is_some() {
@@ -749,6 +737,9 @@ fn plan_steps(
     } else {
         ""
     };
+    if options.prune_base_images {
+        steps.push("Record unused tagged base images before maintenance. Keep newly unused images until a later run".into());
+    }
     steps.push(format!(
         "Update OS packages: {}{rollback}",
         commands.os_update.describe()
@@ -757,6 +748,7 @@ fn plan_steps(
         "Reboot, whether or not one is pending, and wait for a new boot ID: {}",
         commands.reboot.describe()
     ));
+    steps.push(format!("Before any rebuild, recheck the branch, base image and free space. If short, run `{}` and stop unless the recheck passes", preflight_cleanup_command(rootless)));
     steps.push(if commits_match(running, tip) {
         format!("Skip the rebuild, unless {branch} moves before then")
     } else {
@@ -771,7 +763,16 @@ fn plan_steps(
         )
     });
     steps.push("Wait for Discourse to answer, then check its version".to_string());
+    steps.push("List unused tagged discourse/base images, protecting the current base and all containers, including stopped ones".into());
     steps.push(format!("Clean up: {}", commands.cleanup.describe()));
+    if options.prune_base_images {
+        steps.push("After verifying the build, recheck the daemon, current image, tags and container references before each removal. Measure free space before and after".into());
+        match disk.removals {
+            None => steps.push("Cannot confirm candidates now. Skip tagged image removal if inspection remains inconclusive".into()),
+            Some(removals) if removals.is_empty() => steps.push("No current candidates for tagged image removal".into()),
+            Some(removals) => steps.extend(removals),
+        }
+    }
     steps.push(
         match (options.post_changelog, discourse.changelog_topic_id) {
             (true, Some(topic)) if changelog_skip_reason(discourse).is_none() => format!(
@@ -788,7 +789,7 @@ fn plan_steps(
     steps
 }
 
-fn fleet_notes(forums: &[ForumCheck], all: bool, options: &CheckOptions) -> Vec<String> {
+fn fleet_notes(forums: &[ForumCheck], all: bool, options: &UpdateOptions) -> Vec<String> {
     let mut notes = Vec::new();
     if !all {
         return notes;
@@ -886,36 +887,42 @@ mod tests {
         )
     }
 
-    fn disk_status(available_kib: u64, images: &str, target: Option<&str>) -> Status {
-        check_disk(
-            &Sections::parse(&disk(available_kib, images)),
+    fn disk_status(available_kib: u64, images: &str, rebuild: bool) -> Status {
+        let output = disk(available_kib, images);
+        let probe = Sections::parse(&output);
+        let requirement = images::Requirement::resolve(
             5 * GIBIBYTE,
-            target,
-        )
-        .status
+            rebuild,
+            Some("discourse/base:new"),
+            probe.lines("images"),
+        );
+        check_disk(&probe, &requirement).status
     }
 
     #[test]
     fn disk_blocks_below_the_exact_minimum() {
-        assert_eq!(disk_status(5 * GIB_KIB - 1, "", None), Status::Blocked);
-        assert_eq!(disk_status(5 * GIB_KIB, "", None), Status::Ok);
+        assert_eq!(disk_status(5 * GIB_KIB - 1, "", false), Status::Blocked);
+        assert_eq!(disk_status(5 * GIB_KIB, "", false), Status::Ok);
     }
 
     #[test]
-    fn disk_warns_only_when_a_missing_base_image_may_not_fit() {
-        let target = Some("discourse/base:new");
-        assert_eq!(
-            disk_status(10 * GIB_KIB - 1, "discourse/base:old", target),
-            Status::Warn
-        );
-        assert_eq!(
-            disk_status(10 * GIB_KIB, "discourse/base:old", target),
-            Status::Ok
-        );
-        assert_eq!(
-            disk_status(5 * GIB_KIB, "discourse/base:new", target),
-            Status::Ok
-        );
+    fn disk_reserves_room_for_missing_or_uncertain_images_only_when_rebuilding() {
+        for cache in [
+            "upstream\ndiscourse/base:old",
+            "upstream\ndiscourse/base:new\n?",
+            "?",
+            "",
+        ] {
+            assert_eq!(disk_status(10 * GIB_KIB - 1, cache, true), Status::Blocked);
+            assert_eq!(disk_status(10 * GIB_KIB, cache, true), Status::Ok);
+            assert_eq!(disk_status(5 * GIB_KIB, cache, false), Status::Ok);
+        }
+        for cache in [
+            "upstream\ndiscourse/base:new",
+            "base_image: discourse/base:old\ndiscourse/base:old",
+        ] {
+            assert_eq!(disk_status(5 * GIB_KIB, cache, true), Status::Ok);
+        }
     }
 
     #[test]
@@ -924,7 +931,7 @@ mod tests {
         for check in [
             check_rebuild(&probe, false),
             check_checkout(&probe),
-            check_disk(&probe, 1, None),
+            check_disk(&probe, &images::Requirement::resolve(1, false, None, &[])),
         ] {
             assert_eq!(check.status, Status::Unknown, "{}", check.name);
             assert!(check.blocks(), "{}", check.name);
@@ -990,19 +997,9 @@ mod tests {
     }
 
     #[test]
-    fn base_image_comes_from_the_template() {
-        assert_eq!(
-            parse_base_image("run:\nbase_image: \"discourse/base:2.0.1\"\n").as_deref(),
-            Some("discourse/base:2.0.1")
-        );
-        assert_eq!(parse_base_image("base_image: evil; rm\n"), None);
-        assert_eq!(parse_base_image("params:\n"), None);
-    }
-
-    #[test]
     fn probe_never_changes_the_host() {
         for rootless in [false, true] {
-            let command = probe_command(rootless);
+            let command = probe_command(rootless, true);
             for forbidden in [
                 "apt update",
                 "apt upgrade",
@@ -1010,6 +1007,7 @@ mod tests {
                 "git pull",
                 "prune -f",
                 "docker rm",
+                "image rm",
                 "mktemp",
                 "chown",
                 "chmod",

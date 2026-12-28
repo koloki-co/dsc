@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::{DiscourseClient, VersionInfo};
+use crate::api::{DiscourseClient, ResponseBody, VersionInfo};
+use crate::cli::ListFormat;
 use crate::commands::common::{
     MAX_FLEET_WORKERS, ensure_api_credentials, missing_config, shell_quote,
 };
@@ -24,7 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod check;
-pub use check::{CheckOptions, update_check};
+mod images;
 
 const DEFAULT_PARALLEL_UPDATE_WORKERS: usize = 3;
 const KIBIBYTE: u64 = 1024;
@@ -77,6 +78,66 @@ printf 'READY\n'
 /// without a value, or for the interactive re-update prompt.
 const DEFAULT_RECENT_WINDOW: Duration = Duration::from_secs(24 * 3600);
 
+/// Validated options shared by single-host, fleet and read-only updates.
+#[derive(Clone)]
+pub struct UpdateOptions {
+    pub parallel: Option<usize>,
+    pub post_changelog: bool,
+    pub yes: bool,
+    pub force: bool,
+    pub prune_base_images: bool,
+    pub skip_recent: Option<Duration>,
+    pub branch: Option<String>,
+    pub format: ListFormat,
+}
+
+impl UpdateOptions {
+    /// Dispatch one validated selection, with identical options for both previews.
+    pub fn run(&self, config: &Config, name: &str, check: bool) -> Result<()> {
+        if check {
+            check::update_check(config, name, self)
+        } else if name == "all" {
+            update_fleet(config, self)
+        } else {
+            update_named(config, name, self)
+        }
+    }
+}
+
+// Keep the original library entry points and struct literals source-compatible.
+// They never opt in to removing tagged images.
+/// Options for the read-only `update_check` entry point.
+pub struct CheckOptions<'a> {
+    pub parallel: Option<usize>,
+    pub post_changelog: bool,
+    pub yes: bool,
+    pub force: bool,
+    pub skip_recent: Option<Duration>,
+    pub branch: Option<&'a str>,
+    pub format: ListFormat,
+}
+
+impl From<&CheckOptions<'_>> for UpdateOptions {
+    fn from(o: &CheckOptions<'_>) -> Self {
+        Self {
+            parallel: o.parallel,
+            post_changelog: o.post_changelog,
+            yes: o.yes,
+            force: o.force,
+            skip_recent: o.skip_recent,
+            branch: o.branch.map(str::to_owned),
+            format: o.format,
+            prune_base_images: false,
+        }
+    }
+}
+
+/// Check update readiness without changing the host or forum.
+pub fn update_check(config: &Config, name: &str, options: &CheckOptions<'_>) -> Result<()> {
+    check::update_check(config, name, &options.into())
+}
+
+/// Update one named forum, respecting the recent-update guard.
 pub fn update_one(
     config: &Config,
     name: &str,
@@ -86,23 +147,19 @@ pub fn update_one(
     skip_recent: Option<Duration>,
     branch_override: Option<&str>,
 ) -> Result<()> {
-    let discourse =
-        find_discourse(config, name).ok_or_else(|| anyhow!("discourse not found: {}", name))?;
-
-    if !force && skip_recent_single(&discourse.name, skip_recent) {
-        update_log::append(&discourse.name, LogKind::SkippedRecent, "-", "-", "-");
-        println!(
-            "{}: fully updated recently - skipping (use --force to update anyway)",
-            discourse.name
-        );
-        return Ok(());
-    }
-
-    changelog_preflight(std::slice::from_ref(discourse), post_changelog)?;
-    let branch = resolve_branch(discourse, branch_override);
-    update_and_log(discourse, post_changelog, yes, force, &branch)
+    let options = CheckOptions {
+        parallel: None,
+        post_changelog,
+        yes,
+        force,
+        skip_recent,
+        branch: branch_override,
+        format: ListFormat::Text,
+    };
+    update_named(config, name, &UpdateOptions::from(&options))
 }
 
+/// Update configured SSH hosts in sequence or with a bounded worker pool.
 pub fn update_all(
     config: &Config,
     parallel: Option<usize>,
@@ -112,6 +169,36 @@ pub fn update_all(
     skip_recent: Option<Duration>,
     branch_override: Option<&str>,
 ) -> Result<()> {
+    let options = CheckOptions {
+        parallel,
+        post_changelog,
+        yes,
+        force,
+        skip_recent,
+        branch: branch_override,
+        format: ListFormat::Text,
+    };
+    update_fleet(config, &UpdateOptions::from(&options))
+}
+
+fn update_named(config: &Config, name: &str, options: &UpdateOptions) -> Result<()> {
+    let discourse =
+        find_discourse(config, name).ok_or_else(|| anyhow!("discourse not found: {}", name))?;
+
+    if !options.force && skip_recent_single(&discourse.name, options.skip_recent) {
+        update_log::append(&discourse.name, LogKind::SkippedRecent, "-", "-", "-");
+        println!(
+            "{}: fully updated recently - skipping (use --force to update anyway)",
+            discourse.name
+        );
+        return Ok(());
+    }
+
+    changelog_preflight(std::slice::from_ref(discourse), options.post_changelog)?;
+    update_and_log(discourse, options)
+}
+
+fn update_fleet(config: &Config, options: &UpdateOptions) -> Result<()> {
     let updatable: Vec<DiscourseConfig> = config
         .discourse
         .iter()
@@ -121,7 +208,7 @@ pub fn update_all(
 
     // Decide (prompting if needed) which recently-updated forums to skip - up
     // front, before any slow work, so the rest of the run is unattended.
-    let skip_set = recent_skip_set(&updatable, skip_recent, force);
+    let skip_set = recent_skip_set(&updatable, options.skip_recent, options.force);
     for d in &updatable {
         if skip_set.contains(&d.name) {
             update_log::append(&d.name, LogKind::SkippedRecent, "-", "-", "-");
@@ -135,25 +222,17 @@ pub fn update_all(
         .into_iter()
         .filter(|d| !skip_set.contains(&d.name))
         .collect();
-    changelog_preflight(&to_update, post_changelog)?;
+    changelog_preflight(&to_update, options.post_changelog)?;
 
-    let Some(width) = parallel else {
+    let Some(width) = options.parallel else {
         for discourse in &to_update {
-            let branch = resolve_branch(discourse, branch_override);
-            update_and_log(discourse, post_changelog, yes, force, &branch)?;
+            update_and_log(discourse, options)?;
         }
         return Ok(());
     };
 
     let max_threads = parallel_worker_count(Some(width), to_update.len());
-    update_all_parallel(
-        &to_update,
-        max_threads,
-        post_changelog,
-        yes,
-        force,
-        branch_override,
-    )
+    update_all_parallel(&to_update, max_threads, options)
 }
 
 /// Resolve the Discourse branch to compare against: CLI override takes
@@ -185,10 +264,7 @@ fn take_next_update(
 fn update_all_parallel(
     to_update: &[DiscourseConfig],
     workers: usize,
-    post_changelog: bool,
-    yes: bool,
-    force: bool,
-    branch_override: Option<&str>,
+    options: &UpdateOptions,
 ) -> Result<()> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -203,13 +279,12 @@ fn update_all_parallel(
         let queue = Arc::clone(&queue);
         let failed = Arc::clone(&failed);
         let tx = tx.clone();
-        let branch_override = branch_override.map(|s| s.to_string());
+        let options = options.clone();
         handles.push(thread::spawn(move || {
             loop {
                 let next = take_next_update(&queue, &failed);
                 let Some(discourse) = next else { break };
-                let branch = resolve_branch(&discourse, branch_override.as_deref());
-                let result = update_and_log(&discourse, post_changelog, yes, force, &branch);
+                let result = update_and_log(&discourse, &options);
                 if result.is_err() {
                     failed.store(true, Ordering::Release);
                 }
@@ -247,17 +322,11 @@ fn update_all_parallel(
 
 /// Run one forum's update and record its start and terminal outcome in the
 /// update log.
-fn update_and_log(
-    discourse: &DiscourseConfig,
-    post_changelog: bool,
-    yes: bool,
-    force: bool,
-    branch: &str,
-) -> Result<()> {
+fn update_and_log(discourse: &DiscourseConfig, options: &UpdateOptions) -> Result<()> {
     // Persist this before any remote mutation so an interrupted local process
     // remains visible to `dsc update log` rather than disappearing entirely.
     update_log::append(&discourse.name, LogKind::Started, "-", "-", "-");
-    match run_update(discourse, force, branch) {
+    match run_update(discourse, options) {
         Ok(UpdateOutcome::Updated(metadata)) => {
             let kind = if metadata.discourse_rebuilt {
                 LogKind::Updated
@@ -265,7 +334,9 @@ fn update_and_log(
                 LogKind::Current
             };
             let payload = print_update_summary(discourse, &metadata);
-            if post_changelog && let Err(error) = handle_changelog_post(discourse, &payload, yes) {
+            if options.post_changelog
+                && let Err(error) = handle_changelog_post(discourse, &payload, options.yes)
+            {
                 update_log::append(
                     &discourse.name,
                     LogKind::ReportingFailed,
@@ -648,6 +719,9 @@ mod tests {
             Some("99f7f69f1a3569ffb19d841e6a4b4f2ea989d40d")
         ));
         assert!(!commits_match(Some("c77dfaf5a6"), Some("99f7f69f1a")));
+        for malformed in ["9", "99f7f6", "99f7f69f1a-invalid", "99f7f69f1é"] {
+            assert!(!commits_match(Some(malformed), Some("99f7f69f1a")));
+        }
     }
 
     #[test]
@@ -870,7 +944,8 @@ mod tests {
             assert!(!command.contains("launcher start"));
             assert!(!command.contains("launcher rebuild"));
             assert!(command.contains("[l]auncher rebuild"));
-            assert_eq!(command.contains("sudo -n docker ps -a"), !rootless);
+            assert_eq!(command.contains("sudo -n docker -H"), !rootless);
+            assert!(command.contains(" ps -a --filter name=^app$"));
         }
     }
 
@@ -954,21 +1029,22 @@ mod tests {
 
     #[test]
     fn docker_commands_preserve_rootless_mode() {
-        assert_eq!(
-            docker_command(false, "rmi sha256:abc"),
-            "sudo -n docker rmi sha256:abc"
-        );
-        assert_eq!(
-            docker_command(true, "rmi sha256:abc"),
-            "docker rmi sha256:abc"
-        );
-        assert_eq!(
-            preflight_cleanup_command(false),
-            "sudo -n docker image prune -f"
-        );
-        assert_eq!(preflight_cleanup_command(true), "docker image prune -f");
-        assert!(!default_cleanup_command(false).contains("prune -a"));
-        assert!(!default_cleanup_command(true).contains("prune -a"));
+        for (rootless, docker) in [
+            (false, "sudo -n docker -H unix:///var/run/docker.sock"),
+            (
+                true,
+                r#"docker -H "unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock""#,
+            ),
+        ] {
+            assert_eq!(
+                preflight_cleanup_command(rootless),
+                format!("{docker} image prune -f")
+            );
+            assert_eq!(
+                default_cleanup_command(rootless),
+                format!("{docker} container prune -f && {docker} image prune -f")
+            );
+        }
     }
 }
 
@@ -978,9 +1054,10 @@ struct UpdateMetadata {
     after_version: Option<String>,
     after_commit: Option<String>,
     reclaimed_space: Option<String>,
+    base_image_cleanup: Vec<String>,
     before_os_version: Option<String>,
     root_disk_usage: Option<String>,
-    preflight_disk_recovery: Option<Box<DiskRecoveryReport>>,
+    disk_recoveries: Vec<DiskRecoveryReport>,
     os_updated: bool,
     server_rebooted: bool,
     /// Whether the Discourse rebuild actually ran (vs skipped as already current).
@@ -1067,6 +1144,44 @@ fn recover_disk_space<O: DiskRecoveryOps>(
     Ok(DiskSpaceOutcome::Insufficient(report))
 }
 
+/// Apply the same threshold before and after the fixed dangling-image cleanup.
+fn guard_disk(
+    target: &str,
+    label: &str,
+    rootless: bool,
+    requirement: &images::Requirement,
+    recoveries: &mut Vec<DiskRecoveryReport>,
+) -> Result<()> {
+    let minimum = requirement.minimum;
+    stage(
+        label,
+        &format!(
+            "Checking root disk: {} required ({})",
+            format_gib(minimum),
+            requirement.detail
+        ),
+    );
+    let mut ops = SshDiskRecovery { target, rootless };
+    match recover_disk_space(&mut ops, minimum)? {
+        DiskSpaceOutcome::Sufficient => {}
+        DiskSpaceOutcome::Recovered(report) => {
+            stage(
+                label,
+                &format!(
+                    "Preflight disk recovery: {} -> {} available",
+                    format_gib(report.initial_available_bytes),
+                    format_gib(report.final_available_bytes)
+                ),
+            );
+            recoveries.push(report);
+        }
+        DiskSpaceOutcome::Insufficient(report) => {
+            return Err(insufficient_disk_error(target, rootless, minimum, &report));
+        }
+    }
+    Ok(())
+}
+
 fn preflight_cleanup_command(rootless: bool) -> String {
     // Only dangling images are removed automatically. Do not reuse the
     // configurable post-update hook here: it may be non-idempotent or broader
@@ -1077,19 +1192,22 @@ fn preflight_cleanup_command(rootless: bool) -> String {
 fn default_cleanup_command(rootless: bool) -> String {
     // Both Docker prune commands prompt for confirmation by default. `-f`
     // makes the existing cleanup deterministic under non-interactive SSH.
+    let docker = docker(rootless);
+    format!("{docker} container prune -f && {docker} image prune -f")
+}
+
+// Use the same sockets as the daemon preflight. A Docker context or
+// DOCKER_HOST must never redirect an inspection or cleanup to another host.
+fn docker(rootless: bool) -> &'static str {
     if rootless {
-        "docker container prune -f && docker image prune -f".to_string()
+        r#"docker -H "unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock""#
     } else {
-        "sudo -n docker container prune -f && sudo -n docker image prune -f".to_string()
+        "sudo -n docker -H unix:///var/run/docker.sock"
     }
 }
 
 fn docker_command(rootless: bool, arguments: &str) -> String {
-    if rootless {
-        format!("docker {arguments}")
-    } else {
-        format!("sudo -n docker {arguments}")
-    }
+    format!("{} {arguments}", docker(rootless))
 }
 
 fn manual_docker_command(rootless: bool, arguments: &str) -> String {
@@ -1126,7 +1244,8 @@ fn older_discourse_base_image_ids(output: &str) -> Result<Vec<String>> {
     let image_ids = parse_discourse_base_image_ids(output)?;
     // Docker lists images newest-first. Preserve the newest base image and only
     // show older IDs as no-force manual `docker rmi` candidates. Creation order
-    // alone does not prove an image is unused, so dsc never removes these itself.
+    // alone does not prove an image is unused. The optional post-update
+    // removals use a separate, verified inventory.
     Ok(image_ids.into_iter().skip(1).collect())
 }
 
@@ -1468,7 +1587,8 @@ impl UpdateCommands {
     }
 }
 
-fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<UpdateOutcome> {
+fn run_update(discourse: &DiscourseConfig, options: &UpdateOptions) -> Result<UpdateOutcome> {
+    let branch = resolve_branch(discourse, options.branch.as_deref());
     let client = DiscourseClient::new(discourse)?;
     let target = discourse
         .ssh_host
@@ -1479,7 +1599,7 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
 
     // Never step on a rebuild that's already running - dsc's first destructive
     // act would be a reboot, which would kill an in-flight `./launcher rebuild`.
-    if !force {
+    if !options.force {
         stage(&discourse_label, "Checking for an in-progress rebuild");
         if rebuild_in_progress(&target)? {
             stage(
@@ -1546,36 +1666,31 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
         check_discourse_docker_checkout(&target)?;
     }
 
-    stage(&discourse_label, "Checking root disk free space");
-    let min_free_bytes = minimum_free_bytes();
-    let mut disk_ops = SshDiskRecovery {
-        target: &target,
+    let commands = UpdateCommands::resolve(rootless);
+    let custom_rebuild = commands.rebuild.override_var.is_some();
+    let planned_tip = fetch_latest_discourse_commit(&branch);
+    let planned_rebuild = !commits_match(before_info.commit.as_deref(), planned_tip.as_deref());
+    let mut disk_recoveries = Vec::new();
+    let planned_requirement =
+        images::Requirement::live(&target, rootless, planned_rebuild, custom_rebuild);
+    guard_disk(
+        &target,
+        &discourse_label,
         rootless,
-    };
-    let preflight_disk_recovery = match recover_disk_space(&mut disk_ops, min_free_bytes)? {
-        DiskSpaceOutcome::Sufficient => None,
-        DiskSpaceOutcome::Recovered(report) => {
-            stage(
-                &discourse_label,
-                &format!(
-                    "Preflight disk recovery: {} -> {} available",
-                    format_gib(report.initial_available_bytes),
-                    format_gib(report.final_available_bytes)
-                ),
-            );
-            Some(Box::new(report))
-        }
-        DiskSpaceOutcome::Insufficient(report) => {
-            return Err(insufficient_disk_error(
-                &target,
-                rootless,
-                min_free_bytes,
-                &report,
-            ));
-        }
+        &planned_requirement,
+        &mut disk_recoveries,
+    )?;
+
+    // Freeze the set of possible removals. A newly unused image (including
+    // the previous build's base) can be reviewed at the next maintenance run.
+    let initial_images = if options.prune_base_images
+        && planned_requirement.can_plan_removal(planned_rebuild, planned_tip.as_deref())
+    {
+        images::Inventory::capture(&target, rootless)
+    } else {
+        None
     };
 
-    let commands = UpdateCommands::resolve(rootless);
     stage(&discourse_label, "Running OS update");
     if let Err(err) = run_ssh_command_with_tail(
         &target,
@@ -1626,16 +1741,28 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
     let server_rebooted = true;
 
     stage(&discourse_label, "Checking if Discourse update is needed");
-    let latest_commit = fetch_latest_discourse_commit(branch);
+    let latest_commit = fetch_latest_discourse_commit(&branch);
     let discourse_up_to_date =
         commits_match(before_info.commit.as_deref(), latest_commit.as_deref());
     let discourse_rebuilt = !discourse_up_to_date;
+    let mut build_target = None;
     if discourse_up_to_date {
         stage(
             &discourse_label,
             &format!("Discourse is already at the latest {branch} commit — skipping rebuild"),
         );
     } else {
+        // Packages can consume space, and either branch can advance during
+        // the reboot. Recheck before launcher can take the site offline.
+        let requirement = images::Requirement::live(&target, rootless, true, custom_rebuild);
+        guard_disk(
+            &target,
+            &discourse_label,
+            rootless,
+            &requirement,
+            &mut disk_recoveries,
+        )?;
+        build_target = requirement.target;
         stage(&discourse_label, "Running Discourse update");
         if let Err(error) = run_ssh_command_with_tail(
             &target,
@@ -1702,10 +1829,37 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
         after_info.commit.as_deref(),
         latest_commit.as_deref(),
     )?;
+    let inventory = images::Inventory::inspect(&target, rootless, &discourse_label);
     stage(&discourse_label, "Running cleanup");
     let cleanup =
         run_ssh_command_combined_named(&target, &commands.cleanup.command, "Docker cleanup")?;
     let reclaimed_space = parse_reclaimed_space(&cleanup);
+    let mut base_image_cleanup = Vec::new();
+    if options.prune_base_images
+        && let Some(inventory) = inventory
+    {
+        // An unknown target can still permit an update, but cannot authorise
+        // deleting tags. A skipped rebuild uses the verified local template.
+        if let Some(initial) = initial_images
+            && planned_tip == latest_commit
+            && commits_match(after_info.commit.as_deref(), latest_commit.as_deref())
+            && build_target == planned_requirement.target
+            && planned_rebuild == discourse_rebuilt
+        {
+            base_image_cleanup = inventory.prune(
+                &target,
+                rootless,
+                &discourse_label,
+                &initial,
+                build_target.as_deref(),
+            );
+        } else {
+            stage(
+                &discourse_label,
+                "Cannot confirm the initial inventory or planned build. Skipping tagged image cleanup.",
+            );
+        }
+    }
     // No OS version check after update; routine updates don't upgrade OS versions.
     stage(&discourse_label, "Fetching root disk usage");
     let root_disk_usage = match get_root_disk_usage(&target) {
@@ -1725,9 +1879,10 @@ fn run_update(discourse: &DiscourseConfig, force: bool, branch: &str) -> Result<
         after_version: after_info.version,
         after_commit: after_info.commit,
         reclaimed_space,
+        base_image_cleanup,
         before_os_version,
         root_disk_usage,
-        preflight_disk_recovery,
+        disk_recoveries,
         os_updated,
         server_rebooted,
         discourse_rebuilt,
@@ -2343,7 +2498,7 @@ fn build_changelog_payload(metadata: &UpdateMetadata) -> String {
     if metadata.server_rebooted {
         body.push("- [x] Server rebooted".to_string());
     }
-    if let Some(recovery) = &metadata.preflight_disk_recovery {
+    for recovery in &metadata.disk_recoveries {
         body.push(format!(
             "- [x] Preflight disk recovery: {} -> {} available",
             format_gib(recovery.initial_available_bytes),
@@ -2373,6 +2528,7 @@ fn build_changelog_payload(metadata: &UpdateMetadata) -> String {
             reclaimed
         ));
     }
+    body.extend(metadata.base_image_cleanup.iter().cloned());
     body.push(format!("- [x] Root disk usage (df -h /): {}", root_disk));
     let test_marker = std::env::var("DSC_TEST_MARKER").ok();
     if let Some(marker) = &test_marker {
@@ -2434,27 +2590,21 @@ fn fetch_latest_discourse_commit(branch: &str) -> Option<String> {
     if !resp.status().is_success() {
         return None;
     }
-    let sha = resp.text().ok()?.trim().to_string();
-    if sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        Some(sha)
-    } else {
-        None
-    }
+    let sha = resp.text_capped().ok()?.trim().to_string();
+    valid_commit(&sha).then_some(sha)
+}
+
+fn valid_commit(value: &str) -> bool {
+    (7..=40).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 fn commits_match(running_commit: Option<&str>, expected_commit: Option<&str>) -> bool {
-    let Some(running) = running_commit else {
+    let (Some(running), Some(expected)) = (running_commit, expected_commit) else {
         return false;
     };
     let running = running.trim();
-    if running.is_empty() {
-        return false;
-    }
-    let Some(expected) = expected_commit else {
-        return false;
-    };
     let expected = expected.trim();
-    if expected.is_empty() {
+    if !valid_commit(running) || !valid_commit(expected) {
         return false;
     }
     // Compare by the shorter of the two — the running commit from the

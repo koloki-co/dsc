@@ -50,6 +50,7 @@ pub use boards::{
     Board, BoardAssignee, BoardCard, BoardCardTag, BoardCardTopic, BoardColumn, BoardDetail,
     BoardOwner, BoardUpdate, BoardUserRef,
 };
+pub(crate) use client::ResponseBody;
 pub use client::{DiscourseClient, VersionInfo};
 pub use explorer::{
     ExplorerParamInfo, ExplorerQueryCatalogue, ExplorerQueryDetails, ExplorerQuerySummary,
