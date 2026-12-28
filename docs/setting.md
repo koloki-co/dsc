@@ -49,7 +49,7 @@ dsc -n setting set --tags staging max_invites_per_day 50   # preview
 dsc setting upload <discourse> <setting> <file> [--format text|json|yaml]
 ```
 
-**Unreleased, after 0.29.1:** upload a local file for one visible `upload` setting, such as `logo` or `llms_txt`. Upload the file separately to each forum that needs it. An upload URL belongs to the forum that issued it.
+**Since 0.30.0:** upload a local file for one visible `upload` setting, such as `logo` or `llms_txt`. Upload the file separately to each forum that needs it. An upload URL belongs to the forum that issued it.
 
 ``` { .bash .copy }
 dsc -n setting upload myforum logo ./logo.png

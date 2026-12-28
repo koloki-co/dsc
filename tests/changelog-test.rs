@@ -7,6 +7,74 @@
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 #[test]
+fn release_notes_must_be_generated_from_the_base_being_merged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", "/usr/bin:/bin")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    let tree = |version: &str| {
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("version = \"{version}\"\n"),
+        )
+        .unwrap();
+        git(&["add", "Cargo.toml"]);
+        git(&["write-tree"])
+    };
+    let old = tree("1.2.0");
+    let new = tree("1.2.1");
+    let base = git(&["commit-tree", &old, "-m", "base"]);
+    let later = git(&["commit-tree", &old, "-p", &base, "-m", "next"]);
+    let bump = |parent: &str, recorded: &str| {
+        let message = format!("chore(release): v1.2.1\n\nRelease-Base: {recorded}");
+        git(&["commit-tree", &new, "-p", parent, "-m", &message])
+    };
+    let merge =
+        |base: &str, head: &str| git(&["commit-tree", &new, "-p", base, "-p", head, "-m", "merge"]);
+    let check = |base: &str, tip: &str, pr: bool, ok: bool| {
+        let out = Command::new("bash")
+            .current_dir(root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/s/check-release-base"))
+            .args([base, tip])
+            .args(pr.then_some("--allow-unchanged"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        if !ok && tip != later {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Regenerate"));
+        }
+    };
+    let release = bump(&base, &base);
+    check(&base, &later, true, true); // Ordinary PR.
+    check(&base, &later, false, false); // Recovery requires a bump.
+    check(&base, &release, false, true);
+    for pr in [true, false] {
+        check(&base, &merge(&base, &release), pr, true);
+        check(&later, &merge(&later, &release), pr, false); // Stale PR.
+        check(&later, &bump(&later, &base), pr, false); // Rebase without regeneration.
+        check(&later, &merge(&release, &later), pr, false); // Update branch.
+        check(&later, &bump(&later, ""), pr, false);
+        check(&later, &merge(&later, &bump(&later, &later)), pr, true);
+    }
+}
+
+#[test]
 fn release_preserves_the_header_and_every_previous_section_even_without_old_tags() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

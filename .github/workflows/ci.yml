@@ -29,7 +29,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The test merge, its parents and the release commit's parent.
+          fetch-depth: 3
           persist-credentials: false
+
+      - name: Check release notes against the PR base
+        if: github.event_name == 'pull_request'
+        run: bash s/check-release-base HEAD^1 HEAD --allow-unchanged
 
       - name: Install Rust stable
         # Plain rustup, no third-party action: GitHub runners ship rustup,

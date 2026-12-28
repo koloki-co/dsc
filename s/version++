@@ -49,7 +49,8 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 git fetch origin main --quiet
-if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+base=$(git rev-parse HEAD)
+if [[ "$base" != "$(git rev-parse origin/main)" ]]; then
   echo "HEAD does not match origin/main. Update main before releasing." >&2
   exit 1
 fi
@@ -105,12 +106,13 @@ bash s/prepend-changelog "$tag"
 # lockfile.
 cargo update --workspace
 git add Cargo.toml Cargo.lock CHANGELOG.md
-git commit -m "chore(release): $tag"
+git commit -m "chore(release): $tag" -m "Release-Base: $base"
+bash s/check-release-base "$base" HEAD
 
 if [[ "$mode" == "pr" ]]; then
   release_branch="release/$tag"
   git branch -m "$release_branch"
-  git push --set-upstream origin "$release_branch"
+  git push --no-follow-tags --set-upstream origin "$release_branch"
   pr_url="$(gh pr create --base main --head "$release_branch" --title "chore(release): $tag" --body "Release $tag. Merging this PR triggers CI auto-tagging and the release workflows.")"
   echo
   echo "Opened release PR: $pr_url"
@@ -118,7 +120,7 @@ if [[ "$mode" == "pr" ]]; then
   exit 0
 fi
 
-git push origin main
+git push --no-follow-tags origin main
 
 echo
 echo "Release commit landed on main. CI will tag $tag and invoke the release workflows."

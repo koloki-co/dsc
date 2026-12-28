@@ -9,6 +9,12 @@ Releases are grouped from conventional-commit messages by [git-cliff](https://gi
 
 ### Bug fixes
 
+- **user**: Preview the resolved silence request (R73) ([2ec39a8](https://github.com/koloki-co/dsc/commit/2ec39a824c88d73ba64c5db11d49566e409644a0))
+
+- **post**: Publish revert evidence without replacing another record (R74) ([7f91ce7](https://github.com/koloki-co/dsc/commit/7f91ce743b7f8f7a48981b1282d46d2763b9f1a5))
+
+- **completions**: Match nested Fish options to the command path (R118) ([48299e1](https://github.com/koloki-co/dsc/commit/48299e19f748144eb7c8fe7e543847a4beabb71c))
+
 - **update**: Match only rootlesskit and test the full daemon probe in isolation ([5c28ea0](https://github.com/koloki-co/dsc/commit/5c28ea0e77452f40fe3437867681aec256fe943e))
 
 - **update**: Stop warning about the SSH user's own rootless Docker daemon ([38ae7c0](https://github.com/koloki-co/dsc/commit/38ae7c0100394c1a4f916f85c1639e0653d388b6))
@@ -45,6 +51,8 @@ Releases are grouped from conventional-commit messages by [git-cliff](https://gi
 
 ### Documentation
 
+- **roadmap**: Queue the migration from chrono to time as R117 ([5b6380b](https://github.com/koloki-co/dsc/commit/5b6380bcc0da068e660421059d29e1fce2945d09))
+
 - **update**: Align preview rules with live guards and constrain image removal ([a126fd6](https://github.com/koloki-co/dsc/commit/a126fd6b8a0c41e39eef736e9606304caeaa228d))
 
 - **roadmap**: Add R115 update check and R116 base image headroom ([caef2fa](https://github.com/koloki-co/dsc/commit/caef2fab66a92678ef2069f5efa3c848f8ead99b))
@@ -61,7 +69,17 @@ Releases are grouped from conventional-commit messages by [git-cliff](https://gi
 
 - **update**: Add a read-only update check and dry run (R115) ([1260758](https://github.com/koloki-co/dsc/commit/126075844fd92c82abcc3b5a767e3430b73db617))
 
+- **post**: Record a revision revert plan and outcome (R74) ([f23dc1c](https://github.com/koloki-co/dsc/commit/f23dc1c06621ea4741b02f14a68c395fe489b3ff))
+
+- **setting**: Upload and verify a site setting asset (R59) ([39ddb2b](https://github.com/koloki-co/dsc/commit/39ddb2b6970f9f26623a9a00c316d629aa901227))
+
+### Refactor
+
+- **time**: Replace chrono and preserve existing timestamp formats ([c9e62c2](https://github.com/koloki-co/dsc/commit/c9e62c214852f0fae12b0c2b7cf629de3ebb76f1))
+
 ### Tests
+
+- Check live fixture IDs and SSH settings on Rust 1.95 ([f5b7073](https://github.com/koloki-co/dsc/commit/f5b707306eee44113f94f39da1ff0d2f08fdc5e0))
 
 - **user**: Catch unexpected unsuspend bodies and share lookup checks ([a8bb35f](https://github.com/koloki-co/dsc/commit/a8bb35f8d9ad7112116a5f4057875401d720f8d6))
 

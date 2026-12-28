@@ -26,7 +26,7 @@ The probe gathers, as `KEY=VALUE` lines:
 | `ROOTLESS_APP` | `docker -H unix://$XDG_RUNTIME_DIR/docker.sock ps -a --filter name=^app$` | same, for the rootless socket |
 | `ROOTLESSKIT_USERS` | `ps -eo uid=,user:32=,comm=` | users with a different UID running `rootlesskit` |
 
-On `main` after 0.29.1, the probe compares numeric UIDs. During the 23 December fleet update, `ps` shortened `discourse` to `discour+`, so comparing names made `dsc update` warn about the SSH user's own daemon. The wider name column is for display only.
+Since 0.30.0, the probe compares numeric UIDs. During the 23 December fleet update, `ps` shortened `discourse` to `discour+`, so comparing names made `dsc update` warn about the SSH user's own daemon. The wider name column is for display only.
 
 Each `docker` call names its socket explicitly, so an inherited `DOCKER_HOST` cannot make both probes hit the same daemon. A disabled, inactive system `docker.service` is what Docker's own rootless setup leaves behind from the `docker-ce` package, so it does not count as a rootful installation in use. Without that rule, almost every rootless host would trigger the mixed-installation warning.
 

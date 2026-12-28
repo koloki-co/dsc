@@ -1,6 +1,6 @@
 # `dsc upcoming-change` and `dsc setting upload`
 
-> **Status: R59 phases 1-3 implemented.** Discovery on 3 September 2026 covered Discourse source and a 16-forum fleet audit. Phases 1-2 cover Upcoming Changes. Phase 3 adds `setting upload` (unreleased). [Upload tests](../../tests/setting-upload-test.rs) check the request sequence and recovery messages offline. Phase 4 still needs a resettable forum.
+> **Status: R59 phases 1-3 implemented.** Discovery on 3 September 2026 covered Discourse source and a 16-forum fleet audit. Phases 1-2 cover Upcoming Changes. Phase 3 added `setting upload` in 0.30.0. [Upload tests](../../tests/setting-upload-test.rs) check the request sequence and recovery messages offline. Phase 4 still needs a resettable forum.
 
 ## Problem
 
@@ -257,7 +257,7 @@ Do not add this upload mutation to the standard `s/test-live` suite until a prea
 | --- | --- | --- |
 | 1 | Upcoming Change list/show and typed API response | Small - implemented |
 | 2 | Explicit enable/disable with dry-run and post-verification | Small - implemented |
-| 3 | `setting upload` validated upload, binding, output, and failure recovery | Medium - implemented, unreleased |
+| 3 | `setting upload` validated upload, binding, output, and failure recovery | Medium - shipped in 0.30.0 |
 | 4 | Resettable-forum compatibility capture and documentation; automate only after cleanup is prearmable | Small |
 
 ## Backward compatibility

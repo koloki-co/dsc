@@ -34,7 +34,7 @@ dsc file push <DISCOURSE|all> <LOCAL_PATH> <REMOTE_PATH> [--tags <TAGS>] [-p] [-
 
     **0.29.1:** replacement can lose execute bits despite the preview. Matching contents skip permission changes, and `all` can write without confirmation if only one forum matches. Check permissions on previously deployed scripts.
 
-    **Unreleased changes after 0.29.1:** replacements preserve owner, group and mode unless overridden. New files default to `0600`. `all` requires `--yes` even for one match. A named host still writes without prompting.
+    **Since 0.30.0:** replacements preserve owner, group and mode unless overridden. New files default to `0600`. `all` requires `--yes` even for one match. A named host still writes without prompting.
 
 Preview the change across **all configured forums**. Check every destination and the proposed permissions. Use an absolute filename in a trusted directory.
 
