@@ -8,7 +8,7 @@ Manage outbound Discourse webhooks with an administrator API key.
 dsc webhook list <discourse> [--format text|json|yaml]
 ```
 
-Lists every configured webhook, following Discourse pagination. Output includes the ID, URL, state, delivery status, scopes, tags, and event types. Webhook signing secrets are never printed, and URL userinfo, query parameters, and fragments are redacted.
+Lists every configured webhook, following Discourse pagination. Output includes the ID, URL, state, delivery status, scopes, tags, and event types. `list` and `create` omit signing secrets and redact URL userinfo, query parameters and fragments. They show the path, so keep their output private if the receiving service puts a token there.
 
 ## dsc webhook create
 
@@ -18,7 +18,9 @@ dsc webhook create <discourse> <payload_url> [--content-type json|form] [--secre
 
 Creates an active wildcard webhook by default. `dsc` attaches Discourse's default event types, so the new webhook receives normal event deliveries. Per-event selection is not yet supported.
 
-The payload URL must be an absolute HTTP or HTTPS URL. To configure a signing secret, pipe it to `--secret-stdin`; it must contain at least 12 characters and cannot be blank. This avoids shell-history and process-list exposure. Neither the secret nor URL userinfo, query parameters, or fragments appear in normal or dry-run output.
+Use an absolute `http://` or `https://` URL with a host. `dsc` rejects a missing host or control characters before contacting the forum.
+
+To configure a signing secret, pipe it to `--secret-stdin`. It must contain at least 12 characters and cannot be blank. This keeps it out of the shell history and process list. Normal and dry-run output both omit the signing secret.
 
 ``` { .bash .copy }
 printf %s "$WEBHOOK_SECRET" | dsc webhook create myforum https://hooks.example.test/discourse --secret-stdin
@@ -30,7 +32,16 @@ printf %s "$WEBHOOK_SECRET" | dsc webhook create myforum https://hooks.example.t
 dsc webhook delete <discourse> <webhook_id> [--format text|json|yaml]
 ```
 
-Deletes a webhook by positive numeric ID. It looks the webhook up first, in both modes, and refuses an unknown ID before any write. The `--dry-run` preview and the result name the ID and the redacted payload URL; the preview also shows the exact `DELETE` request.
+Preview the deletion before running it:
+
+```text
+$ dsc --dry-run webhook delete myforum 7
+[dry-run] myforum: would delete webhook id:7 https://hooks.example.test (DELETE /admin/api/web_hooks/7.json)
+```
+
+Both modes fetch the webhook by its positive numeric ID. The command stops before writing if the lookup fails, the ID differs or the destination is invalid. If a known webhook appears to be missing, check the account's admin access. Discourse can hide admin routes behind a 404.
+
+The preview and text result show the destination scheme, host and any non-default port. They omit the path because it can contain a token. A successful deletion returns only `id` and `action` (`deleted`) in JSON and YAML.
 
 ## dsc webhook ping
 

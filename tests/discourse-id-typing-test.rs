@@ -41,6 +41,11 @@ const ALLOWED_AS_U64_SITES: &[(&str, &str)] = &[
     // Retry-after wait time from a rate-limit response header — a
     // duration, not an entity ID; Discourse never sends a negative wait.
     ("api/rate_limit.rs", ".and_then(|w| w.as_u64())"),
+    // Webhooks have positive IDs only. Deletion also requires an exact match.
+    (
+        "api/webhooks.rs",
+        r#"let Some(actual) = hook["id"].as_u64() else {"#,
+    ),
     // Tag group creation response: a *freshly created* tag group always
     // gets a new, positive ID from Discourse — there is no built-in
     // system tag group a create response could ever echo back.

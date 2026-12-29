@@ -74,6 +74,15 @@ fn get_body(path: &str) -> String {
     if p == "/admin/api/web_hooks.json" {
         return webhook_list_body(path);
     }
+    if let Some(id) = p
+        .strip_prefix("/admin/api/web_hooks/")
+        .and_then(|s| s.strip_suffix(".json"))
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        return format!(
+            r#"{{"web_hook":{{"id":{id},"payload_url":"https://user:url-canary@example.test/hooks/path-canary","secret":"secret-canary"}}}}"#
+        );
+    }
     if p == "/admin/permalinks.json" {
         return r#"[{"id":5,"url":"t/old-topic/7","topic_id":7,"topic_title":"Test topic","external_url":null,"tag_id":null,"user_id":null}]"#.to_string();
     }
@@ -952,9 +961,7 @@ fn dry_run_never_issues_a_mutating_request() {
                 output.lines().take(2).collect::<Vec<_>>().join(" | ")
             ));
         }
-        if *label == "webhook create"
-            && (output.contains("secret-canary") || output.contains("url-canary"))
-        {
+        if matches!(*label, "webhook create" | "webhook delete") && output.contains("-canary") {
             failures.push(format!(
                 "{label}: leaked a secret or URL credential in dry-run output: {output}"
             ));
@@ -1595,14 +1602,27 @@ fn webhook_mutations_use_verified_routes_and_payload() {
     assert!(!create_output.contains("server-secret-canary"));
     assert!(!create_output.contains("server-url-canary"));
 
-    // Webhook 51 is on the list's second page, so `delete` must paginate to
-    // resolve it before sending the DELETE.
-    let (delete_output, delete_ok) = run_dsc(
-        &["webhook", "delete", "mock", "51", "--format", "json"],
-        &config,
-    );
-    assert!(delete_ok, "webhook delete failed: {delete_output}");
-    assert!(!delete_output.contains("url-canary"));
+    // A delete must read only the requested webhook, even on a multi-page forum.
+    for format in ["json", "yaml"] {
+        let before = log.lock().unwrap().len();
+        let (output, ok) = run_dsc(
+            &["webhook", "delete", "mock", "51", "--format", format],
+            &config,
+        );
+        assert!(ok && !output.contains("-canary"), "{format}: {output}");
+        let result: serde_json::Value = match format {
+            "json" => serde_json::from_str(&output).unwrap(),
+            _ => serde_yaml::from_str(&output).unwrap(),
+        };
+        assert_eq!(result, serde_json::json!({"id":51, "action":"deleted"}));
+        assert_eq!(
+            &log.lock().unwrap()[before..],
+            [
+                "GET /admin/api/web_hooks/51.json\n",
+                "DELETE /admin/api/web_hooks/51.json\n"
+            ]
+        );
+    }
     let (ping_output, ping_ok) = run_dsc(
         &["webhook", "ping", "mock", "999", "--format", "json"],
         &config,
@@ -1623,11 +1643,6 @@ fn webhook_mutations_use_verified_routes_and_payload() {
             "web_hook%5Bweb_hook_event_type_ids%5D%5B%5D={event_type_id}"
         )));
     }
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.starts_with("DELETE /admin/api/web_hooks/51.json\n"))
-    );
     assert!(
         requests
             .iter()
