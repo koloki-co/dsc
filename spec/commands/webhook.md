@@ -34,18 +34,14 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
   - `--secret-stdin` - read the shared secret Discourse signs deliveries with from standard input. This avoids shell history and process-list exposure.
   - `--inactive` and `--no-verify-certificate` negate the two boolean fields that otherwise default on (`active`, `verify_certificate`).
   - A supplied secret must contain at least 12 characters and cannot be blank. It is never printed, including under `--dry-run`.
-  - Payload URL userinfo, query parameters, and fragments are redacted in every output format.
-- `delete` - remove a webhook by ID.
+  - `create` and `delete` require an explicit HTTP(S) host and reject control characters. A URL parser can otherwise treat a path token as the host in a URL such as `https:///token`.
+  - `list` and `create` redact payload URL userinfo, query parameters and fragments in every output format. They retain the path.
+- `delete` - look up one webhook by ID. Require a matching `web_hook.id` and a valid HTTP(S) destination before previewing or sending the DELETE. Both modes use the same resource path (R73).
 - `ping` - enqueue a one-off test delivery (Discourse's own "Ping" button
   in the admin UI). Any 2xx response counts as success; Discourse's ping
   route isn't documented to return meaningful body content.
 
-`create`, `delete`, and `ping` all honour `--dry-run` - each enqueues a real
-side effect on the forum (a webhook row, its deletion, or a live test
-delivery job), so all three print a `[dry-run] ...` plan and return without
-modifying the forum. `create` makes one read-only request to resolve and show
-the exact default event types it would attach. `list` is read-only and ignores
-`--dry-run`.
+`create`, `delete` and `ping` honour `--dry-run`. The preview prints a plan and makes no changes. `create` fetches the default event types. `delete` fetches the requested webhook. `list` is read-only and ignores `--dry-run`.
 
 ## Endpoints used
 
@@ -53,21 +49,23 @@ the exact default event types it would attach. `list` is read-only and ignores
 |---|---|---|
 | `list`   | `GET`    | `/admin/api/web_hooks.json` |
 | `create` | `POST`   | `/admin/api/web_hooks.json` |
-| `delete` | `DELETE` | `/admin/api/web_hooks/{id}.json` |
+| `delete` | `GET`, then `DELETE` unless previewing | `/admin/api/web_hooks/{id}.json` |
 | `ping`   | `POST`   | `/admin/api/web_hooks/{id}/ping.json` |
 
 `list` follows Discourse's offset pagination (`?offset=N`, 50 rows per page) until its `total_rows_web_hooks` count is reached. `create` first fetches default event types, then sends permitted `web_hook[...]` form fields (`payload_url`, `content_type`, `secret`, `wildcard_web_hook`, `active`, `verify_certificate`, and `web_hook_event_type_ids[]`).
 
-The contract was confirmed against the [Discourse webhook controller](https://github.com/discourse/discourse/blob/main/app/controllers/admin/web_hooks_controller.rb) and [admin serializer](https://github.com/discourse/discourse/blob/main/app/serializers/admin_web_hook_serializer.rb).
+The [Discourse webhook controller](https://github.com/discourse/discourse/blob/2ed758bafbb338965b0e0822fcee505682a827b0/app/controllers/admin/web_hooks_controller.rb) uses the same `fetch_web_hook` for `show` and `destroy`. A single lookup avoids downloading every webhook's signing secret from the paginated index. A 404 stops the command, including when Discourse hides an admin route.
+
+The relevant fields from `show` are `{"web_hook":{"id":7,"payload_url":"https://hooks.example.test/incoming"},"extras":{}}`. Deletion checks the named fields under `web_hook` and ignores unrelated metadata. An array cannot identify the target, even if its values appear in the expected order.
 
 ## Output
 
 - **text** (default): `list` prints one line per webhook - ID, payload URL,
   `events:all|selected`, `active|inactive`. `create` prints the new
   webhook's ID plus the fields it was created with.
-- **json** / **yaml**: safe webhook records with ID, redacted payload URL, delivery and scope fields, categories, groups, tags, and event types.
+- **json** / **yaml**: `list` and `create` return webhook records with ID, redacted payload URL, delivery and scope fields, categories, groups, tags and event types. `delete` and `ping` return only `id` and `action`.
 
-Discourse's admin serializer includes webhook signing secrets. `dsc` deliberately converts server responses to an explicit public type that omits those secrets, so later server fields cannot accidentally appear in JSON or YAML output.
+Discourse's [admin serializer](https://github.com/discourse/discourse/blob/2ed758bafbb338965b0e0822fcee505682a827b0/app/serializers/admin_web_hook_serializer.rb) includes webhook signing secrets. `dsc` omits these from public records and keeps server error bodies and rejected JSON values out of webhook diagnostics. The delete preview and text result show only the ID and destination origin, since a path can contain a token. The preview also shows the exact DELETE request.
 
 ## Notes
 

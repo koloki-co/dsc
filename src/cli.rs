@@ -3350,7 +3350,7 @@ pub enum WebhookCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
-    /// Delete a webhook by ID.
+    /// Verify and delete a webhook by ID. Use --dry-run to preview the destination and request.
     #[command(visible_alias = "rm")]
     Delete {
         /// Discourse name.

@@ -446,6 +446,45 @@ const SERVER_WEBHOOKS_JSON: &str = r#"{"web_hooks":[],
 "extras":{"default_event_types":[5,{"id":1,"name":"topic_event"},3,5,0]},
 "total_rows_web_hooks":0}"#;
 
+/// Discourse's show route wraps one webhook and includes its signing secret.
+/// The delivery URL can contain a bearer token even in the path.
+fn webhook_lookup(path: &str) -> (&'static str, String) {
+    let body = match path {
+        "/admin/api/web_hooks/7.json" => {
+            r#"{"web_hook":{"id":7,"payload_url":"https://user:url-canary@hooks.example.test:8443/services/path-canary?token=query-canary#fragment-canary","secret":"secret-canary"},"extras":{}}"#
+        }
+        "/admin/api/web_hooks/8.json" => {
+            r#"{"web_hook":{"id":8,"payload_url":"https://other.example.test/plain","active":false,"tags":null}}"#
+        }
+        "/admin/api/web_hooks/9.json" => {
+            r#"{"web_hook":{"id":7,"payload_url":"https://wrong.example.test/"}}"#
+        }
+        "/admin/api/web_hooks/10.json" => r#"{"web_hook":{"id":10,"secret":"secret-canary"}}"#,
+        "/admin/api/web_hooks/11.json" => {
+            r#"{"web_hook":{"id":"id-canary","payload_url":"https://hooks.example.test/"}}"#
+        }
+        "/admin/api/web_hooks/12.json" => {
+            return (
+                "HTTP/1.1 403 Forbidden",
+                r#"{"errors":["body-canary"]}"#.into(),
+            );
+        }
+        "/admin/api/web_hooks/13.json" => {
+            r#"{"web_hook":{"id":13,"payload_url":"https://hooks.example.test/path-canary"}}"#
+        }
+        "/admin/api/web_hooks/14.json" => {
+            r#"[{"id":14,"payload_url":"https://hooks.example.test/"}]"#
+        }
+        "/admin/api/web_hooks/15.json" => r#"{"web_hook":[15,"https://hooks.example.test/"]}"#,
+        "/admin/api/web_hooks/16.json" => {
+            r#"{"web_hook":{"id":16,"payload_url":"https:///path-canary"}}"#
+        }
+        "/admin/api/web_hooks/17.json" => r#"{"web_hook": "secret-canary"#,
+        _ => return ("HTTP/1.1 404 Not Found", "{}".into()),
+    };
+    ("HTTP/1.1 200 OK", body.into())
+}
+
 /// The server returns the canonical spelling even for mixed-case lookups.
 const SERVER_SUSPEND_USER_JSON: &str =
     r#"{"user":{"id":4242,"username":"troublemaker","suspended_till":null}}"#;
@@ -598,13 +637,22 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "HTTP/1.1 200 OK",
             serde_json::json!({ "permalink": { "id": id, "url": sent_url } }).to_string(),
         )
-    } else if method == "DELETE" && path.starts_with("/admin/permalinks/") {
+    } else if method == "DELETE"
+        && (path.starts_with("/admin/permalinks/") || path.starts_with("/admin/api/web_hooks/"))
+    {
         recorder
             .lock()
             .expect("recorder lock")
             .puts
             .push((format!("DELETE {path}"), body));
-        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+        if path == "/admin/api/web_hooks/13.json" {
+            (
+                "HTTP/1.1 403 Forbidden",
+                r#"{"errors":["delete-canary"]}"#.into(),
+            )
+        } else {
+            ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
+        }
     } else if method == "GET" && path == "/admin/customize/emojis.json" {
         let recorder = recorder.lock().expect("recorder lock");
         let remaining: Vec<serde_json::Value> = SERVER_EMOJI_NAMES
@@ -966,6 +1014,8 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
         ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
     } else if method == "GET" && path == "/admin/api/web_hooks.json?offset=0" {
         ("HTTP/1.1 200 OK", SERVER_WEBHOOKS_JSON.to_string())
+    } else if method == "GET" && path.starts_with("/admin/api/web_hooks/") {
+        webhook_lookup(path)
     } else if method == "POST" && path == "/admin/api/web_hooks.json" {
         // `webhook create`: each sent form field is recorded under the name
         // the plan uses for it, in the plan's vocabulary (`content_type` as
@@ -1581,6 +1631,7 @@ fn assert_lookup_refused(args: &[&str], reason: &str) {
         assert!(output.stdout.is_empty(), "{command:?}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(reason), "{command:?}: {stderr}");
+        assert!(!stderr.contains("-canary"), "{command:?}: {stderr}");
         assert!(
             recorder.lock().expect("recorder lock").puts.is_empty(),
             "{command:?} must stop at the failed lookup"
@@ -3656,6 +3707,61 @@ fn webhook_create_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
             "the real `webhook create` run must send exactly one POST"
         );
     }
+}
+
+#[test]
+fn webhook_delete_previews_and_reports_the_requested_webhook() {
+    for (id, origin) in [
+        ("7", "https://hooks.example.test:8443"),
+        ("8", "https://other.example.test"),
+    ] {
+        let webhook = format!("webhook id:{id} {origin}");
+        let output = assert_single_request(
+            &["webhook", "delete", "mock", id],
+            &format!("delete {webhook}"),
+            &format!("DELETE /admin/api/web_hooks/{id}.json"),
+            "",
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            format!("Deleted {webhook}")
+        );
+    }
+}
+
+#[test]
+fn webhook_delete_refuses_unverified_targets_in_both_modes() {
+    for (id, reason) in [
+        ("99", "webhook not found: 99"),
+        ("9", "requested webhook 9, got 7"),
+        ("10", "webhook payload URL"),
+        ("11", "invalid webhook ID"),
+        ("12", "403 Forbidden"),
+        ("14", "invalid webhook ID"),
+        ("15", "invalid webhook ID"),
+        ("16", "webhook payload URL"),
+        ("17", "parsing webhook lookup response"),
+    ] {
+        assert_lookup_refused(&["webhook", "delete", "mock", id], reason);
+    }
+}
+
+#[test]
+fn webhook_delete_failure_reports_the_status_without_server_secrets() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().unwrap();
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let output = run_dsc(&["webhook", "delete", "mock", "13"], &config);
+    assert!(!output.status.success() && output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("403 Forbidden") && !stderr.contains("-canary"),
+        "{stderr}"
+    );
+    assert_eq!(
+        recorder.lock().unwrap().puts,
+        [("DELETE /admin/api/web_hooks/13.json".into(), String::new())]
+    );
 }
 
 /// Parse `dsc group add`'s plan into the shape the mock records the real

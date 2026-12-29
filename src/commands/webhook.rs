@@ -5,9 +5,13 @@
 //! `dsc webhook list|create|delete|ping` — basic outbound webhook
 //! administration (`/admin/api/web_hooks.json`).
 
-use crate::api::{DiscourseClient, WebhookSummary, redact_webhook_url};
+use crate::api::{
+    DiscourseClient, WebhookSummary, parse_webhook_url, redact_webhook_url, webhook_path,
+};
 use crate::cli::ListFormat;
-use crate::commands::common::{emit_result, emit_with, ensure_api_credentials, select_discourse};
+use crate::commands::common::{
+    emit_result, emit_with, ensure_api_credentials, not_found, select_discourse,
+};
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
@@ -126,6 +130,7 @@ pub fn webhook_create(
     })
 }
 
+/// Resolve the webhook before previewing or deleting it.
 pub fn webhook_delete(
     config: &Config,
     discourse_name: &str,
@@ -136,17 +141,27 @@ pub fn webhook_delete(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    let origin = client
+        .webhook_origin(webhook_id)?
+        .ok_or_else(|| not_found("webhook", webhook_id))?;
+    let description = format!("webhook id:{webhook_id} {origin}");
 
     if dry_run {
         println!(
-            "[dry-run] {}: would delete webhook id:{}",
-            discourse.name, webhook_id
+            "[dry-run] {}: would delete {description} (DELETE {})",
+            discourse.name,
+            webhook_path(webhook_id)
         );
         return Ok(());
     }
 
     client.delete_webhook(webhook_id)?;
-    emit_action(format, webhook_id, "deleted")
+    emit_action(
+        format,
+        webhook_id,
+        "deleted",
+        &format!("Deleted {description}"),
+    )
 }
 
 /// Enqueue a test delivery for a webhook. Honours `--dry-run` like the other
@@ -173,7 +188,12 @@ pub fn webhook_ping(
     }
 
     client.ping_webhook(webhook_id)?;
-    emit_action(format, webhook_id, "pinged")
+    emit_action(
+        format,
+        webhook_id,
+        "pinged",
+        &format!("Pinged webhook id:{webhook_id} (test delivery enqueued)"),
+    )
 }
 
 fn webhook_url(webhook: &WebhookSummary) -> &str {
@@ -185,13 +205,7 @@ fn webhook_url(webhook: &WebhookSummary) -> &str {
 }
 
 fn validate_create_input(payload_url: &str, secret: Option<&str>) -> Result<()> {
-    let parsed = reqwest::Url::parse(payload_url)
-        .map_err(|_| anyhow!("webhook payload URL must be an absolute HTTP(S) URL"))?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        return Err(anyhow!(
-            "webhook payload URL must be an absolute HTTP(S) URL"
-        ));
-    }
+    parse_webhook_url(payload_url)?;
     if let Some(secret) = secret
         && (secret.trim().is_empty() || secret.chars().count() < 12)
     {
@@ -257,17 +271,8 @@ struct WebhookActionResult {
     action: &'static str,
 }
 
-fn emit_action(format: ListFormat, webhook_id: u64, action: &'static str) -> Result<()> {
-    let result = WebhookActionResult {
-        id: webhook_id,
-        action,
-    };
-    let text = match action {
-        "deleted" => format!("Deleted webhook id:{webhook_id}"),
-        "pinged" => format!("Pinged webhook id:{webhook_id} (test delivery enqueued)"),
-        _ => format!("Webhook id:{webhook_id}: {action}"),
-    };
-    emit_result(format, &result, &text)
+fn emit_action(format: ListFormat, id: u64, action: &'static str, text: &str) -> Result<()> {
+    emit_result(format, &WebhookActionResult { id, action }, text)
 }
 
 #[cfg(test)]
@@ -277,9 +282,12 @@ mod tests {
     #[test]
     fn create_input_requires_an_absolute_http_url() {
         assert!(validate_create_input("https://hooks.example.test/incoming", None).is_ok());
+        assert!(validate_create_input("http://hooks.example.test:8080/incoming", None).is_ok());
         assert!(validate_create_input("ftp://hooks.example.test/incoming", None).is_err());
         assert!(validate_create_input("/relative", None).is_err());
         assert!(validate_create_input("https://", None).is_err());
+        assert!(validate_create_input("https:///token", None).is_err());
+        assert!(validate_create_input("https://hooks.example.test/\ntoken", None).is_err());
     }
 
     #[test]

@@ -4,13 +4,35 @@
 
 use super::client::{DiscourseClient, ResponseBody};
 use super::error::http_error;
-use anyhow::{Context, Result, anyhow};
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use reqwest::{StatusCode, Url, blocking::Response};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::collections::HashSet;
 
 const WEBHOOKS_PATH: &str = "/admin/api/web_hooks.json";
 const WEBHOOK_PAGE_SIZE: usize = 50;
 const MAX_WEBHOOK_PAGES: usize = 1_000;
+
+/// The same resource is used for the lookup, preview and DELETE.
+pub(crate) fn webhook_path(id: u64) -> String {
+    format!("/admin/api/web_hooks/{id}.json")
+}
+
+/// Validate a submitted or returned URL without including it in an error.
+pub(crate) fn parse_webhook_url(value: &str) -> Result<Url> {
+    const INVALID: &str = "webhook payload URL must be an absolute HTTP(S) URL";
+    // URL parsers repair `https:///token` by treating the token as the host.
+    // Require an explicit authority before displaying the origin.
+    let (scheme, rest) = value.split_once("://").context(INVALID)?;
+    ensure!(
+        (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+            && !rest.starts_with(['/', '\\'])
+            && !value.chars().any(char::is_control),
+        INVALID
+    );
+    Url::parse(value).ok().context(INVALID)
+}
 
 /// A webhook event type returned by Discourse.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -139,6 +161,54 @@ struct WebhookPage {
     total_rows_web_hooks: Option<usize>,
 }
 
+// Read only the named fields needed for deletion. Serde also accepts positional
+// arrays for a derived struct, which cannot establish the identity of a hook.
+fn verified_webhook_origin(response: &Value, id: u64) -> Result<String> {
+    let hook = &response["web_hook"];
+    let Some(actual) = hook["id"].as_u64() else {
+        bail!("missing or invalid webhook ID in lookup response");
+    };
+    ensure!(actual == id, "requested webhook {id}, got {actual}");
+    let url = hook["payload_url"]
+        .as_str()
+        .context("missing webhook payload URL in lookup response")?;
+    Ok(parse_webhook_url(url)?.origin().ascii_serialization())
+}
+
+// Webhook responses can include signing secrets and delivery credentials.
+// Preserve status hints, but never echo an error body or a rejected JSON value.
+fn webhook_response(action: &str, result: Result<Response>) -> Result<Response> {
+    let response = result.map_err(|error| {
+        // The retry helper can include server text when it exhausts retries.
+        match error.downcast::<reqwest::Error>() {
+            Ok(error) => anyhow!(error.without_url()).context(format!("sending {action} request")),
+            Err(_) => anyhow!("{action} request failed (details redacted)"),
+        }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(http_error(
+            &format!("{action} request"),
+            status,
+            "webhook response body redacted",
+        ));
+    }
+    Ok(response)
+}
+
+fn webhook_json<T: DeserializeOwned>(action: &str, result: Result<Response>) -> Result<T> {
+    let text = webhook_response(action, result)?
+        .text_capped()
+        .with_context(|| format!("reading {action} response"))?;
+    serde_json::from_str(&text).map_err(|error| {
+        anyhow!(
+            "parsing {action} response at line {} column {}",
+            error.line(),
+            error.column()
+        )
+    })
+}
+
 impl DiscourseClient {
     pub fn list_webhooks(&self) -> Result<Vec<WebhookSummary>> {
         let mut hooks = Vec::new();
@@ -164,15 +234,24 @@ impl DiscourseClient {
     }
 
     fn webhook_page(&self, offset: usize) -> Result<WebhookPage> {
-        let response = self.get(&format!("{WEBHOOKS_PATH}?offset={offset}"))?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading webhook list response")?;
-        if !status.is_success() {
-            return Err(http_error("webhook list request", status, &text));
+        webhook_json(
+            "webhook list",
+            self.get(&format!("{WEBHOOKS_PATH}?offset={offset}")),
+        )
+    }
+
+    /// Verify the ID and return only the destination origin. A webhook URL
+    /// can carry a bearer token in its path as well as in its query string.
+    pub(crate) fn webhook_origin(&self, id: u64) -> Result<Option<String>> {
+        let response = self.get(&webhook_path(id));
+        if response
+            .as_ref()
+            .is_ok_and(|r| r.status() == StatusCode::NOT_FOUND)
+        {
+            return Ok(None);
         }
-        serde_json::from_str(&text).context("parsing webhook list response")
+        let lookup = webhook_json("webhook lookup", response)?;
+        verified_webhook_origin(&lookup, id).map(Some)
     }
 
     /// Create a webhook. `content_type` is Discourse's integer encoding:
@@ -194,20 +273,11 @@ impl DiscourseClient {
             verify_certificate,
             event_type_ids,
         )?;
-        let response =
-            self.send_retrying(|| Ok(self.post("/admin/api/web_hooks.json")?.form(&payload)))?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading webhook create response")?;
-        if !status.is_success() {
-            return Err(http_error("webhook create request", status, &text));
-        }
-        let value: serde_json::Value =
-            serde_json::from_str(&text).context("parsing webhook create response")?;
-        let hook_obj = value.get("web_hook").unwrap_or(&value);
-        let created: WebhookWire =
-            serde_json::from_value(hook_obj.clone()).context("deserialising created webhook")?;
+        let response = self.send_retrying(|| Ok(self.post(WEBHOOKS_PATH)?.form(&payload)));
+        let value: Value = webhook_json("webhook create", response)?;
+        let hook = value.get("web_hook").unwrap_or(&value);
+        let created =
+            WebhookWire::deserialize(hook).map_err(|_| anyhow!("deserialising created webhook"))?;
         Ok(created.into())
     }
 
@@ -231,32 +301,19 @@ impl DiscourseClient {
         Ok(event_type_ids)
     }
 
+    /// Delete one webhook by ID.
     pub fn delete_webhook(&self, webhook_id: u64) -> Result<()> {
-        let path = format!("/admin/api/web_hooks/{}.json", webhook_id);
-        let response = self.send_retrying(|| self.delete_builder(&path))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response
-                .text_capped()
-                .unwrap_or_else(|_| "<failed to read response body>".to_string());
-            return Err(http_error("webhook delete request", status, &text));
-        }
+        let path = webhook_path(webhook_id);
+        let response = self.send_retrying(|| self.delete_builder(&path));
+        webhook_response("webhook delete", response)?;
         Ok(())
     }
 
-    /// Enqueue a test delivery. Discourse's ping route likely returns 200
-    /// with no meaningful body (or a small ack JSON), so only the status
-    /// code is checked — any 2xx counts as success.
+    /// Enqueue a test delivery. Any 2xx response counts as success.
     pub fn ping_webhook(&self, webhook_id: u64) -> Result<()> {
-        let path = format!("/admin/api/web_hooks/{}/ping.json", webhook_id);
-        let response = self.send_retrying(|| self.post(&path))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response
-                .text_capped()
-                .unwrap_or_else(|_| "<failed to read response body>".to_string());
-            return Err(http_error("webhook ping request", status, &text));
-        }
+        let path = format!("/admin/api/web_hooks/{webhook_id}/ping.json");
+        let response = self.send_retrying(|| self.post(&path));
+        webhook_response("webhook ping", response)?;
         Ok(())
     }
 }
@@ -374,6 +431,40 @@ mod tests {
             "web_hook_event_types": []
         }))
         .expect("wire webhook")
+    }
+
+    #[test]
+    fn lookup_requires_the_requested_webhook_and_an_http_destination() {
+        let lookup = |url: &str| json!({"web_hook":{"id":7, "payload_url":url}});
+        assert_eq!(
+            verified_webhook_origin(
+                &lookup("HTTPS://user:pass@[::1]:443/token?query#fragment"),
+                7
+            )
+            .unwrap(),
+            "https://[::1]"
+        );
+        assert!(verified_webhook_origin(&lookup("https://example.test"), 8).is_err());
+        for url in [
+            "",
+            "invalid",
+            "ftp://example.test",
+            "/private",
+            "https:/token",
+            "https:///token",
+            "https://\\token",
+            "http://\n/token",
+        ] {
+            assert!(verified_webhook_origin(&lookup(url), 7).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn webhook_retry_failure_omits_server_text() {
+        let error = anyhow!("rate-limited after 5 retries: secret-canary");
+        let err = webhook_response("webhook delete", Err(error)).unwrap_err();
+        assert!(err.to_string().contains("webhook delete"));
+        assert!(!format!("{err:#}").contains("secret-canary"));
     }
 
     #[test]
