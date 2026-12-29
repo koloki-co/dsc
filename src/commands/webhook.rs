@@ -7,7 +7,9 @@
 
 use crate::api::{DiscourseClient, WebhookSummary, redact_webhook_url};
 use crate::cli::ListFormat;
-use crate::commands::common::{emit_result, emit_with, ensure_api_credentials, select_discourse};
+use crate::commands::common::{
+    emit_result, emit_with, ensure_api_credentials, not_found, select_discourse,
+};
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
@@ -136,17 +138,38 @@ pub fn webhook_delete(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    // Resolve the webhook in both modes so the preview names the hook the
+    // real run removes, and an unknown ID fails before any write.
+    let current = client
+        .list_webhooks()?
+        .into_iter()
+        .find(|hook| hook.id == webhook_id)
+        .ok_or_else(|| not_found("webhook", webhook_id))?;
+    let described = format!("webhook id:{webhook_id} {}", webhook_url(&current));
 
     if dry_run {
         println!(
-            "[dry-run] {}: would delete webhook id:{}",
-            discourse.name, webhook_id
+            "[dry-run] {}: would delete {described} (DELETE {})",
+            discourse.name,
+            webhook_path(webhook_id)
         );
         return Ok(());
     }
 
     client.delete_webhook(webhook_id)?;
-    emit_action(format, webhook_id, "deleted")
+    emit_result(
+        format,
+        &WebhookActionResult {
+            id: webhook_id,
+            action: "deleted",
+        },
+        &format!("Deleted {described}"),
+    )
+}
+
+/// The admin path `webhook delete` sends its request to.
+fn webhook_path(webhook_id: u64) -> String {
+    format!("/admin/api/web_hooks/{webhook_id}.json")
 }
 
 /// Enqueue a test delivery for a webhook. Honours `--dry-run` like the other
@@ -263,7 +286,6 @@ fn emit_action(format: ListFormat, webhook_id: u64, action: &'static str) -> Res
         action,
     };
     let text = match action {
-        "deleted" => format!("Deleted webhook id:{webhook_id}"),
         "pinged" => format!("Pinged webhook id:{webhook_id} (test delivery enqueued)"),
         _ => format!("Webhook id:{webhook_id}: {action}"),
     };

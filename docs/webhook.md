@@ -30,7 +30,7 @@ printf %s "$WEBHOOK_SECRET" | dsc webhook create myforum https://hooks.example.t
 dsc webhook delete <discourse> <webhook_id> [--format text|json|yaml]
 ```
 
-Deletes a webhook by positive numeric ID.
+Deletes a webhook by positive numeric ID. It looks the webhook up first, in both modes, and refuses an unknown ID before any write. The `--dry-run` preview and the result name the ID and the redacted payload URL; the preview also shows the exact `DELETE` request.
 
 ## dsc webhook ping
 

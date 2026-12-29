@@ -1595,11 +1595,14 @@ fn webhook_mutations_use_verified_routes_and_payload() {
     assert!(!create_output.contains("server-secret-canary"));
     assert!(!create_output.contains("server-url-canary"));
 
+    // Webhook 51 is on the list's second page, so `delete` must paginate to
+    // resolve it before sending the DELETE.
     let (delete_output, delete_ok) = run_dsc(
-        &["webhook", "delete", "mock", "999", "--format", "json"],
+        &["webhook", "delete", "mock", "51", "--format", "json"],
         &config,
     );
     assert!(delete_ok, "webhook delete failed: {delete_output}");
+    assert!(!delete_output.contains("url-canary"));
     let (ping_output, ping_ok) = run_dsc(
         &["webhook", "ping", "mock", "999", "--format", "json"],
         &config,
@@ -1623,7 +1626,7 @@ fn webhook_mutations_use_verified_routes_and_payload() {
     assert!(
         requests
             .iter()
-            .any(|request| request.starts_with("DELETE /admin/api/web_hooks/999.json\n"))
+            .any(|request| request.starts_with("DELETE /admin/api/web_hooks/51.json\n"))
     );
     assert!(
         requests

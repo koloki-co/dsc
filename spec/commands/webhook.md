@@ -35,7 +35,7 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
   - `--inactive` and `--no-verify-certificate` negate the two boolean fields that otherwise default on (`active`, `verify_certificate`).
   - A supplied secret must contain at least 12 characters and cannot be blank. It is never printed, including under `--dry-run`.
   - Payload URL userinfo, query parameters, and fragments are redacted in every output format.
-- `delete` - remove a webhook by ID.
+- `delete` - remove a webhook by ID. It resolves the ID from the paginated list first, in both modes, so an unknown ID fails before any write and the preview names the redacted payload URL and the exact `DELETE` request (R73).
 - `ping` - enqueue a one-off test delivery (Discourse's own "Ping" button
   in the admin UI). Any 2xx response counts as success; Discourse's ping
   route isn't documented to return meaningful body content.
@@ -44,8 +44,8 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
 side effect on the forum (a webhook row, its deletion, or a live test
 delivery job), so all three print a `[dry-run] ...` plan and return without
 modifying the forum. `create` makes one read-only request to resolve and show
-the exact default event types it would attach. `list` is read-only and ignores
-`--dry-run`.
+the exact default event types it would attach, and `delete` reads the webhook
+list to resolve its target. `list` is read-only and ignores `--dry-run`.
 
 ## Endpoints used
 

@@ -442,9 +442,13 @@ fn server_permalink(id: u64) -> Option<serde_json::Value> {
 /// bare-ID and object shapes, repeat one ID and include a non-positive ID, so
 /// both phases must apply the same sort, dedup and filter: the plan must name
 /// `1,3,5` and the real run must send exactly those IDs in that order.
-const SERVER_WEBHOOKS_JSON: &str = r#"{"web_hooks":[],
+/// `webhook delete` resolves its target from the same page. Webhook 7's
+/// payload URL carries credentials and a query, which every output must redact.
+const SERVER_WEBHOOKS_JSON: &str = r#"{"web_hooks":[
+{"id":7,"payload_url":"https://user:url-canary@hooks.example.test/discourse?token=query-canary","content_type":1,"active":true,"wildcard_web_hook":true,"secret":"secret-canary","verify_certificate":true},
+{"id":8,"payload_url":"https://hooks.example.test/plain","content_type":2,"active":false,"wildcard_web_hook":true,"verify_certificate":true}],
 "extras":{"default_event_types":[5,{"id":1,"name":"topic_event"},3,5,0]},
-"total_rows_web_hooks":0}"#;
+"total_rows_web_hooks":2}"#;
 
 /// The server returns the canonical spelling even for mixed-case lookups.
 const SERVER_SUSPEND_USER_JSON: &str =
@@ -598,7 +602,9 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "HTTP/1.1 200 OK",
             serde_json::json!({ "permalink": { "id": id, "url": sent_url } }).to_string(),
         )
-    } else if method == "DELETE" && path.starts_with("/admin/permalinks/") {
+    } else if method == "DELETE"
+        && (path.starts_with("/admin/permalinks/") || path.starts_with("/admin/api/web_hooks/"))
+    {
         recorder
             .lock()
             .expect("recorder lock")
@@ -3656,6 +3662,34 @@ fn webhook_create_dry_run_plan_matches_the_real_run_against_the_same_frozen_stat
             "the real `webhook create` run must send exactly one POST"
         );
     }
+}
+
+#[test]
+fn webhook_delete_previews_and_reports_the_requested_webhook() {
+    for (id, url) in [
+        ("7", "https://***@hooks.example.test/discourse?redacted"),
+        ("8", "https://hooks.example.test/plain"),
+    ] {
+        let webhook = format!("webhook id:{id} {url}");
+        let output = assert_single_request(
+            &["webhook", "delete", "mock", id],
+            &format!("delete {webhook}"),
+            &format!("DELETE /admin/api/web_hooks/{id}.json"),
+            "",
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            format!("Deleted {webhook}")
+        );
+    }
+}
+
+#[test]
+fn webhook_delete_refuses_an_unknown_id_in_both_modes() {
+    assert_lookup_refused(
+        &["webhook", "delete", "mock", "99"],
+        "webhook not found: 99",
+    );
 }
 
 /// Parse `dsc group add`'s plan into the shape the mock records the real
