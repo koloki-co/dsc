@@ -39,9 +39,9 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
 - `delete` - look up one webhook by ID. Require a matching `web_hook.id` and a valid HTTP(S) destination before previewing or sending the DELETE. Both modes use the same resource path (R73).
 - `ping` - enqueue a one-off test delivery (Discourse's own "Ping" button
   in the admin UI). Any 2xx response counts as success; Discourse's ping
-  route isn't documented to return meaningful body content.
+  route isn't documented to return meaningful body content. Like `delete`, both modes look up the webhook first and require a matching ID and valid destination before previewing or sending the POST (R73).
 
-`create`, `delete` and `ping` honour `--dry-run`. The preview prints a plan and makes no changes. `create` fetches the default event types. `delete` fetches the requested webhook. `list` is read-only and ignores `--dry-run`.
+`create`, `delete` and `ping` honour `--dry-run`. The preview prints a plan and makes no changes. `create` fetches the default event types. `delete` and `ping` fetch the requested webhook. `list` is read-only and ignores `--dry-run`.
 
 ## Endpoints used
 
@@ -50,7 +50,7 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
 | `list`   | `GET`    | `/admin/api/web_hooks.json` |
 | `create` | `POST`   | `/admin/api/web_hooks.json` |
 | `delete` | `GET`, then `DELETE` unless previewing | `/admin/api/web_hooks/{id}.json` |
-| `ping`   | `POST`   | `/admin/api/web_hooks/{id}/ping.json` |
+| `ping`   | `GET /admin/api/web_hooks/{id}.json`, then `POST` unless previewing | `/admin/api/web_hooks/{id}/ping.json` |
 
 `list` follows Discourse's offset pagination (`?offset=N`, 50 rows per page) until its `total_rows_web_hooks` count is reached. `create` first fetches default event types, then sends permitted `web_hook[...]` form fields (`payload_url`, `content_type`, `secret`, `wildcard_web_hook`, `active`, `verify_certificate`, and `web_hook_event_type_ids[]`).
 

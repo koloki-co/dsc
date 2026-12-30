@@ -19,6 +19,11 @@ pub(crate) fn webhook_path(id: u64) -> String {
     format!("/admin/api/web_hooks/{id}.json")
 }
 
+/// The test-delivery route. The preview and the real run use this one path.
+pub(crate) fn webhook_ping_path(id: u64) -> String {
+    format!("/admin/api/web_hooks/{id}/ping.json")
+}
+
 /// Validate a submitted or returned URL without including it in an error.
 pub(crate) fn parse_webhook_url(value: &str) -> Result<Url> {
     const INVALID: &str = "webhook payload URL must be an absolute HTTP(S) URL";
@@ -161,7 +166,7 @@ struct WebhookPage {
     total_rows_web_hooks: Option<usize>,
 }
 
-// Read only the named fields needed for deletion. Serde also accepts positional
+// Read only the named fields needed to identify the target. Serde also accepts positional
 // arrays for a derived struct, which cannot establish the identity of a hook.
 fn verified_webhook_origin(response: &Value, id: u64) -> Result<String> {
     let hook = &response["web_hook"];
@@ -311,7 +316,7 @@ impl DiscourseClient {
 
     /// Enqueue a test delivery. Any 2xx response counts as success.
     pub fn ping_webhook(&self, webhook_id: u64) -> Result<()> {
-        let path = format!("/admin/api/web_hooks/{webhook_id}/ping.json");
+        let path = webhook_ping_path(webhook_id);
         let response = self.send_retrying(|| self.post(&path));
         webhook_response("webhook ping", response)?;
         Ok(())

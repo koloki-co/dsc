@@ -1623,11 +1623,27 @@ fn webhook_mutations_use_verified_routes_and_payload() {
             ]
         );
     }
-    let (ping_output, ping_ok) = run_dsc(
-        &["webhook", "ping", "mock", "999", "--format", "json"],
-        &config,
-    );
-    assert!(ping_ok, "webhook ping failed: {ping_output}");
+    // A ping reads the same single webhook before its POST.
+    for format in ["json", "yaml"] {
+        let before = log.lock().unwrap().len();
+        let (output, ok) = run_dsc(
+            &["webhook", "ping", "mock", "51", "--format", format],
+            &config,
+        );
+        assert!(ok && !output.contains("-canary"), "{format}: {output}");
+        let result: serde_json::Value = match format {
+            "json" => serde_json::from_str(&output).unwrap(),
+            _ => serde_yaml::from_str(&output).unwrap(),
+        };
+        assert_eq!(result, serde_json::json!({"id":51, "action":"pinged"}));
+        assert_eq!(
+            &log.lock().unwrap()[before..],
+            [
+                "GET /admin/api/web_hooks/51.json\n",
+                "POST /admin/api/web_hooks/51/ping.json\n"
+            ]
+        );
+    }
 
     let requests = log.lock().expect("mock log poisoned");
     let create = requests
@@ -1643,11 +1659,6 @@ fn webhook_mutations_use_verified_routes_and_payload() {
             "web_hook%5Bweb_hook_event_type_ids%5D%5B%5D={event_type_id}"
         )));
     }
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.starts_with("POST /admin/api/web_hooks/999/ping.json\n"))
-    );
 }
 
 fn leaf_commands(cmd: &clap::Command, prefix: &str, out: &mut BTreeSet<String>) {

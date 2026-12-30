@@ -7,6 +7,7 @@
 
 use crate::api::{
     DiscourseClient, WebhookSummary, parse_webhook_url, redact_webhook_url, webhook_path,
+    webhook_ping_path,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -164,10 +165,9 @@ pub fn webhook_delete(
     )
 }
 
-/// Enqueue a test delivery for a webhook. Honours `--dry-run` like the other
-/// state-changing webhook subcommands, since a ping enqueues a real delivery
-/// job on the forum (mirrors `dsc notification read`'s guard on its
-/// side-effecting mark-read calls).
+/// Enqueue a test delivery for a webhook. A ping enqueues a real delivery
+/// job, so it honours `--dry-run`. Both modes resolve the webhook first, as
+/// `delete` does, so the preview names the same verified target as the POST.
 pub fn webhook_ping(
     config: &Config,
     discourse_name: &str,
@@ -178,11 +178,16 @@ pub fn webhook_ping(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    let origin = client
+        .webhook_origin(webhook_id)?
+        .ok_or_else(|| not_found("webhook", webhook_id))?;
+    let description = format!("webhook id:{webhook_id} {origin}");
 
     if dry_run {
         println!(
-            "[dry-run] {}: would ping webhook id:{}",
-            discourse.name, webhook_id
+            "[dry-run] {}: would ping {description} (POST {})",
+            discourse.name,
+            webhook_ping_path(webhook_id)
         );
         return Ok(());
     }
@@ -192,7 +197,7 @@ pub fn webhook_ping(
         format,
         webhook_id,
         "pinged",
-        &format!("Pinged webhook id:{webhook_id} (test delivery enqueued)"),
+        &format!("Pinged {description} (test delivery enqueued)"),
     )
 }
 

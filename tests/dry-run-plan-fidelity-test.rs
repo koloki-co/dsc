@@ -637,15 +637,20 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             "HTTP/1.1 200 OK",
             serde_json::json!({ "permalink": { "id": id, "url": sent_url } }).to_string(),
         )
-    } else if method == "DELETE"
-        && (path.starts_with("/admin/permalinks/") || path.starts_with("/admin/api/web_hooks/"))
+    } else if (method == "DELETE"
+        && (path.starts_with("/admin/permalinks/") || path.starts_with("/admin/api/web_hooks/")))
+        || (method == "POST"
+            && path.starts_with("/admin/api/web_hooks/")
+            && path.ends_with("/ping.json"))
     {
+        // `permalink delete`, `webhook delete` and `webhook ping`: recorded
+        // as the request line with its raw body, which must be empty.
         recorder
             .lock()
             .expect("recorder lock")
             .puts
-            .push((format!("DELETE {path}"), body));
-        if path == "/admin/api/web_hooks/13.json" {
+            .push((format!("{method} {path}"), body));
+        if path.starts_with("/admin/api/web_hooks/13") {
             (
                 "HTTP/1.1 403 Forbidden",
                 r#"{"errors":["delete-canary"]}"#.into(),
@@ -3761,6 +3766,63 @@ fn webhook_delete_failure_reports_the_status_without_server_secrets() {
     assert_eq!(
         recorder.lock().unwrap().puts,
         [("DELETE /admin/api/web_hooks/13.json".into(), String::new())]
+    );
+}
+
+#[test]
+fn webhook_ping_previews_and_reports_the_requested_webhook() {
+    for (id, origin) in [
+        ("7", "https://hooks.example.test:8443"),
+        ("8", "https://other.example.test"),
+    ] {
+        let webhook = format!("webhook id:{id} {origin}");
+        let output = assert_single_request(
+            &["webhook", "ping", "mock", id],
+            &format!("ping {webhook}"),
+            &format!("POST /admin/api/web_hooks/{id}/ping.json"),
+            "",
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            format!("Pinged {webhook} (test delivery enqueued)")
+        );
+    }
+}
+
+#[test]
+fn webhook_ping_refuses_unverified_targets_in_both_modes() {
+    for (id, reason) in [
+        ("99", "webhook not found: 99"),
+        ("9", "requested webhook 9, got 7"),
+        ("10", "webhook payload URL"),
+        ("11", "invalid webhook ID"),
+        ("12", "403 Forbidden"),
+        ("14", "invalid webhook ID"),
+        ("16", "webhook payload URL"),
+        ("17", "parsing webhook lookup response"),
+    ] {
+        assert_lookup_refused(&["webhook", "ping", "mock", id], reason);
+    }
+}
+
+#[test]
+fn webhook_ping_failure_reports_the_status_without_server_secrets() {
+    let recorder = Arc::new(Mutex::new(Recorder::default()));
+    let dir = TempDir::new().unwrap();
+    let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
+    let output = run_dsc(&["webhook", "ping", "mock", "13"], &config);
+    assert!(!output.status.success() && output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("403 Forbidden") && !stderr.contains("-canary"),
+        "{stderr}"
+    );
+    assert_eq!(
+        recorder.lock().unwrap().puts,
+        [(
+            "POST /admin/api/web_hooks/13/ping.json".into(),
+            String::new()
+        )]
     );
 }
 
