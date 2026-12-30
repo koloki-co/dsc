@@ -3362,7 +3362,7 @@ pub enum WebhookCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
-    /// Send a test delivery to a webhook (enqueues a `ping` event).
+    /// Enqueue a test delivery. Use --dry-run to verify the destination and preview the POST.
     Ping {
         /// Discourse name.
         discourse: String,

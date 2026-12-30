@@ -49,15 +49,19 @@ The preview and text result show the destination scheme, host and any non-defaul
 dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
 ```
 
-Enqueues Discourse's test `ping` event for a webhook. It is a real delivery and therefore honours global `--dry-run`.
+Asks Discourse to queue a test delivery. A successful request means Discourse accepted the job. Check the delivery history in Discourse to see whether the receiver accepted the event.
 
-Like `delete`, both modes first fetch the webhook and stop before sending anything if the lookup fails, the ID differs or the destination is invalid. The preview shows the destination origin and the exact request:
+As with `delete`, both modes fetch the webhook by ID. If the lookup fails, the ID differs or the destination is invalid, `dsc` stops before the POST. The preview shows the destination origin and the exact request:
 
 ```text
 $ dsc --dry-run webhook ping myforum 7
 [dry-run] myforum: would ping webhook id:7 https://hooks.example.test (POST /admin/api/web_hooks/7/ping.json)
 ```
 
-A successful ping returns only `id` and `action` (`pinged`) in JSON and YAML.
+The text result shows the ID and destination origin. JSON and YAML return only `id` and `action` (`pinged`).
 
-All mutating subcommands print a complete `[dry-run]` plan without modifying the forum when invoked with `-n` or `--dry-run`. `webhook create` makes one read-only request to discover and show the exact default event types it would attach. `delete` and `ping` make one read-only request to verify the webhook.
+## Previews and failed requests
+
+Use `-n` or `--dry-run` to preview changes without modifying the forum. `create` reads the default event types. `delete` and `ping` fetch only the requested webhook.
+
+If `dsc` cannot confirm a deletion or ping, it exits with an error even if the server returned HTTP 200. Check the webhook and its delivery history before retrying to avoid sending a second test event.

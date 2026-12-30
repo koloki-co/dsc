@@ -131,7 +131,23 @@ pub fn webhook_create(
     })
 }
 
-/// Resolve the webhook before previewing or deleting it.
+/// Resolve the target once, before either a preview or a write. Only the
+/// origin is safe to display because the delivery path can contain a token.
+fn resolve_webhook(
+    config: &Config,
+    discourse_name: &str,
+    webhook_id: u64,
+) -> Result<(DiscourseClient, String)> {
+    let discourse = select_discourse(config, Some(discourse_name))?;
+    ensure_api_credentials(discourse)?;
+    let client = DiscourseClient::new(discourse)?;
+    let origin = client
+        .webhook_origin(webhook_id)?
+        .ok_or_else(|| not_found("webhook", webhook_id))?;
+    Ok((client, format!("webhook id:{webhook_id} {origin}")))
+}
+
+/// Preview or delete a verified webhook.
 pub fn webhook_delete(
     config: &Config,
     discourse_name: &str,
@@ -139,18 +155,10 @@ pub fn webhook_delete(
     format: ListFormat,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-    let origin = client
-        .webhook_origin(webhook_id)?
-        .ok_or_else(|| not_found("webhook", webhook_id))?;
-    let description = format!("webhook id:{webhook_id} {origin}");
-
+    let (client, description) = resolve_webhook(config, discourse_name, webhook_id)?;
     if dry_run {
         println!(
-            "[dry-run] {}: would delete {description} (DELETE {})",
-            discourse.name,
+            "[dry-run] {discourse_name}: would delete {description} (DELETE {})",
             webhook_path(webhook_id)
         );
         return Ok(());
@@ -165,9 +173,7 @@ pub fn webhook_delete(
     )
 }
 
-/// Enqueue a test delivery for a webhook. A ping enqueues a real delivery
-/// job, so it honours `--dry-run`. Both modes resolve the webhook first, as
-/// `delete` does, so the preview names the same verified target as the POST.
+/// Preview or enqueue a test delivery for a verified webhook.
 pub fn webhook_ping(
     config: &Config,
     discourse_name: &str,
@@ -175,18 +181,10 @@ pub fn webhook_ping(
     format: ListFormat,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-    let origin = client
-        .webhook_origin(webhook_id)?
-        .ok_or_else(|| not_found("webhook", webhook_id))?;
-    let description = format!("webhook id:{webhook_id} {origin}");
-
+    let (client, description) = resolve_webhook(config, discourse_name, webhook_id)?;
     if dry_run {
         println!(
-            "[dry-run] {}: would ping {description} (POST {})",
-            discourse.name,
+            "[dry-run] {discourse_name}: would ping {description} (POST {})",
             webhook_ping_path(webhook_id)
         );
         return Ok(());

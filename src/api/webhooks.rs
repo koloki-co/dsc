@@ -166,8 +166,8 @@ struct WebhookPage {
     total_rows_web_hooks: Option<usize>,
 }
 
-// Read only the named fields needed to identify the target. Serde also accepts positional
-// arrays for a derived struct, which cannot establish the identity of a hook.
+// Require named fields. Serde also accepts positional arrays for a derived
+// struct, which cannot establish the identity of a hook.
 fn verified_webhook_origin(response: &Value, id: u64) -> Result<String> {
     let hook = &response["web_hook"];
     let Some(actual) = hook["id"].as_u64() else {
@@ -182,7 +182,7 @@ fn verified_webhook_origin(response: &Value, id: u64) -> Result<String> {
 
 // Webhook responses can include signing secrets and delivery credentials.
 // Preserve status hints, but never echo an error body or a rejected JSON value.
-fn webhook_response(action: &str, result: Result<Response>) -> Result<Response> {
+fn webhook_body(action: &str, result: Result<Response>) -> Result<String> {
     let response = result.map_err(|error| {
         // The retry helper can include server text when it exhausts retries.
         match error.downcast::<reqwest::Error>() {
@@ -198,13 +198,14 @@ fn webhook_response(action: &str, result: Result<Response>) -> Result<Response> 
             "webhook response body redacted",
         ));
     }
-    Ok(response)
+    // A body read error can include the final URL, including redirect tokens.
+    response
+        .text_capped()
+        .map_err(|_| anyhow!("reading {action} response failed (details redacted)"))
 }
 
 fn webhook_json<T: DeserializeOwned>(action: &str, result: Result<Response>) -> Result<T> {
-    let text = webhook_response(action, result)?
-        .text_capped()
-        .with_context(|| format!("reading {action} response"))?;
+    let text = webhook_body(action, result)?;
     serde_json::from_str(&text).map_err(|error| {
         anyhow!(
             "parsing {action} response at line {} column {}",
@@ -212,6 +213,36 @@ fn webhook_json<T: DeserializeOwned>(action: &str, result: Result<Response>) -> 
             error.column()
         )
     })
+}
+
+// Discourse returns success_json for both destroy and ping. Keep accepting
+// empty acknowledgements, but a 200 can also carry failed_json or a login page.
+fn is_webhook_acknowledgement(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
+    let Ok(Value::Object(reply)) = serde_json::from_str(text) else {
+        return false;
+    };
+    if reply.is_empty() {
+        return true;
+    }
+    let success = reply.get("success").is_some_and(|s| s == "OK" || s == true);
+    let errors_empty = match reply.get("errors") {
+        None => true,
+        Some(Value::Array(errors)) => errors.is_empty(),
+        _ => false,
+    };
+    success && errors_empty && !reply.contains_key("failed") && !reply.contains_key("error")
+}
+
+fn confirm_webhook_action(action: &str, result: Result<Response>) -> Result<()> {
+    let text = webhook_body(action, result)?;
+    ensure!(
+        is_webhook_acknowledgement(&text),
+        "could not confirm {action}; check the webhook in Discourse before retrying"
+    );
+    Ok(())
 }
 
 impl DiscourseClient {
@@ -310,16 +341,14 @@ impl DiscourseClient {
     pub fn delete_webhook(&self, webhook_id: u64) -> Result<()> {
         let path = webhook_path(webhook_id);
         let response = self.send_retrying(|| self.delete_builder(&path));
-        webhook_response("webhook delete", response)?;
-        Ok(())
+        confirm_webhook_action("webhook delete", response)
     }
 
-    /// Enqueue a test delivery. Any 2xx response counts as success.
+    /// Ask Discourse to enqueue a test delivery and check its acknowledgement.
     pub fn ping_webhook(&self, webhook_id: u64) -> Result<()> {
         let path = webhook_ping_path(webhook_id);
         let response = self.send_retrying(|| self.post(&path));
-        webhook_response("webhook ping", response)?;
-        Ok(())
+        confirm_webhook_action("webhook ping", response)
     }
 }
 
@@ -465,9 +494,37 @@ mod tests {
     }
 
     #[test]
+    fn webhook_actions_require_success_or_an_empty_acknowledgement() {
+        for body in [
+            "",
+            "  ",
+            "{}",
+            r#"{"success":"OK"}"#,
+            r#"{"success":true,"errors":[]}"#,
+        ] {
+            assert!(is_webhook_acknowledgement(body), "{body}");
+        }
+        for body in [
+            r#"{"failed":"FAILED"}"#,
+            r#"{"success":false}"#,
+            r#"{"success":"OK","failed":"FAILED"}"#,
+            r#"{"success":"OK","errors":["denied"]}"#,
+            r#"{"success":true,"error":"denied"}"#,
+            r#"{"success":true,"errors":"denied"}"#,
+            r#"{"error":"denied"}"#,
+            r#"{"unexpected":true}"#,
+            "[]",
+            "null",
+            "<html>sign in</html>",
+        ] {
+            assert!(!is_webhook_acknowledgement(body), "{body}");
+        }
+    }
+
+    #[test]
     fn webhook_retry_failure_omits_server_text() {
         let error = anyhow!("rate-limited after 5 retries: secret-canary");
-        let err = webhook_response("webhook delete", Err(error)).unwrap_err();
+        let err = webhook_body("webhook delete", Err(error)).unwrap_err();
         assert!(err.to_string().contains("webhook delete"));
         assert!(!format!("{err:#}").contains("secret-canary"));
     }
