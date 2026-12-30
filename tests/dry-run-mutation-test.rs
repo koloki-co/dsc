@@ -961,7 +961,7 @@ fn dry_run_never_issues_a_mutating_request() {
                 output.lines().take(2).collect::<Vec<_>>().join(" | ")
             ));
         }
-        if matches!(*label, "webhook create" | "webhook delete") && output.contains("-canary") {
+        if label.starts_with("webhook ") && output.contains("-canary") {
             failures.push(format!(
                 "{label}: leaked a secret or URL credential in dry-run output: {output}"
             ));
@@ -1602,32 +1602,35 @@ fn webhook_mutations_use_verified_routes_and_payload() {
     assert!(!create_output.contains("server-secret-canary"));
     assert!(!create_output.contains("server-url-canary"));
 
-    // A delete must read only the requested webhook, even on a multi-page forum.
-    for format in ["json", "yaml"] {
+    // Even on a multi-page forum, both modes read only the requested webhook.
+    let lookup = "GET /admin/api/web_hooks/51.json\n";
+    for (verb, action, write) in [
+        ("delete", "deleted", "DELETE /admin/api/web_hooks/51.json\n"),
+        ("ping", "pinged", "POST /admin/api/web_hooks/51/ping.json\n"),
+    ] {
         let before = log.lock().unwrap().len();
-        let (output, ok) = run_dsc(
-            &["webhook", "delete", "mock", "51", "--format", format],
-            &config,
-        );
-        assert!(ok && !output.contains("-canary"), "{format}: {output}");
-        let result: serde_json::Value = match format {
-            "json" => serde_json::from_str(&output).unwrap(),
-            _ => serde_yaml::from_str(&output).unwrap(),
-        };
-        assert_eq!(result, serde_json::json!({"id":51, "action":"deleted"}));
-        assert_eq!(
-            &log.lock().unwrap()[before..],
-            [
-                "GET /admin/api/web_hooks/51.json\n",
-                "DELETE /admin/api/web_hooks/51.json\n"
-            ]
-        );
+        let (plan, ok) = run_dsc(&["-n", "webhook", verb, "mock", "51"], &config);
+        assert!(ok && !plan.contains("-canary"), "{verb}: {plan}");
+        assert_eq!(&log.lock().unwrap()[before..], [lookup]);
+
+        for format in ["json", "yaml"] {
+            let before = log.lock().unwrap().len();
+            let (output, ok) = run_dsc(
+                &["webhook", verb, "mock", "51", "--format", format],
+                &config,
+            );
+            assert!(
+                ok && !output.contains("-canary"),
+                "{verb} {format}: {output}"
+            );
+            let result: serde_json::Value = match format {
+                "json" => serde_json::from_str(&output).unwrap(),
+                _ => serde_yaml::from_str(&output).unwrap(),
+            };
+            assert_eq!(result, serde_json::json!({"id":51, "action":action}));
+            assert_eq!(&log.lock().unwrap()[before..], [lookup, write]);
+        }
     }
-    let (ping_output, ping_ok) = run_dsc(
-        &["webhook", "ping", "mock", "999", "--format", "json"],
-        &config,
-    );
-    assert!(ping_ok, "webhook ping failed: {ping_output}");
 
     let requests = log.lock().expect("mock log poisoned");
     let create = requests
@@ -1643,11 +1646,6 @@ fn webhook_mutations_use_verified_routes_and_payload() {
             "web_hook%5Bweb_hook_event_type_ids%5D%5B%5D={event_type_id}"
         )));
     }
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.starts_with("POST /admin/api/web_hooks/999/ping.json\n"))
-    );
 }
 
 fn leaf_commands(cmd: &clap::Command, prefix: &str, out: &mut BTreeSet<String>) {

@@ -34,14 +34,13 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
   - `--secret-stdin` - read the shared secret Discourse signs deliveries with from standard input. This avoids shell history and process-list exposure.
   - `--inactive` and `--no-verify-certificate` negate the two boolean fields that otherwise default on (`active`, `verify_certificate`).
   - A supplied secret must contain at least 12 characters and cannot be blank. It is never printed, including under `--dry-run`.
-  - `create` and `delete` require an explicit HTTP(S) host and reject control characters. A URL parser can otherwise treat a path token as the host in a URL such as `https:///token`.
   - `list` and `create` redact payload URL userinfo, query parameters and fragments in every output format. They retain the path.
-- `delete` - look up one webhook by ID. Require a matching `web_hook.id` and a valid HTTP(S) destination before previewing or sending the DELETE. Both modes use the same resource path (R73).
-- `ping` - enqueue a one-off test delivery (Discourse's own "Ping" button
-  in the admin UI). Any 2xx response counts as success; Discourse's ping
-  route isn't documented to return meaningful body content.
+- `delete` - delete one webhook by ID.
+- `ping` - queue a test delivery for one webhook, like the Ping button in Discourse. Delivery happens asynchronously.
 
-`create`, `delete` and `ping` honour `--dry-run`. The preview prints a plan and makes no changes. `create` fetches the default event types. `delete` fetches the requested webhook. `list` is read-only and ignores `--dry-run`.
+`create`, `delete` and `ping` require an explicit HTTP(S) host and reject control characters in the destination. A URL parser can otherwise treat a path token as the host in a URL such as `https:///token`.
+
+`--dry-run` prints a plan and makes no changes. `create` fetches the default event types. `delete` and `ping` fetch the requested webhook. `list` is read-only and ignores `--dry-run`.
 
 ## Endpoints used
 
@@ -49,14 +48,17 @@ dsc webhook ping <discourse> <webhook_id> [--format text|json|yaml]
 |---|---|---|
 | `list`   | `GET`    | `/admin/api/web_hooks.json` |
 | `create` | `POST`   | `/admin/api/web_hooks.json` |
-| `delete` | `GET`, then `DELETE` unless previewing | `/admin/api/web_hooks/{id}.json` |
-| `ping`   | `POST`   | `/admin/api/web_hooks/{id}/ping.json` |
+| `delete` and `ping` lookup | `GET` | `/admin/api/web_hooks/{id}.json` |
+| `delete` | `DELETE` unless previewing | `/admin/api/web_hooks/{id}.json` |
+| `ping`   | `POST` unless previewing | `/admin/api/web_hooks/{id}/ping.json` |
 
 `list` follows Discourse's offset pagination (`?offset=N`, 50 rows per page) until its `total_rows_web_hooks` count is reached. `create` first fetches default event types, then sends permitted `web_hook[...]` form fields (`payload_url`, `content_type`, `secret`, `wildcard_web_hook`, `active`, `verify_certificate`, and `web_hook_event_type_ids[]`).
 
-The [Discourse webhook controller](https://github.com/discourse/discourse/blob/2ed758bafbb338965b0e0822fcee505682a827b0/app/controllers/admin/web_hooks_controller.rb) uses the same `fetch_web_hook` for `show` and `destroy`. A single lookup avoids downloading every webhook's signing secret from the paginated index. A 404 stops the command, including when Discourse hides an admin route.
+The [Discourse webhook controller](https://github.com/discourse/discourse/blob/a849f1fe7d8b48b0789e6c1963e881efbd2db29a/app/controllers/admin/web_hooks_controller.rb) uses `fetch_web_hook` for `show`, `destroy` and `ping`. A single lookup avoids downloading every webhook's signing secret from the paginated index. A 404 stops the command, including when Discourse hides an admin route.
 
-The relevant fields from `show` are `{"web_hook":{"id":7,"payload_url":"https://hooks.example.test/incoming"},"extras":{}}`. Deletion checks the named fields under `web_hook` and ignores unrelated metadata. An array cannot identify the target, even if its values appear in the expected order.
+The relevant fields from `show` are `{"web_hook":{"id":7,"payload_url":"https://hooks.example.test/incoming"},"extras":{}}`. Before previewing or writing, `delete` and `ping` require a matching `web_hook.id` and a valid `web_hook.payload_url`. An array cannot identify the target, even if its values appear in the expected order. The write uses the previewed path and an empty body (R73).
+
+Both writes require a 2xx status. Discourse returns [`{"success":"OK"}`](https://github.com/discourse/discourse/blob/a849f1fe7d8b48b0789e6c1963e881efbd2db29a/app/controllers/application_controller.rb#L754-L760). For compatibility, `dsc` also accepts `{"success":true}`, an empty body or `{}`. A `failed` or `error` field, a non-empty or malformed `errors` array, or an unrecognised response prevents a success result. Check the webhook in Discourse before retrying an unconfirmed write.
 
 ## Output
 
@@ -65,7 +67,7 @@ The relevant fields from `show` are `{"web_hook":{"id":7,"payload_url":"https://
   webhook's ID plus the fields it was created with.
 - **json** / **yaml**: `list` and `create` return webhook records with ID, redacted payload URL, delivery and scope fields, categories, groups, tags and event types. `delete` and `ping` return only `id` and `action`.
 
-Discourse's [admin serializer](https://github.com/discourse/discourse/blob/2ed758bafbb338965b0e0822fcee505682a827b0/app/serializers/admin_web_hook_serializer.rb) includes webhook signing secrets. `dsc` omits these from public records and keeps server error bodies and rejected JSON values out of webhook diagnostics. The delete preview and text result show only the ID and destination origin, since a path can contain a token. The preview also shows the exact DELETE request.
+Discourse's [admin serializer](https://github.com/discourse/discourse/blob/2ed758bafbb338965b0e0822fcee505682a827b0/app/serializers/admin_web_hook_serializer.rb) includes webhook signing secrets. `dsc` omits these from public records and keeps server error bodies, rejected JSON values and redirect URLs out of webhook diagnostics. For `delete` and `ping`, the preview and text result identify the webhook by ID and destination origin, since a path can contain a token. The preview also shows the HTTP method and path.
 
 ## Notes
 
