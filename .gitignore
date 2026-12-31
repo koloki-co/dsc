@@ -37,3 +37,6 @@ demo-dsc.toml
 
 ### Local browser automation captures
 /.playwright-mcp/
+
+# Local Claude settings, including in subprojects.
+**/.claude/settings*.json
