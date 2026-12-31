@@ -2,15 +2,10 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Success-path coverage for `dsc invite send`/`invite bulk`. The shared
-//! `--dry-run` no-mutation registry already proves these never hit the
-//! server under `--dry-run`; these tests prove the real request each one
-//! sends encodes `--group`/`--topic`/`--message` correctly, since a silent
-//! encoding bug here would otherwise go undetected.
+//! Request encoding and response handling for `invite send` and `invite bulk`.
 
 mod common;
 use common::*;
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -33,11 +28,13 @@ fn start_mock(responses: Vec<MockResponse>) -> (String, Arc<Mutex<Vec<CapturedRe
     let requests = Arc::new(Mutex::new(Vec::new()));
     let thread_requests = Arc::clone(&requests);
     std::thread::spawn(move || {
-        let mut responses = VecDeque::from(responses);
-        for stream in listener.incoming().flatten() {
-            let Some(response) = responses.pop_front() else {
-                break;
-            };
+        // Record an unexpected request even when the test expects none.
+        let unexpected = MockResponse {
+            status: "500 Unexpected request",
+            body: "{}",
+        };
+        for response in responses.into_iter().chain([unexpected]) {
+            let (stream, _) = listener.accept().expect("accept mock connection");
             handle_request(stream, response, &thread_requests);
         }
     });
@@ -171,10 +168,10 @@ fn invite_send_posts_groups_topic_and_message() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("Invited alice@example.com"));
 
     let seen = requests.lock().expect("request log");
-    let create = seen
-        .iter()
-        .find(|r| r.method == "POST" && r.path == "/invites.json")
-        .expect("expected a POST /invites.json request");
+    assert_eq!(seen.len(), 1);
+    let create = &seen[0];
+    assert_eq!(create.method, "POST");
+    assert_eq!(create.path, "/invites.json");
     let form = decode_form(&create.body);
     assert_eq!(
         form.get("email").map(String::as_str),
@@ -186,6 +183,61 @@ fn invite_send_posts_groups_topic_and_message() {
         form.get("custom_message").map(String::as_str),
         Some("Welcome!")
     );
+}
+
+#[test]
+fn invite_send_accepts_a_bare_invite_with_a_normalised_email_and_no_link() {
+    let (url, _) = start_mock(vec![MockResponse {
+        status: "201 Created",
+        body: r#"{"id":12,"email":"alice+news@example.test"}"#,
+    }]);
+    let dir = TempDir::new().expect("tempdir");
+    let output = run_dsc(
+        &["invite", "send", "mock", "Alice+News@example.test"],
+        &config_for(&url, &dir),
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"Invited Alice+News@example.test (id:12)\n");
+}
+
+#[test]
+fn invite_send_never_reports_unconfirmed_invites_or_echoes_response_secrets() {
+    let dir = TempDir::new().expect("tempdir");
+    for (status, body, reason) in [
+        (
+            "200 OK",
+            r#"{"id":"key-canary"}"#,
+            "invalid invite response",
+        ),
+        (
+            "200 OK",
+            r#"{"id":7,"email":"bob@example.test","link":"https://example.test/invites/key-canary"}"#,
+            "recipient does not match",
+        ),
+        (
+            "200 OK",
+            r#"{"id":7,"link":"https://user:key-canary@example.test/invites/abc"}"#,
+            "invalid invite link",
+        ),
+        ("200 OK", "not json: key-canary", "parsing invite"),
+        (
+            "422 Unprocessable Entity",
+            r#"{"errors":["key-canary"]}"#,
+            "422",
+        ),
+    ] {
+        let (url, requests) = start_mock(vec![MockResponse { status, body }]);
+        let output = run_dsc(
+            &["invite", "send", "mock", "alice@example.test"],
+            &config_for(&url, &dir),
+        );
+        assert_eq!(requests.lock().unwrap().len(), 1, "{body}");
+        assert!(!output.status.success(), "{body}: {output:?}");
+        assert!(output.stdout.is_empty(), "{body}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(reason), "{body}: {stderr}");
+        assert!(!stderr.contains("-canary"), "{body}: {stderr}");
+    }
 }
 
 #[test]
@@ -202,6 +254,23 @@ fn invite_send_rejects_an_invalid_email_before_any_request() {
         requests.lock().expect("request log").is_empty(),
         "an invalid email must not reach the server"
     );
+}
+
+#[test]
+fn invite_bulk_checks_the_whole_list_before_previewing_or_sending() {
+    let (url, requests) = start_mock(vec![]);
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    for args in [
+        &["--dry-run", "invite", "bulk", "mock"][..],
+        &["invite", "bulk", "mock"],
+    ] {
+        let output = run_dsc_with_stdin(args, &config, "alice@example.test\nbob@@example.test\n");
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("line 2"));
+    }
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -275,35 +344,38 @@ fn invite_bulk_continues_past_a_failure_and_exits_non_zero() {
     let (url, requests) = start_mock(vec![
         MockResponse {
             status: "200 OK",
-            body: r#"{"invite":{"id":1,"email":"alice@example.com"}}"#,
+            body: r#"{"invite":{"id":1,"email":"wrong@example.com","invite_key":"key-canary"}}"#,
         },
         MockResponse {
             status: "422 Unprocessable Entity",
-            body: r#"{"errors":["Email has already been used"]}"#,
+            body: r#"{"errors":["message-canary"]}"#,
+        },
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"invite":{"id":2,"email":"carol@example.com"}}"#,
         },
     ]);
     let dir = TempDir::new().expect("tempdir");
-    let emails = dir.path().join("emails.txt");
-    std::fs::write(&emails, "alice@example.com\nbob@example.com\n").expect("write emails");
-
-    let output = run_dsc(
-        &["invite", "bulk", "mock", emails.to_str().unwrap()],
+    let output = run_dsc_with_stdin(
+        &["invite", "bulk", "mock"],
         &config_for(&url, &dir),
+        "alice@example.com\nbob@example.com\ncarol@example.com\n",
     );
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("invited=1, failed=1"),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("alice@example.com"), "{stderr}");
+    assert!(stderr.contains("bob@example.com"), "{stderr}");
+    assert!(stderr.contains("422"), "{stderr}");
+    assert!(!stderr.contains("-canary"), "{stderr}");
+    assert_eq!(output.stdout, b"Invite bulk summary: invited=1, failed=2\n");
 
     let seen = requests.lock().expect("request log");
     assert_eq!(
         seen.iter()
             .filter(|r| r.method == "POST" && r.path == "/invites.json")
             .count(),
-        2,
-        "both emails must be attempted even after the first failure"
+        3,
+        "the last address must be attempted after the failures"
     );
 }
 

@@ -4,6 +4,20 @@
 
 use anyhow::anyhow;
 use reqwest::StatusCode;
+use serde_json::Value;
+
+/// A successful HTTP status can still carry a Discourse failure. Callers
+/// must also check for the success fields specific to their endpoint.
+pub(super) fn has_response_error(reply: &Value) -> bool {
+    reply.get("failed").is_some()
+        || reply.get("error").is_some()
+        || reply
+            .get("errors")
+            .is_some_and(|errors| !matches!(errors, Value::Array(items) if items.is_empty()))
+        || reply
+            .get("success")
+            .is_some_and(|success| success != "OK" && success != true)
+}
 
 pub fn http_error(action: &str, status: StatusCode, text: &str) -> anyhow::Error {
     let trimmed = text.trim();
@@ -55,7 +69,7 @@ pub(crate) fn status_hint(status: StatusCode) -> Option<&'static str> {
         StatusCode::TOO_MANY_REQUESTS => Some(
             "rate-limited (raise DISCOURSE_MAX_ADMIN_API_REQS_PER_MINUTE or slow the request rate)",
         ),
-        StatusCode::UNPROCESSABLE_ENTITY => Some("validation error (see details below)"),
+        StatusCode::UNPROCESSABLE_ENTITY => Some("validation error"),
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
         | StatusCode::SERVICE_UNAVAILABLE

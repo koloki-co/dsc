@@ -3488,7 +3488,7 @@ pub enum InviteCommand {
     Send {
         /// Discourse name.
         discourse: String,
-        /// Email address to invite.
+        /// One email address without a display name.
         email: String,
         /// Add invitee to one or more groups on accept (repeatable).
         #[arg(long, short = 'g')]
@@ -3496,7 +3496,7 @@ pub enum InviteCommand {
         /// Land the invitee on a specific topic on accept.
         #[arg(long, short = 't')]
         topic: Option<u64>,
-        /// Custom invitation message.
+        /// Custom invitation message. The dry run shows the full text.
         #[arg(long, short = 'm')]
         message: Option<String>,
     },
@@ -3505,8 +3505,8 @@ pub enum InviteCommand {
     Bulk {
         /// Discourse name.
         discourse: String,
-        /// Path to a file of email addresses (one per line; blank lines and
-        /// `#` comments ignored). Reads stdin when omitted or `-`.
+        /// One email address per line. Blank lines, lines without `@` and
+        /// `#` comments are ignored. Reads stdin when omitted or `-`.
         #[arg(value_parser = tilde_pathbuf, value_hint = ValueHint::FilePath)]
         local_path: Option<PathBuf>,
         /// Add every invitee to one or more groups on accept (repeatable).

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use super::emoji::EmojiUploadEndpoint;
+use super::error::http_error;
 use super::models::{AboutResponse, SiteResponse};
 use super::rate_limit::{RETRY_BUFFER, parse_rate_limit_wait, summarize_rate_limit_body};
 use crate::config::DiscourseConfig;
@@ -11,6 +12,7 @@ use anyhow::{Context, Result, anyhow};
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{StatusCode, Url, redirect};
+use serde::de::DeserializeOwned;
 use std::collections::HashSet;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
@@ -418,6 +420,54 @@ fn decode_capped_body(buf: Vec<u8>, limit: u64, url: &str) -> Result<String> {
         ));
     }
     String::from_utf8(buf).map_err(|_| anyhow!("response body from {} was not valid UTF-8", url))
+}
+
+/// Invite links, webhook secrets and redirect URLs must stay out of errors,
+/// including errors from reading the body or exhausting rate-limit retries.
+pub(super) fn sensitive_body(action: &str, result: Result<Response>) -> Result<String> {
+    let response = result.map_err(|error| match error.downcast::<reqwest::Error>() {
+        Ok(error) => anyhow!(error.without_url()).context(format!("sending {action} request")),
+        Err(_) => anyhow!("{action} request failed (details redacted)"),
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(http_error(
+            &format!("{action} request"),
+            status,
+            "response body redacted",
+        ));
+    }
+    response
+        .text_capped()
+        .map_err(|_| anyhow!("reading {action} response failed (details redacted)"))
+}
+
+/// Serde errors can quote the rejected value. Report only its position.
+pub(super) fn sensitive_json<T: DeserializeOwned>(
+    action: &str,
+    result: Result<Response>,
+) -> Result<T> {
+    let text = sensitive_body(action, result)?;
+    serde_json::from_str(&text).map_err(|error| {
+        anyhow!(
+            "parsing {action} response at line {} column {}",
+            error.line(),
+            error.column()
+        )
+    })
+}
+
+/// Require an explicit HTTP(S) authority. URL parsers repair `https:///token`
+/// by treating the token as a host, which could expose it in CLI output.
+pub(super) fn parse_http_url(value: &str) -> Option<Url> {
+    let (scheme, rest) = value.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || rest.starts_with(['/', '\\'])
+        || value.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Url::parse(value).ok()
 }
 
 /// Follow redirects only within the forum's own origin.
