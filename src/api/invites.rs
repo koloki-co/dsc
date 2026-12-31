@@ -19,6 +19,40 @@ pub struct InviteResult {
     pub email: Option<String>,
 }
 
+/// The endpoint `create_invite` posts to.
+pub(crate) const INVITE_PATH: &str = "/invites.json";
+
+/// The form fields `create_invite` sends, in wire order. `invite send
+/// --dry-run` prints the same list, so the preview names every field and
+/// value the real request carries. A blank message is omitted.
+pub(crate) fn invite_payload(
+    email: &str,
+    group_ids: &[u64],
+    topic_id: Option<u64>,
+    custom_message: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let mut payload: Vec<(&str, String)> = vec![("email", email.to_string())];
+    if !group_ids.is_empty() {
+        payload.push((
+            "group_ids",
+            group_ids
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        ));
+    }
+    if let Some(topic) = topic_id {
+        payload.push(("topic_id", topic.to_string()));
+    }
+    if let Some(msg) = custom_message
+        && !msg.trim().is_empty()
+    {
+        payload.push(("custom_message", msg.to_string()));
+    }
+    payload
+}
+
 impl DiscourseClient {
     /// Create a single email invite.
     ///
@@ -33,26 +67,8 @@ impl DiscourseClient {
         topic_id: Option<u64>,
         custom_message: Option<&str>,
     ) -> Result<InviteResult> {
-        let mut payload: Vec<(&str, String)> = vec![("email", email.to_string())];
-        if !group_ids.is_empty() {
-            payload.push((
-                "group_ids",
-                group_ids
-                    .iter()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ));
-        }
-        if let Some(topic) = topic_id {
-            payload.push(("topic_id", topic.to_string()));
-        }
-        if let Some(msg) = custom_message
-            && !msg.trim().is_empty()
-        {
-            payload.push(("custom_message", msg.to_string()));
-        }
-        let response = self.send_retrying(|| Ok(self.post("/invites.json")?.form(&payload)))?;
+        let payload = invite_payload(email, group_ids, topic_id, custom_message);
+        let response = self.send_retrying(|| Ok(self.post(INVITE_PATH)?.form(&payload)))?;
         let status = response.status();
         let text = response.text_capped().context("reading invite response")?;
         if !status.is_success() {

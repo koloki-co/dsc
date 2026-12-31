@@ -1391,6 +1391,17 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .is_some_and(|name| name.eq_ignore_ascii_case("troublemaker"))
     {
         ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
+    } else if method == "POST" && path == "/invites.json" {
+        // `invite send`: every decoded form field in wire order.
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("POST {path}"), recorded_form(body)));
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"invite":{"id":515,"link":"https://forum.example.test/invites/abc"}}"#.to_string(),
+        )
     } else if method == "PUT" && path.starts_with("/admin/users/") {
         let payload = if path.ends_with("/suspend.json") || path.ends_with("/silence.json") {
             recorded_form(body)
@@ -4219,4 +4230,49 @@ fn user_groups_add_and_remove_refuse_unknown_accounts_in_both_modes() {
     assert_unknown_user_refused(&["groups", "add"], &["41"]);
     assert_unknown_user_refused(&["groups", "add"], &["41", "--notify"]);
     assert_unknown_user_refused(&["groups", "remove"], &["41"]);
+}
+
+#[test]
+fn invite_send_previews_the_exact_invite_request() {
+    // The message contains the request delimiter, form punctuation, a
+    // newline and multi-byte text, and keeps its surrounding spaces. The
+    // address is trimmed in both modes.
+    let message = " Café ☕ & 100% = welcome\n(POST /example) ";
+    let all_flags = ["-g", "41", "-g", "17", "-t", "1525", "-m", message];
+    for (flags, fields) in [
+        (&[][..], String::new()),
+        (
+            &all_flags[..],
+            format!(" group_ids=41,17 topic_id=1525 custom_message={message}"),
+        ),
+        // A blank message is neither previewed nor sent.
+        (
+            &["-t", "1525", "-m", "  "][..],
+            " topic_id=1525".to_string(),
+        ),
+    ] {
+        let args = [
+            &["invite", "send", "mock", " alice@example.test "][..],
+            flags,
+        ]
+        .concat();
+        let output = assert_single_request(
+            &args,
+            "invite alice@example.test",
+            "POST /invites.json",
+            &format!("email=alice@example.test{fields}"),
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "Invited alice@example.test (id:515) — https://forum.example.test/invites/abc\n"
+        );
+    }
+}
+
+#[test]
+fn invite_send_refuses_an_invalid_address_in_both_modes() {
+    assert_lookup_refused(
+        &["invite", "send", "mock", "not-an-address"],
+        "invalid email",
+    );
 }

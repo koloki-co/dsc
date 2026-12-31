@@ -10,6 +10,8 @@ dsc invite send <discourse> <email> [--group <id>] [--topic <id>] [--message <te
 
 Creates a single invite and prints the magic link Discourse generates. `--group` is repeatable to add the invitee to multiple groups on accept. `--topic` lands them on a specific topic. `--message` attaches a custom note.
 
+`--dry-run` prints the exact request without sending it: `POST /invites.json` followed by each form field, such as `email=bob@example.com group_ids=42,17 topic_id=1525 custom_message=Welcome to the team`. A blank `--message` is left out of both the preview and the request.
+
 ``` { .bash .copy }
 dsc -n invite send myforum alice@example.com
 ```

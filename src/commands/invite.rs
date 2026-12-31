@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::DiscourseClient;
+use crate::api::{DiscourseClient, INVITE_PATH, invite_payload};
 use crate::commands::common::{
-    ensure_api_credentials, parse_emails, read_path_or_stdin, select_discourse,
+    ensure_api_credentials, parse_emails, read_path_or_stdin, render_form_fields, select_discourse,
 };
 use crate::config::Config;
 use anyhow::{Result, anyhow};
@@ -30,18 +30,12 @@ pub fn invite_one(
     }
 
     if dry_run {
+        // The exact request, built by the same function the real run uses,
+        // so the preview shows every field and value it would send.
         println!(
-            "[dry-run] {}: would invite {}{}{}{}",
+            "[dry-run] {}: would invite {email} (POST {INVITE_PATH} {})",
             discourse.name,
-            email,
-            describe_groups(group_ids),
-            topic_id
-                .map(|t| format!(" → topic {}", t))
-                .unwrap_or_default(),
-            message
-                .filter(|m| !m.trim().is_empty())
-                .map(|m| format!(" with message ({} chars)", m.len()))
-                .unwrap_or_default()
+            render_form_fields(&invite_payload(email, group_ids, topic_id, message))
         );
         return Ok(());
     }
