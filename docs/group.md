@@ -56,7 +56,7 @@ dsc group add <discourse> <group-id> [<local-path>] [--notify]
 
 Puts people in a group by email address. An address that belongs to an account adds that account; an address with no account gets an emailed invitation, and accepting it joins the forum and the group. Neither needs a flag.
 
-The input is one email per line; blank lines, lines without an `@` and `#` comments are ignored; duplicates and case differences are collapsed. A line holding a comma is refused, because Discourse would read it as more than one address. Reads stdin when `<local-path>` is omitted or `-`.
+Put one plain email address per line. Blank lines, lines without an `@` and `#` comments are ignored. Duplicates and case differences are collapsed. `dsc` checks the whole list before making requests and reports the line number of a malformed address. It refuses commas because Discourse would read the line as more than one address. Omit `<local-path>` or use `-` to read from standard input.
 
 Before sending anything, `dsc` reads the group's members and looks up each address, then sorts the addresses into three lists:
 

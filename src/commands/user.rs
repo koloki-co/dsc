@@ -10,6 +10,7 @@ use crate::api::{
 use crate::cli::ListFormat;
 use crate::commands::common::{
     emit_with, ensure_api_credentials, render_form_fields, select_discourse, selected_discourses,
+    validate_email,
 };
 use crate::config::{Config, DiscourseConfig};
 use crate::timestamps::parse_utc;
@@ -979,9 +980,7 @@ pub fn user_create(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
-    if !email.contains('@') {
-        return Err(anyhow!("invalid email: {:?}", email));
-    }
+    validate_email(email)?;
     if username.trim().is_empty() {
         return Err(anyhow!("username cannot be empty"));
     }
@@ -1070,9 +1069,7 @@ pub fn user_email_set(
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
 
-    if !email.contains('@') {
-        return Err(anyhow!("invalid email: {:?}", email));
-    }
+    validate_email(email)?;
 
     if dry_run {
         println!(

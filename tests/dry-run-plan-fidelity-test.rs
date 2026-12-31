@@ -1391,6 +1391,17 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .is_some_and(|name| name.eq_ignore_ascii_case("troublemaker"))
     {
         ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
+    } else if method == "POST" && path == "/invites.json" {
+        // `invite send`: every decoded form field in wire order.
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("POST {path}"), recorded_form(body)));
+        (
+            "HTTP/1.1 200 OK",
+            r#"{"invite":{"id":515,"link":"https://forum.example.test/invites/abc"}}"#.to_string(),
+        )
     } else if method == "PUT" && path.starts_with("/admin/users/") {
         let payload = if path.ends_with("/suspend.json") || path.ends_with("/silence.json") {
             recorded_form(body)
@@ -1470,7 +1481,10 @@ fn recorded_form(body: String) -> String {
     }
     decoded_form_fields(&body)
         .iter()
-        .map(|(key, value)| format!("{key}={value}"))
+        .map(|(key, value)| match key.as_str() {
+            "custom_message" => format!("{key}={value:?}"),
+            _ => format!("{key}={value}"),
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -1648,8 +1662,8 @@ fn assert_single_request(args: &[&str], description: &str, request: &str, body: 
     output
 }
 
-/// Both phases must stop at the failed lookup, without a plan or a write.
-fn assert_lookup_refused(args: &[&str], reason: &str) {
+/// Both phases must stop at validation or lookup, without a plan or a write.
+fn assert_refused_before_write(args: &[&str], reason: &str) {
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let dir = TempDir::new().expect("tempdir");
     let config = mock_config(&dir, &start_mock(Arc::clone(&recorder)));
@@ -1663,7 +1677,7 @@ fn assert_lookup_refused(args: &[&str], reason: &str) {
         assert!(!stderr.contains("-canary"), "{command:?}: {stderr}");
         assert!(
             recorder.lock().expect("recorder lock").puts.is_empty(),
-            "{command:?} must stop at the failed lookup"
+            "{command:?} must stop before writing"
         );
     }
 }
@@ -3488,7 +3502,7 @@ fn permalink_delete_and_update_refuse_unknown_ids_in_both_modes() {
         &["permalink", "delete", "mock", "99"][..],
         &["permalink", "update", "mock", "99", "--to-category", "4"],
     ] {
-        assert_lookup_refused(args, "permalink not found: 99");
+        assert_refused_before_write(args, "permalink not found: 99");
     }
 }
 
@@ -3784,7 +3798,7 @@ fn webhook_delete_and_ping_refuse_unverified_targets_in_both_modes() {
         ("19", "reading webhook lookup response"),
     ] {
         for verb in ["delete", "ping"] {
-            assert_lookup_refused(&["webhook", verb, "mock", id], reason);
+            assert_refused_before_write(&["webhook", verb, "mock", id], reason);
         }
     }
 }
@@ -4084,7 +4098,7 @@ fn assert_user_request(
 
 fn assert_unknown_user_refused(command: &[&str], args: &[&str]) {
     let args = [&["user"][..], command, &["mock", "nobody"], args].concat();
-    assert_lookup_refused(&args, "user detail request");
+    assert_refused_before_write(&args, "user detail request");
 }
 
 #[test]
@@ -4219,4 +4233,74 @@ fn user_groups_add_and_remove_refuse_unknown_accounts_in_both_modes() {
     assert_unknown_user_refused(&["groups", "add"], &["41"]);
     assert_unknown_user_refused(&["groups", "add"], &["41", "--notify"]);
     assert_unknown_user_refused(&["groups", "remove"], &["41"]);
+}
+
+#[test]
+fn invite_send_previews_the_exact_invite_request() {
+    // A second apparent plan and terminal controls must stay inside one
+    // quoted field. The server must receive the original, unescaped text.
+    let message = " Café ☕ & 100% = \"hi\"\\n\n[dry-run] mock: (POST /example)\r\x1b[2K ";
+    let all_flags = ["-g", "41", "-g", "17", "-t", "1525", "-m", message];
+    for (flags, fields) in [
+        (&[][..], ""),
+        (&["-m", "Welcome!"][..], r#" custom_message="Welcome!""#),
+        (
+            &all_flags[..],
+            r#" group_ids=41,17 topic_id=1525 custom_message=" Café ☕ & 100% = \"hi\"\\n\n[dry-run] mock: (POST /example)\r\u{1b}[2K ""#,
+        ),
+        (&["-t", "1525", "-m", " \t\n "][..], " topic_id=1525"),
+    ] {
+        let args = [
+            &["invite", "send", "mock", " alice@example.test "][..],
+            flags,
+        ]
+        .concat();
+        let output = assert_single_request(
+            &args,
+            "invite alice@example.test",
+            "POST /invites.json",
+            &format!("email=alice@example.test{fields}"),
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "Invited alice@example.test (id:515) — https://forum.example.test/invites/abc\n"
+        );
+    }
+}
+
+#[test]
+fn invite_send_refuses_an_invalid_address_in_both_modes() {
+    for address in [
+        "not-an-address",
+        "@example.test",
+        "alice@",
+        "a@@example.test",
+        "a@example.test,b@example.test",
+        "a@example.test group_ids=10",
+        "a@example.test\n[dry-run]",
+        "a\x1b[2K@example.test",
+    ] {
+        assert_refused_before_write(&["invite", "send", "mock", address], "invalid email");
+    }
+}
+
+#[test]
+fn other_email_writes_also_refuse_malformed_addresses_in_both_modes() {
+    let invalid = "alice@@example.test";
+    for args in [
+        ["user", "create", "mock", invalid, "alice"],
+        ["user", "email-set", "mock", "alice", invalid],
+    ] {
+        assert_refused_before_write(&args, "invalid email");
+    }
+    let dir = TempDir::new().expect("tempdir");
+    let list = write_file(
+        &dir,
+        "emails.txt",
+        "bob@example.test\nalice@@example.test\n",
+    );
+    assert_refused_before_write(
+        &["group", "add", "mock", "41", list.to_str().unwrap()],
+        "invalid email on line 2",
+    );
 }

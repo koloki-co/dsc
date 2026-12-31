@@ -541,6 +541,32 @@ fn browser_command(url: &str) -> Result<Command> {
     Ok(cmd)
 }
 
+/// Require one plain address for a write. Keep Unicode addresses usable in
+/// existing lists; Discourse applies its own email and domain policies.
+pub(crate) fn validate_email(email: &str) -> Result<()> {
+    const INVALID: &str = "invalid email: expected one address such as alice@example.com";
+    let (local, domain) = email.split_once('@').context(INVALID)?;
+    let valid_local = local.chars().count() <= 64
+        && local.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "!#$%&'*+-/=?^_`{|}~".contains(c))
+        });
+    let valid_domain = domain.chars().count() <= 255
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+        });
+    if !valid_local || !valid_domain {
+        bail!(INVALID);
+    }
+    Ok(())
+}
+
 /// Parse one-email-per-line input. Ignores blank lines, `#` comments
 /// (full-line and inline), leading/trailing whitespace and lines without an
 /// `@`. De-duplicates while preserving the first-seen order, lowercasing as it
@@ -564,11 +590,9 @@ pub fn parse_emails(input: &str) -> Result<Vec<String>> {
             continue;
         }
         if trimmed.contains(',') {
-            bail!(
-                "line {} holds a comma ({trimmed}); put one address per line",
-                index + 1
-            );
+            bail!("line {} holds a comma; put one address per line", index + 1);
         }
+        validate_email(trimmed).with_context(|| format!("invalid email on line {}", index + 1))?;
         let lower = trimmed.to_ascii_lowercase();
         if seen.insert(lower.clone()) {
             out.push(lower);
@@ -582,7 +606,7 @@ mod tests {
     use super::{
         Config, DiscourseConfig, matches_tag_filter, name_matches_pattern, parse_emails,
         render_form_fields, render_shell_template, selected_discourses, shell_quote,
-        validate_ssh_target,
+        validate_email, validate_ssh_target,
     };
 
     #[test]
@@ -799,6 +823,36 @@ bob@example.com # bob in marketing
     fn lowercases_emails() {
         let got = parse_emails("Alice@Example.com").expect("valid input");
         assert_eq!(got, vec!["alice@example.com"]);
+    }
+
+    #[test]
+    fn email_writes_require_a_single_plain_address() {
+        // Discourse's EmailAddressValidator examples and our Unicode group lists.
+        for address in [
+            "incoming+%{reply_key}@discourse.org",
+            "first.last@sub-domain.example.test",
+            "jürgen@example.test",
+        ] {
+            validate_email(address).expect(address);
+        }
+        for address in [
+            "alice@invalid_host.test",
+            "a..b@example.test",
+            "a@-example.test",
+            "a@example.",
+            "a@example.test;b@example.test",
+            "Alice <alice@example.test>",
+        ] {
+            assert!(validate_email(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn email_length_limits_match_discourse() {
+        let address = |local, domain| format!("{}@{}.com", "a".repeat(local), "b".repeat(domain));
+        validate_email(&address(64, 251)).expect("at both limits");
+        assert!(validate_email(&address(65, 251)).is_err());
+        assert!(validate_email(&address(64, 252)).is_err());
     }
 
     #[test]

@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::DiscourseClient;
+use crate::api::{DiscourseClient, INVITE_PATH, invite_payload};
 use crate::commands::common::{
-    ensure_api_credentials, parse_emails, read_path_or_stdin, select_discourse,
+    ensure_api_credentials, parse_emails, read_path_or_stdin, render_form_fields, select_discourse,
+    validate_email,
 };
 use crate::config::Config;
 use anyhow::{Result, anyhow};
@@ -25,23 +26,21 @@ pub fn invite_one(
     let client = DiscourseClient::new(discourse)?;
 
     let email = email.trim();
-    if email.is_empty() || !email.contains('@') {
-        return Err(anyhow!("invalid email: {:?}", email));
-    }
+    validate_email(email)?;
 
     if dry_run {
+        let mut fields = invite_payload(email, group_ids, topic_id, message);
+        // Keep free text, including line breaks and terminal controls, inside
+        // one quoted value. Only the preview gets this escaping.
+        for (key, value) in &mut fields {
+            if *key == "custom_message" {
+                *value = format!("{value:?}");
+            }
+        }
         println!(
-            "[dry-run] {}: would invite {}{}{}{}",
+            "[dry-run] {}: would invite {email} (POST {INVITE_PATH} {})",
             discourse.name,
-            email,
-            describe_groups(group_ids),
-            topic_id
-                .map(|t| format!(" → topic {}", t))
-                .unwrap_or_default(),
-            message
-                .filter(|m| !m.trim().is_empty())
-                .map(|m| format!(" with message ({} chars)", m.len()))
-                .unwrap_or_default()
+            render_form_fields(&fields)
         );
         return Ok(());
     }

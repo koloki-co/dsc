@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use super::client::{DiscourseClient, ResponseBody};
-use super::error::http_error;
+use super::client::{DiscourseClient, parse_http_url, sensitive_body, sensitive_json};
+use super::error::has_response_error;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::{StatusCode, Url, blocking::Response};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -26,17 +26,7 @@ pub(crate) fn webhook_ping_path(id: u64) -> String {
 
 /// Validate a submitted or returned URL without including it in an error.
 pub(crate) fn parse_webhook_url(value: &str) -> Result<Url> {
-    const INVALID: &str = "webhook payload URL must be an absolute HTTP(S) URL";
-    // URL parsers repair `https:///token` by treating the token as the host.
-    // Require an explicit authority before displaying the origin.
-    let (scheme, rest) = value.split_once("://").context(INVALID)?;
-    ensure!(
-        (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
-            && !rest.starts_with(['/', '\\'])
-            && !value.chars().any(char::is_control),
-        INVALID
-    );
-    Url::parse(value).ok().context(INVALID)
+    parse_http_url(value).context("webhook payload URL must be an absolute HTTP(S) URL")
 }
 
 /// A webhook event type returned by Discourse.
@@ -180,64 +170,22 @@ fn verified_webhook_origin(response: &Value, id: u64) -> Result<String> {
     Ok(parse_webhook_url(url)?.origin().ascii_serialization())
 }
 
-// Webhook responses can include signing secrets and delivery credentials.
-// Preserve status hints, but never echo an error body or a rejected JSON value.
-fn webhook_body(action: &str, result: Result<Response>) -> Result<String> {
-    let response = result.map_err(|error| {
-        // The retry helper can include server text when it exhausts retries.
-        match error.downcast::<reqwest::Error>() {
-            Ok(error) => anyhow!(error.without_url()).context(format!("sending {action} request")),
-            Err(_) => anyhow!("{action} request failed (details redacted)"),
-        }
-    })?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(http_error(
-            &format!("{action} request"),
-            status,
-            "webhook response body redacted",
-        ));
-    }
-    // A body read error can include the final URL, including redirect tokens.
-    response
-        .text_capped()
-        .map_err(|_| anyhow!("reading {action} response failed (details redacted)"))
-}
-
-fn webhook_json<T: DeserializeOwned>(action: &str, result: Result<Response>) -> Result<T> {
-    let text = webhook_body(action, result)?;
-    serde_json::from_str(&text).map_err(|error| {
-        anyhow!(
-            "parsing {action} response at line {} column {}",
-            error.line(),
-            error.column()
-        )
-    })
-}
-
 // Discourse returns success_json for both destroy and ping. Keep accepting
 // empty acknowledgements, but a 200 can also carry failed_json or a login page.
 fn is_webhook_acknowledgement(text: &str) -> bool {
     if text.trim().is_empty() {
         return true;
     }
-    let Ok(Value::Object(reply)) = serde_json::from_str(text) else {
+    let Ok(reply) = serde_json::from_str::<Value>(text) else {
         return false;
     };
-    if reply.is_empty() {
-        return true;
-    }
-    let success = reply.get("success").is_some_and(|s| s == "OK" || s == true);
-    let errors_empty = match reply.get("errors") {
-        None => true,
-        Some(Value::Array(errors)) => errors.is_empty(),
-        _ => false,
-    };
-    success && errors_empty && !reply.contains_key("failed") && !reply.contains_key("error")
+    reply.as_object().is_some_and(|fields| {
+        fields.is_empty() || (fields.contains_key("success") && !has_response_error(&reply))
+    })
 }
 
 fn confirm_webhook_action(action: &str, result: Result<Response>) -> Result<()> {
-    let text = webhook_body(action, result)?;
+    let text = sensitive_body(action, result)?;
     ensure!(
         is_webhook_acknowledgement(&text),
         "could not confirm {action}; check the webhook in Discourse before retrying"
@@ -270,7 +218,7 @@ impl DiscourseClient {
     }
 
     fn webhook_page(&self, offset: usize) -> Result<WebhookPage> {
-        webhook_json(
+        sensitive_json(
             "webhook list",
             self.get(&format!("{WEBHOOKS_PATH}?offset={offset}")),
         )
@@ -286,7 +234,7 @@ impl DiscourseClient {
         {
             return Ok(None);
         }
-        let lookup = webhook_json("webhook lookup", response)?;
+        let lookup = sensitive_json("webhook lookup", response)?;
         verified_webhook_origin(&lookup, id).map(Some)
     }
 
@@ -310,7 +258,7 @@ impl DiscourseClient {
             event_type_ids,
         )?;
         let response = self.send_retrying(|| Ok(self.post(WEBHOOKS_PATH)?.form(&payload)));
-        let value: Value = webhook_json("webhook create", response)?;
+        let value: Value = sensitive_json("webhook create", response)?;
         let hook = value.get("web_hook").unwrap_or(&value);
         let created =
             WebhookWire::deserialize(hook).map_err(|_| anyhow!("deserialising created webhook"))?;
@@ -524,7 +472,7 @@ mod tests {
     #[test]
     fn webhook_retry_failure_omits_server_text() {
         let error = anyhow!("rate-limited after 5 retries: secret-canary");
-        let err = webhook_body("webhook delete", Err(error)).unwrap_err();
+        let err = sensitive_body("webhook delete", Err(error)).unwrap_err();
         assert!(err.to_string().contains("webhook delete"));
         assert!(!format!("{err:#}").contains("secret-canary"));
     }

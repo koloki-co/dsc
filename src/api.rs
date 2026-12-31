@@ -62,6 +62,7 @@ pub(crate) use groups::{
     group_remove_by_username_path,
 };
 pub use invites::InviteResult;
+pub(crate) use invites::{INVITE_PATH, invite_payload};
 pub use models::*;
 pub use notifications::{Notification, NotificationFilter, NotificationPage};
 pub(crate) use palettes::color_schemes;

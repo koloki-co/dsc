@@ -121,7 +121,7 @@ Lifts an existing silence.
 dsc user create <discourse> <email> <username> [--name <text>] [--password-stdin] [--approve]
 ```
 
-Creates a user with `active=true` so they don't need to click a confirmation email before logging in. Pass `--approve` if the site has manual approval enabled (`must_approve_users = true`).
+Creates a user with `active=true` so they don't need to click a confirmation email before logging in. Supply one plain email address without a display name. Pass `--approve` if the site has manual approval enabled (`must_approve_users = true`).
 
 Password handling:
 - Omit `--password-stdin` to create with no password set. The user will receive a password-reset email when you run `dsc user password-reset`.
@@ -155,7 +155,7 @@ Honours `--dry-run`.
 dsc user email-set <discourse> <username> <new-email>
 ```
 
-Alias: `email`. Sets the user's primary email address. With admin scope this bypasses the confirm-by-email step; without admin scope it falls through to Discourse's normal confirmation flow.
+Alias: `email`. Sets the user's primary email address. Supply one plain address without a display name. With admin scope this bypasses the confirm-by-email step; without admin scope it falls through to Discourse's normal confirmation flow.
 
 Honours `--dry-run`.
 
