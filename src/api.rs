@@ -91,7 +91,7 @@ pub(crate) use uploads::{UPLOAD_PATH, UploadFile, setting_upload_fields};
 pub use user_actions::UserAction;
 pub(crate) use users::{
     GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, admin_user_action_path,
-    silence_user_payload, suspend_user_payload,
+    silence_user_payload, suspend_user_payload, user_email_path,
 };
 pub use users::{UserDetail, UserSummary};
 pub use webhooks::WebhookSummary;

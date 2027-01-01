@@ -159,6 +159,8 @@ Alias: `email`. Sets the user's primary email address. Supply one plain address 
 
 Honours `--dry-run`.
 
+**On `main`, after 0.30.1:** both modes look up the account without recording a profile visit and fail before writing if the username is unknown. The request uses the username Discourse returns. `--dry-run` shows the resolved username, user ID and exact `POST /u/{username}/preferences/email.json` with its `email` field. In 0.30.1 the preview only echoes the supplied username and address.
+
 ## dsc user promote
 
 ```text

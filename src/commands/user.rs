@@ -6,6 +6,7 @@ use crate::api::{
     DiscourseClient, GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, UserAction,
     UserDetail, UserSummary, admin_user_action_path, group_add_by_username_payload,
     group_members_path, group_remove_by_username_path, silence_user_payload, suspend_user_payload,
+    user_email_path,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -1058,6 +1059,9 @@ pub fn user_password_reset(
     Ok(())
 }
 
+/// Preview or apply an admin email change. Both modes resolve the account
+/// first, so an unknown username fails before any write and the request
+/// carries Discourse's canonical spelling.
 pub fn user_email_set(
     config: &Config,
     discourse_name: &str,
@@ -1065,21 +1069,24 @@ pub fn user_email_set(
     email: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let discourse = select_discourse(config, Some(discourse_name))?;
-    ensure_api_credentials(discourse)?;
-    let client = DiscourseClient::new(discourse)?;
-
     validate_email(email)?;
+    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
 
     if dry_run {
         println!(
-            "[dry-run] {}: would set {}'s email to {}",
-            discourse.name, username, email
+            "[dry-run] {discourse_name}: would set the email of {} (id:{}) to {email} (POST {} {})",
+            detail.username,
+            detail.id,
+            user_email_path(&detail.username),
+            render_form_fields(&[("email", email)])
         );
         return Ok(());
     }
 
-    client.set_user_email(username, email)?;
-    println!("Set {}'s email to {}", username, email);
+    client.set_user_email(&detail.username, email)?;
+    println!(
+        "Set the email of {} (id:{}) to {email}",
+        detail.username, detail.id
+    );
     Ok(())
 }

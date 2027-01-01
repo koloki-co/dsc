@@ -372,7 +372,7 @@ impl DiscourseClient {
 
     /// Admin-set a user's primary email address.
     pub fn set_user_email(&self, username: &str, email: &str) -> Result<()> {
-        let path = format!("/u/{}/preferences/email.json", encode_query_value(username));
+        let path = user_email_path(username);
         let payload = [("email", email)];
         let response = self.send_retrying(|| Ok(self.post(&path)?.form(&payload)))?;
         let status = response.status();
@@ -460,6 +460,11 @@ fn user_detail_path(username: &str) -> String {
 }
 
 /// Path shared by moderation previews and the corresponding PUT requests.
+/// Path for an admin email change. The username stays in one segment.
+pub(crate) fn user_email_path(username: &str) -> String {
+    format!("/u/{}/preferences/email.json", encode_query_value(username))
+}
+
 pub(crate) fn admin_user_action_path(user_id: i64, action: &str) -> String {
     format!("/admin/users/{user_id}/{action}.json")
 }
@@ -501,7 +506,10 @@ pub(crate) fn silence_user_payload<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{UserDetail, UserSummary, check_admin_grant, encode_query_value, user_detail_path};
+    use super::{
+        UserDetail, UserSummary, check_admin_grant, encode_query_value, user_detail_path,
+        user_email_path,
+    };
     use reqwest::StatusCode;
 
     #[test]
@@ -540,6 +548,14 @@ mod tests {
         assert_eq!(
             user_detail_path("Zoë/1?x#y"),
             "/u/Zo%C3%AB%2F1%3Fx%23y.json?skip_track_visit=true"
+        );
+    }
+
+    #[test]
+    fn user_email_path_keeps_the_username_in_one_segment() {
+        assert_eq!(
+            user_email_path("Jane#1/x"),
+            "/u/Jane%231%2Fx/preferences/email.json"
         );
     }
 

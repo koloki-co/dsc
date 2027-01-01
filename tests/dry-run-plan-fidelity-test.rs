@@ -1391,6 +1391,14 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             .is_some_and(|name| name.eq_ignore_ascii_case("troublemaker"))
     {
         ("HTTP/1.1 200 OK", SERVER_SUSPEND_USER_JSON.to_string())
+    } else if method == "POST" && path == "/u/troublemaker/preferences/email.json" {
+        // `user email-set`: the canonical username and the decoded address.
+        recorder
+            .lock()
+            .expect("recorder lock")
+            .puts
+            .push((format!("POST {path}"), recorded_form(body)));
+        ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string())
     } else if method == "POST" && path == "/invites.json" {
         // `invite send`: every decoded form field in wire order.
         recorder
@@ -4091,9 +4099,9 @@ fn assert_user_request(
     description: &str,
     request: &str,
     body: &str,
-) {
+) -> Output {
     let args = [&["user"][..], command, &["mock", "TroubleMaker"], args].concat();
-    assert_single_request(&args, description, request, body);
+    assert_single_request(&args, description, request, body)
 }
 
 fn assert_unknown_user_refused(command: &[&str], args: &[&str]) {
@@ -4233,6 +4241,28 @@ fn user_groups_add_and_remove_refuse_unknown_accounts_in_both_modes() {
     assert_unknown_user_refused(&["groups", "add"], &["41"]);
     assert_unknown_user_refused(&["groups", "add"], &["41", "--notify"]);
     assert_unknown_user_refused(&["groups", "remove"], &["41"]);
+}
+
+#[test]
+fn user_email_set_previews_the_exact_request_for_the_resolved_account() {
+    // `+` and `@` must survive form encoding unchanged.
+    let email = "trouble+maker@example.test";
+    let output = assert_user_request(
+        &["email-set"],
+        &[email],
+        &format!("set the email of troublemaker (id:4242) to {email}"),
+        "POST /u/troublemaker/preferences/email.json",
+        &format!("email={email}"),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("Set the email of troublemaker (id:4242) to {email}\n")
+    );
+}
+
+#[test]
+fn user_email_set_of_an_unknown_user_is_refused_identically_by_plan_and_real_run() {
+    assert_unknown_user_refused(&["email-set"], &["new@example.test"]);
 }
 
 #[test]

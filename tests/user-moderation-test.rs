@@ -211,8 +211,8 @@ fn user_paths_keep_a_mistyped_username_in_one_segment() {
         ),
         (
             &["user", "email-set", "mock", "Jane#1", "jane@example.test"],
-            "POST",
-            "/u/Jane%231/preferences/email.json",
+            "GET",
+            profile,
         ),
     ] {
         let (url, requests) = start_mock(vec![MockResponse {
