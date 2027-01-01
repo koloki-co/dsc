@@ -155,9 +155,13 @@ Honours `--dry-run`.
 dsc user email-set <discourse> <username> <new-email>
 ```
 
-Alias: `email`. Sets the user's primary email address. Supply one plain address without a display name. With admin scope this bypasses the confirm-by-email step; without admin scope it falls through to Discourse's normal confirmation flow.
+Alias: `email`. Supply one plain address without a display name. To change another user's email, use an administrator account on a site that allows email changes.
 
-Honours `--dry-run`.
+**On `main`, after 0.30.1:** this command requests a primary email change. Both modes look up the account without recording a profile visit and stop if Discourse returns an unknown or mismatched account. `--dry-run` shows the resolved username, user ID and `PUT /u/{username}/preferences/email.json` with its `email` field. It sends no confirmation email.
+
+`Requested` means Discourse accepted the request. The user must confirm the new address. Staff accounts and sites with `require_change_email_confirmation` also require confirmation at the old address first. Check the account in Discourse before retrying: sites that hide whether an address is taken can return success even when the change cannot proceed.
+
+**Version 0.30.1:** the command sends `POST`, which asks Discourse to add a secondary address. If you used that version, check the account's primary address in Discourse.
 
 ## dsc user promote
 

@@ -197,23 +197,10 @@ fn user_suspend_sends_the_exact_until_and_reason() {
 
 #[test]
 fn user_paths_keep_a_mistyped_username_in_one_segment() {
-    let profile = "/u/Jane%231.json?skip_track_visit=true";
-    for (args, method, path) in [
-        (
-            &["--dry-run", "user", "unsilence", "mock", "Jane#1"][..],
-            "GET",
-            profile,
-        ),
-        (
-            &["user", "groups", "list", "mock", "Jane#1"],
-            "GET",
-            profile,
-        ),
-        (
-            &["user", "email-set", "mock", "Jane#1", "jane@example.test"],
-            "POST",
-            "/u/Jane%231/preferences/email.json",
-        ),
+    for args in [
+        &["--dry-run", "user", "unsilence", "mock", "Jane#1"][..],
+        &["user", "groups", "list", "mock", "Jane#1"],
+        &["user", "email-set", "mock", "Jane#1", "jane@example.test"],
     ] {
         let (url, requests) = start_mock(vec![MockResponse {
             status: "404 Not Found",
@@ -225,8 +212,138 @@ fn user_paths_keep_a_mistyped_username_in_one_segment() {
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
         let seen = requests.lock().expect("request log");
         assert_eq!(seen.len(), 1, "{args:?}");
-        assert_eq!(seen[0].method, method, "{args:?}");
-        assert_eq!(seen[0].path, path, "{args:?}");
+        assert_eq!(seen[0].method, "GET", "{args:?}");
+        assert_eq!(seen[0].path, "/u/Jane%231.json?skip_track_visit=true");
+    }
+}
+
+#[test]
+fn user_email_set_refuses_unsafe_usernames_before_lookup() {
+    let (url, requests) = start_mock(vec![MockResponse {
+        status: "200 OK",
+        body: USER_DETAIL_BODY,
+    }]);
+    let dir = TempDir::new().expect("tempdir");
+    let config = config_for(&url, &dir);
+    for username in [".", "..", "a\nb", "a\x1bb", "a b"] {
+        let args = [
+            "-n",
+            "user",
+            "email-set",
+            "mock",
+            username,
+            "a@example.test",
+        ];
+        for args in [&args[..], &args[1..]] {
+            let output = run_dsc(args, &config);
+            assert!(
+                !output.status.success() && output.stdout.is_empty(),
+                "{args:?}"
+            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains("username"));
+        }
+    }
+    assert!(requests.lock().expect("request log").is_empty());
+}
+
+#[test]
+fn user_email_set_stops_at_an_invalid_profile_without_disclosing_it() {
+    for (status, body) in [
+        ("403 Forbidden", "profile-canary"),
+        (
+            "200 OK",
+            r#"{"user":{"id":"profile-canary","username":"alice"}}"#,
+        ),
+        ("200 OK", r#"{"user":[1,"alice"]}"#),
+        (
+            "200 OK",
+            r#"{"failed":"FAILED","user":{"id":1,"username":"alice"}}"#,
+        ),
+        (
+            "200 OK",
+            r#"{"user":{"id":1,"username":"alice","errors":["profile-canary"]}}"#,
+        ),
+    ] {
+        let (url, requests) = start_mock(vec![
+            MockResponse { status, body },
+            MockResponse { status, body },
+        ]);
+        let dir = TempDir::new().expect("tempdir");
+        let config = config_for(&url, &dir);
+        let args = ["-n", "user", "email-set", "mock", "alice", "a@example.test"];
+        for args in [&args[..], &args[1..]] {
+            let output = run_dsc(args, &config);
+            assert!(
+                !output.status.success() && output.stdout.is_empty(),
+                "{body}"
+            );
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                error.contains("user detail") && !error.contains("canary"),
+                "{error}"
+            );
+        }
+        let seen = requests.lock().expect("request log");
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|request| request.method == "GET"));
+    }
+}
+
+/// Exercise the alias and check the complete request even when the PUT fails.
+fn run_email_change(reply: MockResponse) -> std::process::Output {
+    let (url, requests) = start_mock(vec![
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"user":{"id":42,"username":"Zoë"}}"#,
+        },
+        reply,
+    ]);
+    let dir = TempDir::new().expect("tempdir");
+    let output = run_dsc(
+        &["user", "email", "mock", "zoË", "a+b@example.test"],
+        &config_for(&url, &dir),
+    );
+    let seen = requests.lock().expect("request log");
+    assert_eq!(seen.len(), 2, "{output:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path, "/u/zo%C3%8B.json?skip_track_visit=true");
+    assert_eq!(seen[1].method, "PUT");
+    assert_eq!(seen[1].path, "/u/Zo%C3%AB/preferences/email.json");
+    assert_eq!(seen[1].body, "email=a%2Bb%40example.test");
+    output
+}
+
+#[test]
+fn user_email_alias_sends_one_put_to_the_canonical_username() {
+    let output = run_email_change(MockResponse {
+        status: "204 No Content",
+        body: "",
+    });
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Requested a+b@example.test as the primary email for Zoë (id:42)\n"
+    );
+}
+
+#[test]
+fn user_email_set_rejects_unconfirmed_requests_without_disclosing_the_reply() {
+    for (status, body) in [
+        ("200 OK", r#"{"failed":"FAILED"}"#),
+        ("200 OK", r#"{"success":"OK","errors":["email-canary"]}"#),
+        ("200 OK", "<html>email-canary</html>"),
+        ("422 Unprocessable Entity", "email-canary"),
+    ] {
+        let output = run_email_change(MockResponse { status, body });
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{body}"
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("email") && !error.contains("canary"),
+            "{error}"
+        );
     }
 }
 
@@ -446,6 +563,7 @@ fn mismatched_profile_stops_the_preview_and_the_write() {
         &["user", "groups", "remove", "mock", "other", "41"],
         &["user", "groups", "list", "mock", "other"],
         &["user", "promote", "mock", "other", "--role", "moderator"],
+        &["user", "email-set", "mock", "other", "a@example.test"],
     ] {
         let (url, requests) = start_mock(vec![
             MockResponse {

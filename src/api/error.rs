@@ -19,6 +19,20 @@ pub(super) fn has_response_error(reply: &Value) -> bool {
             .is_some_and(|success| success != "OK" && success != true)
 }
 
+/// For actions that return an empty body, `{}` or Discourse's `success_json`.
+/// HTTP 200 alone can also mean a login page or `failed_json`.
+pub(super) fn is_acknowledgement(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
+    let Ok(reply) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    reply.as_object().is_some_and(|fields| {
+        fields.is_empty() || (fields.contains_key("success") && !has_response_error(&reply))
+    })
+}
+
 pub fn http_error(action: &str, status: StatusCode, text: &str) -> anyhow::Error {
     let trimmed = text.trim();
     let hint = hint_for(status, trimmed);
@@ -82,8 +96,36 @@ pub(crate) fn status_hint(status: StatusCode) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{http_error, status_hint};
+    use super::{http_error, is_acknowledgement, status_hint};
     use reqwest::StatusCode;
+
+    #[test]
+    fn acknowledgements_require_success_or_an_empty_reply() {
+        for body in [
+            "",
+            "  ",
+            "{}",
+            r#"{"success":"OK"}"#,
+            r#"{"success":true,"errors":[]}"#,
+        ] {
+            assert!(is_acknowledgement(body), "{body}");
+        }
+        for body in [
+            r#"{"failed":"FAILED"}"#,
+            r#"{"success":false}"#,
+            r#"{"success":"OK","failed":"FAILED"}"#,
+            r#"{"success":"OK","errors":["denied"]}"#,
+            r#"{"success":true,"error":"denied"}"#,
+            r#"{"success":true,"errors":"denied"}"#,
+            r#"{"error":"denied"}"#,
+            r#"{"unexpected":true}"#,
+            "[]",
+            "null",
+            "<html>sign in</html>",
+        ] {
+            assert!(!is_acknowledgement(body), "{body}");
+        }
+    }
 
     #[test]
     fn hint_maps_unauthorized_to_credentials_message() {
