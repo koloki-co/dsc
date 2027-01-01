@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use super::client::{DiscourseClient, ResponseBody};
-use super::error::http_error;
-use anyhow::{Context, Result, anyhow, bail};
+use super::client::{DiscourseClient, ResponseBody, sensitive_body, sensitive_json};
+use super::error::{has_response_error, http_error, is_acknowledgement};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -92,9 +92,16 @@ pub struct UserDetail {
     pub groups: Vec<Value>,
 }
 
-#[derive(Deserialize)]
-struct UserDetailResponse {
-    user: UserDetail,
+/// A username can become a path segment, a group member or part of a preview.
+/// URL parsers collapse `.` and `..` even when the dots are percent-encoded.
+fn validate_single_username(username: &str) -> Result<()> {
+    ensure!(
+        !matches!(username, "" | "." | "..")
+            && !username.contains(',')
+            && !username.contains(|c: char| c.is_whitespace() || c.is_control()),
+        "expected a single non-empty username without spaces, controls or commas; '.' and '..' are invalid"
+    );
+    Ok(())
 }
 
 impl DiscourseClient {
@@ -145,19 +152,15 @@ impl DiscourseClient {
     /// can return different casing, but callers must never act on another
     /// account's ID or forward a list to a bulk membership endpoint.
     pub fn fetch_user_detail(&self, username: &str) -> Result<UserDetail> {
-        if username.trim().is_empty() || username.contains(',') {
-            bail!("expected a single non-empty username");
-        }
-        let response = self.get(&user_detail_path(username))?;
-        let status = response.status();
-        let text = response
-            .text_capped()
-            .context("reading user detail response")?;
-        if !status.is_success() {
-            return Err(http_error("user detail request", status, &text));
-        }
-        let UserDetailResponse { user } =
-            serde_json::from_str(&text).context("parsing user detail response")?;
+        validate_single_username(username)?;
+        let reply: Value = sensitive_json("user detail", self.get(&user_detail_path(username)))?;
+        let profile = &reply["user"];
+        ensure!(
+            profile.is_object() && !has_response_error(&reply) && !has_response_error(profile),
+            "missing or failed user detail response"
+        );
+        let user = UserDetail::deserialize(profile)
+            .map_err(|_| anyhow!("invalid user detail response"))?;
         if user.username.to_lowercase() != username.to_lowercase() {
             bail!("username {username:?} resolved to a different account; refusing to continue");
         }
@@ -370,18 +373,18 @@ impl DiscourseClient {
         Ok(())
     }
 
-    /// Admin-set a user's primary email address.
+    /// Request a primary email change. Discourse handles confirmation separately.
+    /// POST on this path would add a secondary address.
     pub fn set_user_email(&self, username: &str, email: &str) -> Result<()> {
+        validate_single_username(username)?;
         let path = user_email_path(username);
-        let payload = [("email", email)];
-        let response = self.send_retrying(|| Ok(self.post(&path)?.form(&payload)))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response
-                .text_capped()
-                .unwrap_or_else(|_| "<failed to read response body>".to_string());
-            return Err(http_error("email set request", status, &text));
-        }
+        let payload = user_email_payload(email);
+        let response = self.send_retrying(|| Ok(self.put(&path)?.form(&payload)));
+        let body = sensitive_body("email change", response)?;
+        ensure!(
+            is_acknowledgement(&body),
+            "could not confirm the email change request; check the account in Discourse before retrying"
+        );
         Ok(())
     }
 
@@ -459,12 +462,17 @@ fn user_detail_path(username: &str) -> String {
     format!("/u/{username}.json?skip_track_visit=true")
 }
 
-/// Path shared by moderation previews and the corresponding PUT requests.
-/// Path for an admin email change. The username stays in one segment.
+/// Path for a primary email change using the resolved username.
 pub(crate) fn user_email_path(username: &str) -> String {
     format!("/u/{}/preferences/email.json", encode_query_value(username))
 }
 
+/// Form shared by the email change preview and the PUT.
+pub(crate) fn user_email_payload(email: &str) -> [(&'static str, &str); 1] {
+    [("email", email)]
+}
+
+/// Path shared by moderation previews and the corresponding PUT requests.
 pub(crate) fn admin_user_action_path(user_id: i64, action: &str) -> String {
     format!("/admin/users/{user_id}/{action}.json")
 }

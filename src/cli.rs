@@ -3689,14 +3689,18 @@ pub enum UserCommand {
         /// Username or email.
         username: String,
     },
-    /// Set a user's primary email address. Requires admin scope.
+    /// Request a change to a user's primary email address.
+    ///
+    /// Discourse handles email confirmation. A successful request does not
+    /// mean the address has changed. Use --dry-run to check the account and
+    /// preview the request without sending a confirmation email.
     #[command(name = "email-set", visible_alias = "email")]
     EmailSet {
         /// Discourse name.
         discourse: String,
         /// Username.
         username: String,
-        /// New email address.
+        /// One plain email address without a display name.
         email: String,
     },
     /// Show a user's recent public activity (topics + replies by default).

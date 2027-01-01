@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 use super::client::{DiscourseClient, parse_http_url, sensitive_body, sensitive_json};
-use super::error::has_response_error;
+use super::error::is_acknowledgement;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::{StatusCode, Url, blocking::Response};
 use serde::{Deserialize, Serialize};
@@ -170,24 +170,10 @@ fn verified_webhook_origin(response: &Value, id: u64) -> Result<String> {
     Ok(parse_webhook_url(url)?.origin().ascii_serialization())
 }
 
-// Discourse returns success_json for both destroy and ping. Keep accepting
-// empty acknowledgements, but a 200 can also carry failed_json or a login page.
-fn is_webhook_acknowledgement(text: &str) -> bool {
-    if text.trim().is_empty() {
-        return true;
-    }
-    let Ok(reply) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
-    reply.as_object().is_some_and(|fields| {
-        fields.is_empty() || (fields.contains_key("success") && !has_response_error(&reply))
-    })
-}
-
 fn confirm_webhook_action(action: &str, result: Result<Response>) -> Result<()> {
     let text = sensitive_body(action, result)?;
     ensure!(
-        is_webhook_acknowledgement(&text),
+        is_acknowledgement(&text),
         "could not confirm {action}; check the webhook in Discourse before retrying"
     );
     Ok(())
@@ -438,34 +424,6 @@ mod tests {
             "http://\n/token",
         ] {
             assert!(verified_webhook_origin(&lookup(url), 7).is_err(), "{url}");
-        }
-    }
-
-    #[test]
-    fn webhook_actions_require_success_or_an_empty_acknowledgement() {
-        for body in [
-            "",
-            "  ",
-            "{}",
-            r#"{"success":"OK"}"#,
-            r#"{"success":true,"errors":[]}"#,
-        ] {
-            assert!(is_webhook_acknowledgement(body), "{body}");
-        }
-        for body in [
-            r#"{"failed":"FAILED"}"#,
-            r#"{"success":false}"#,
-            r#"{"success":"OK","failed":"FAILED"}"#,
-            r#"{"success":"OK","errors":["denied"]}"#,
-            r#"{"success":true,"error":"denied"}"#,
-            r#"{"success":true,"errors":"denied"}"#,
-            r#"{"error":"denied"}"#,
-            r#"{"unexpected":true}"#,
-            "[]",
-            "null",
-            "<html>sign in</html>",
-        ] {
-            assert!(!is_webhook_acknowledgement(body), "{body}");
         }
     }
 

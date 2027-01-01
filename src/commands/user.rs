@@ -6,7 +6,7 @@ use crate::api::{
     DiscourseClient, GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, UserAction,
     UserDetail, UserSummary, admin_user_action_path, group_add_by_username_payload,
     group_members_path, group_remove_by_username_path, silence_user_payload, suspend_user_payload,
-    user_email_path,
+    user_email_path, user_email_payload,
 };
 use crate::cli::ListFormat;
 use crate::commands::common::{
@@ -393,8 +393,8 @@ struct ForumMatch {
     username: String,
 }
 
-/// Resolve the same account before previewing or applying a moderation action.
-fn resolve_moderation_target(
+/// Resolve the same account before previewing or applying a user change.
+fn resolve_user_target(
     config: &Config,
     discourse_name: &str,
     username: &str,
@@ -430,7 +430,7 @@ pub fn user_suspend(
     reason: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     if dry_run {
         println!(
             "[dry-run] {discourse_name}: would suspend {} (id:{}) until {until} (reason: {}) (PUT {} {})",
@@ -458,7 +458,7 @@ pub fn user_unsuspend(
     username: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     if dry_run {
         preview_moderation(discourse_name, &detail, "unsuspend", &[]);
         return Ok(());
@@ -478,7 +478,7 @@ pub fn user_silence(
     reason: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     if dry_run {
         let fields = silence_user_payload(until, reason);
         preview_moderation(discourse_name, &detail, "silence", &fields);
@@ -497,7 +497,7 @@ pub fn user_unsilence(
     username: &str,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     if dry_run {
         preview_moderation(discourse_name, &detail, "unsilence", &[]);
         return Ok(());
@@ -523,7 +523,7 @@ pub fn user_promote(
     role: Role,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     let (role_label, action) = match role {
         Role::Admin => ("admin", GRANT_ADMIN),
         Role::Moderator => ("moderator", GRANT_MODERATION),
@@ -558,7 +558,7 @@ pub fn user_demote(
     role: Role,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     let (role_label, action) = match role {
         Role::Admin => ("admin", REVOKE_ADMIN),
         Role::Moderator => ("moderator", REVOKE_MODERATION),
@@ -627,7 +627,7 @@ pub fn user_groups_add(
     notify: bool,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     let usernames = std::slice::from_ref(&detail.username);
 
     if dry_run {
@@ -671,7 +671,7 @@ pub fn user_groups_remove(
     group_id: u64,
     dry_run: bool,
 ) -> Result<()> {
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
     let usernames = std::slice::from_ref(&detail.username);
 
     if dry_run {
@@ -1059,9 +1059,7 @@ pub fn user_password_reset(
     Ok(())
 }
 
-/// Preview or apply an admin email change. Both modes resolve the account
-/// first, so an unknown username fails before any write and the request
-/// carries Discourse's canonical spelling.
+/// Preview or request a primary email change for the resolved account.
 pub fn user_email_set(
     config: &Config,
     discourse_name: &str,
@@ -1070,22 +1068,22 @@ pub fn user_email_set(
     dry_run: bool,
 ) -> Result<()> {
     validate_email(email)?;
-    let (client, detail) = resolve_moderation_target(config, discourse_name, username)?;
+    let (client, detail) = resolve_user_target(config, discourse_name, username)?;
 
     if dry_run {
         println!(
-            "[dry-run] {discourse_name}: would set the email of {} (id:{}) to {email} (POST {} {})",
+            "[dry-run] {discourse_name}: would request a primary email change for {} (id:{}) (PUT {} {})",
             detail.username,
             detail.id,
             user_email_path(&detail.username),
-            render_form_fields(&[("email", email)])
+            render_form_fields(&user_email_payload(email))
         );
         return Ok(());
     }
 
     client.set_user_email(&detail.username, email)?;
     println!(
-        "Set the email of {} (id:{}) to {email}",
+        "Requested {email} as the primary email for {} (id:{})",
         detail.username, detail.id
     );
     Ok(())
