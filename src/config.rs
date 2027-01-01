@@ -1039,7 +1039,9 @@ mod tests {
         writer.try_lock().unwrap();
         assert!(first.save(&Config::default()).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), FORUM);
-        drop(writer);
+        // A parallel test can fork while the lock is held. Closing our copy
+        // alone leaves the lock in place until the child closes its copy.
+        writer.unlock().unwrap();
         second.save(&Config::default()).unwrap();
         assert_eq!(load_config(&path).unwrap(), Config::default());
     }
