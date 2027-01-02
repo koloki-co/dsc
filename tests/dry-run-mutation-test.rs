@@ -83,6 +83,15 @@ fn get_body(path: &str) -> String {
             r#"{{"web_hook":{{"id":{id},"payload_url":"https://user:url-canary@example.test/hooks/path-canary","secret":"secret-canary"}}}}"#
         );
     }
+    if let Some(id) = p
+        .strip_prefix("/admin/api/keys/")
+        .and_then(|s| s.strip_suffix(".json"))
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        return format!(
+            r#"{{"key":{{"id":{id},"description":"audit key","user":null,"revoked_at":null}}}}"#
+        );
+    }
     if p == "/admin/permalinks.json" {
         return r#"[{"id":5,"url":"t/old-topic/7","topic_id":7,"topic_title":"Test topic","external_url":null,"tag_id":null,"user_id":null}]"#.to_string();
     }

@@ -3267,7 +3267,8 @@ pub enum ApiKeyCommand {
         #[arg(long, short = 'f', value_enum, default_value = "text")]
         format: ListFormat,
     },
-    /// Revoke an API key by ID. Reversible with `undo-revoke`.
+    /// Revoke an API key by ID after checking that it exists. Reversible with
+    /// `undo-revoke`; an already-revoked key is left unchanged.
     Revoke {
         /// Discourse name.
         discourse: String,

@@ -40,7 +40,7 @@ pub use ai::{
     AiLlmProviderPreset, AiLlmRef, AiLlmSummary, AiModule, AiModuleStatus, AiSecretSummary,
     AiSpamConfig, AiToggle,
 };
-pub use api_keys::{ApiKeySummary, CreatedApiKey};
+pub use api_keys::{ApiKeySummary, ApiKeyTarget, CreatedApiKey, api_key_revoke_path};
 pub(crate) use boards::{
     BOARDS_PATH, board_archive_path, board_column_create_payload, board_column_path,
     board_columns_path, board_constraint_preview_payload, board_create_payload,

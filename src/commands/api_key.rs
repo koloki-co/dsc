@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use crate::api::DiscourseClient;
+use crate::api::{ApiKeyTarget, DiscourseClient, api_key_revoke_path};
 use crate::cli::ListFormat;
-use crate::commands::common::{emit_result, emit_with, ensure_api_credentials, select_discourse};
+use crate::commands::common::{
+    emit_result, emit_with, ensure_api_credentials, not_found, select_discourse,
+};
 use crate::config::Config;
-use anyhow::Result;
+use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 
 pub fn api_key_list(config: &Config, discourse_name: &str, format: ListFormat) -> Result<()> {
@@ -140,6 +142,9 @@ pub fn api_key_create(
     })
 }
 
+/// Preview or revoke a verified key. Both modes look the key up first, refuse
+/// an unknown ID and treat an already-revoked key as a no-op with no write.
+/// The real run re-reads the key to confirm Discourse recorded the revocation.
 pub fn api_key_revoke(
     config: &Config,
     discourse_name: &str,
@@ -150,17 +155,55 @@ pub fn api_key_revoke(
     let discourse = select_discourse(config, Some(discourse_name))?;
     ensure_api_credentials(discourse)?;
     let client = DiscourseClient::new(discourse)?;
+    let target = client
+        .find_api_key(key_id)?
+        .ok_or_else(|| not_found("api key", key_id))?;
+    let description = describe_key(&target);
+    let prefix = if dry_run { "[dry-run] " } else { "" };
+
+    if target.revoked {
+        let text = format!(
+            "{prefix}{}: {description} is already revoked; no change",
+            discourse.name
+        );
+        if dry_run {
+            println!("{text}");
+            return Ok(());
+        }
+        return emit_action(format, key_id, "unchanged", &text);
+    }
 
     if dry_run {
         println!(
-            "[dry-run] {}: would revoke api key id:{}",
-            discourse.name, key_id
+            "[dry-run] {}: would revoke {description} (POST {})",
+            discourse.name,
+            api_key_revoke_path(key_id)
         );
         return Ok(());
     }
 
     client.revoke_api_key(key_id)?;
-    emit_action(format, key_id, "revoked")
+    let after = client
+        .find_api_key(key_id)
+        .with_context(|| format!("re-reading api key {key_id} to verify the revocation"))?;
+    if !after.is_some_and(|key| key.revoked) {
+        return Err(anyhow!(
+            "Discourse accepted the revoke request but api key id:{key_id} is not revoked; check it with `dsc api-key show` before retrying"
+        ));
+    }
+    emit_action(format, key_id, "revoked", &format!("Revoked {description}"))
+}
+
+/// One line naming the key: its ID, quoted description and acting user. The
+/// description is debug-quoted so line breaks and terminal controls stay
+/// inside one value.
+fn describe_key(key: &ApiKeyTarget) -> String {
+    format!(
+        "api key id:{} {:?} for {}",
+        key.id,
+        key.description.as_deref().unwrap_or(""),
+        key.username.as_deref().unwrap_or("(all-users)")
+    )
 }
 
 pub fn api_key_undo_revoke(
@@ -183,7 +226,12 @@ pub fn api_key_undo_revoke(
     }
 
     client.undo_revoke_api_key(key_id)?;
-    emit_action(format, key_id, "restored")
+    emit_action(
+        format,
+        key_id,
+        "restored",
+        &format!("Undid revoke of api key id:{key_id}"),
+    )
 }
 
 pub fn api_key_delete(
@@ -206,7 +254,12 @@ pub fn api_key_delete(
     }
 
     client.delete_api_key(key_id)?;
-    emit_action(format, key_id, "deleted")
+    emit_action(
+        format,
+        key_id,
+        "deleted",
+        &format!("Permanently deleted api key id:{key_id}"),
+    )
 }
 
 #[derive(Serialize)]
@@ -215,13 +268,7 @@ struct ApiKeyActionResult {
     action: &'static str,
 }
 
-fn emit_action(format: ListFormat, key_id: u64, action: &'static str) -> Result<()> {
+fn emit_action(format: ListFormat, key_id: u64, action: &'static str, text: &str) -> Result<()> {
     let result = ApiKeyActionResult { id: key_id, action };
-    let text = match action {
-        "revoked" => format!("Revoked api key id:{key_id}"),
-        "restored" => format!("Undid revoke of api key id:{key_id}"),
-        "deleted" => format!("Permanently deleted api key id:{key_id}"),
-        _ => format!("API key id:{key_id}: {action}"),
-    };
-    emit_result(format, &result, &text)
+    emit_result(format, &result, text)
 }

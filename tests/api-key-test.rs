@@ -138,10 +138,20 @@ fn api_key_list_follows_offset_pagination() {
 // destroying the key record whenever a user asked only to revoke it.
 #[test]
 fn api_key_revoke_uses_reversible_revoke_endpoint() {
-    let responses = vec![MockResponse {
-        status: "200 OK",
-        body: "{}",
-    }];
+    let responses = vec![
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"key":{"id":42,"description":"bot","user":null,"revoked_at":null}}"#,
+        },
+        MockResponse {
+            status: "200 OK",
+            body: "{}",
+        },
+        MockResponse {
+            status: "200 OK",
+            body: r#"{"key":{"id":42,"description":"bot","user":null,"revoked_at":"2026-12-01T00:00:00Z"}}"#,
+        },
+    ];
     let (url, requests, handle) = start_mock(responses);
     let dir = TempDir::new().expect("tempdir");
     let output = run_dsc(
@@ -156,9 +166,14 @@ fn api_key_revoke_uses_reversible_revoke_endpoint() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("Revoked api key id:42"));
-    let seen = requests.lock().expect("request log");
-    assert!(seen.contains(&"POST /admin/api/keys/42/revoke.json HTTP/1.1".to_string()));
-    assert!(!seen.iter().any(|line| line.starts_with("DELETE ")));
+    assert_eq!(
+        requests.lock().expect("request log").as_slice(),
+        [
+            "GET /admin/api/keys/42.json HTTP/1.1",
+            "POST /admin/api/keys/42/revoke.json HTTP/1.1",
+            "GET /admin/api/keys/42.json HTTP/1.1",
+        ]
+    );
 }
 
 #[test]

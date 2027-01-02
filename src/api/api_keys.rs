@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use super::client::{DiscourseClient, MAX_PAGINATION_PAGES, ResponseBody};
+use super::client::{DiscourseClient, MAX_PAGINATION_PAGES, ResponseBody, sensitive_json};
 use super::error::http_error;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -40,6 +41,43 @@ pub struct CreatedApiKey {
     pub username: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
+}
+
+/// The fields a revoke preview and its verification read from one key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiKeyTarget {
+    pub id: u64,
+    pub description: Option<String>,
+    /// `None` for a global all-users key.
+    pub username: Option<String>,
+    pub revoked: bool,
+}
+
+/// The path `revoke_api_key` posts to, shared with its preview.
+pub fn api_key_revoke_path(key_id: u64) -> String {
+    format!("/admin/api/keys/{key_id}/revoke.json")
+}
+
+/// Read the target from a `GET /admin/api/keys/:id.json` body, refusing a
+/// reply that names another key. Discourse nests the acting user as
+/// `user.username`; older shapes are accepted as fallbacks.
+fn api_key_target(value: &Value, key_id: u64) -> Result<ApiKeyTarget> {
+    let key = value.get("key").unwrap_or(value);
+    let id = key
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow!("invalid api key ID in lookup response"))?;
+    ensure!(id == key_id, "requested api key {key_id}, got {id}");
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
+    let username = text(key.get("user").and_then(|user| user.get("username")))
+        .or_else(|| text(key.get("username")))
+        .or_else(|| text(key.get("user_username")));
+    Ok(ApiKeyTarget {
+        id,
+        description: text(key.get("description")),
+        username,
+        revoked: key.get("revoked_at").is_some_and(|v| !v.is_null()),
+    })
 }
 
 impl DiscourseClient {
@@ -130,9 +168,23 @@ impl DiscourseClient {
         Ok(created)
     }
 
+    /// Look up one key for a preview or write. `None` means Discourse has no
+    /// key with this ID. Lookup errors omit response bodies.
+    pub fn find_api_key(&self, key_id: u64) -> Result<Option<ApiKeyTarget>> {
+        let response = self.get(&format!("/admin/api/keys/{key_id}.json"));
+        if response
+            .as_ref()
+            .is_ok_and(|r| r.status() == StatusCode::NOT_FOUND)
+        {
+            return Ok(None);
+        }
+        let value: Value = sensitive_json("api key lookup", response)?;
+        api_key_target(&value, key_id).map(Some)
+    }
+
     /// Soft-revoke: sets `revoked_at`, reversible with [`Self::undo_revoke_api_key`].
     pub fn revoke_api_key(&self, key_id: u64) -> Result<()> {
-        let path = format!("/admin/api/keys/{key_id}/revoke.json");
+        let path = api_key_revoke_path(key_id);
         let response = self.send_retrying(|| self.post(&path))?;
         let status = response.status();
         if !status.is_success() {
@@ -171,5 +223,40 @@ impl DiscourseClient {
             return Err(http_error("api key delete request", status, &text));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn target_reads_the_nested_user_and_revocation() {
+        let value = json!({"key": {"id": 4, "description": "bot", "user": {"username": "alice"}, "revoked_at": "2026-01-01T00:00:00Z"}});
+        assert_eq!(
+            api_key_target(&value, 4).unwrap(),
+            ApiKeyTarget {
+                id: 4,
+                description: Some("bot".into()),
+                username: Some("alice".into()),
+                revoked: true,
+            }
+        );
+        let global = json!({"key": {"id": 5, "user": null, "revoked_at": null}});
+        let target = api_key_target(&global, 5).unwrap();
+        assert_eq!((target.username, target.revoked), (None, false));
+    }
+
+    #[test]
+    fn target_refuses_another_or_missing_id() {
+        let other = json!({"key": {"id": 6}});
+        assert!(
+            api_key_target(&other, 5)
+                .unwrap_err()
+                .to_string()
+                .contains("requested api key 5, got 6")
+        );
+        assert!(api_key_target(&json!({"key": {"id": "5"}}), 5).is_err());
     }
 }

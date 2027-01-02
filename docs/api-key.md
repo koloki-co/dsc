@@ -46,7 +46,15 @@ Scoped keys (e.g. write-only-to-topics) are not yet supported — those need to 
 dsc api-key revoke <discourse> <key-id> [--format text|json|yaml]
 ```
 
-Revokes the key by ID (soft: sets `revoked_at`, the key stops authenticating but the record is kept). Use `dsc api-key list` to find the ID. Honours `--dry-run`. Reversible with `dsc api-key undo-revoke`.
+Revokes the key by ID (soft: sets `revoked_at`, the key stops authenticating but the record is kept). Use `dsc api-key list` to find the ID. Reversible with `dsc api-key undo-revoke`.
+
+Both `--dry-run` and the real run first read the key with `GET /admin/api/keys/:id.json`. They refuse an unknown ID before writing, and a key that is already revoked is a no-op with no request (`"action": "unchanged"` in JSON or YAML). The preview names the key's ID, quoted description and acting user, and the exact request:
+
+```text
+[dry-run] myforum: would revoke api key id:42 "ops bot" for system (POST /admin/api/keys/42/revoke.json)
+```
+
+The real run sends that POST with an empty body, then reads the key again and fails unless Discourse recorded the revocation. Lookup errors omit response bodies.
 
 ## dsc api-key undo-revoke
 
