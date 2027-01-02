@@ -40,6 +40,7 @@ pub use ai::{
     AiLlmProviderPreset, AiLlmRef, AiLlmSummary, AiModule, AiModuleStatus, AiSecretSummary,
     AiSpamConfig, AiToggle,
 };
+pub(crate) use api_keys::api_key_revoke_path;
 pub use api_keys::{ApiKeySummary, CreatedApiKey};
 pub(crate) use boards::{
     BOARDS_PATH, board_archive_path, board_column_create_payload, board_column_path,
@@ -92,6 +93,7 @@ pub use user_actions::UserAction;
 pub(crate) use users::{
     GRANT_ADMIN, GRANT_MODERATION, REVOKE_ADMIN, REVOKE_MODERATION, admin_user_action_path,
     silence_user_payload, suspend_user_payload, user_email_path, user_email_payload,
+    validate_single_username,
 };
 pub use users::{UserDetail, UserSummary};
 pub use webhooks::WebhookSummary;
