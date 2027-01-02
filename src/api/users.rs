@@ -94,7 +94,7 @@ pub struct UserDetail {
 
 /// A username can become a path segment, a group member or part of a preview.
 /// URL parsers collapse `.` and `..` even when the dots are percent-encoded.
-fn validate_single_username(username: &str) -> Result<()> {
+pub(crate) fn validate_single_username(username: &str) -> Result<()> {
     ensure!(
         !matches!(username, "" | "." | "..")
             && !username.contains(',')

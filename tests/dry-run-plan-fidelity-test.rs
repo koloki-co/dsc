@@ -513,26 +513,21 @@ fn webhook_write(method: &str, resource: &str) -> (&'static str, String) {
 
 /// Frozen `GET /admin/api/keys/:id.json` for `api-key revoke`. Key 42's
 /// description needs quoting; 43 is a global key; 44 is already revoked.
-/// 45-47 and 49 must be refused before a write. Key 48 accepts the revoke
-/// but never records it, so the real run must not report success.
+/// Key 48 accepts the revoke but never records it. All other lookups fail.
 fn api_key_lookup(path: &str, revoked: &BTreeSet<u64>) -> (&'static str, String) {
+    use serde_json::json;
+
     let id: u64 = path
         .strip_suffix(".json")
         .and_then(|id| id.parse().ok())
         .unwrap_or(0);
-    let revoked_at = if revoked.contains(&id) || id == 44 {
-        r#""2026-12-01T00:00:00Z""#
-    } else {
-        "null"
-    };
+    let ok = |body: serde_json::Value| ("HTTP/1.1 200 OK", body.to_string());
+    let revoked_at = (revoked.contains(&id) || id == 44).then_some("2026-12-01T00:00:00Z");
     let (description, user) = match id {
-        42 => (
-            r#""ops (bot)\nsecond line""#,
-            r#"{"id":7,"username":"alice"}"#,
-        ),
-        43 | 48 => (r#""fleet""#, "null"),
-        44 => (r#""old""#, r#"{"id":1,"username":"system"}"#),
-        45 => return ("HTTP/1.1 200 OK", r#"{"key":{"id":46}}"#.into()),
+        42 => ("ops (bot)\nsecond line", json!({"id":7,"username":"alice"})),
+        43 | 48 => ("fleet", json!(null)),
+        44 => ("old", json!({"id":-1,"username":"system"})),
+        45 => return ok(json!({"key":{"id":46,"revoked_at":null}})),
         47 => {
             return (
                 "HTTP/1.1 403 Forbidden",
@@ -540,14 +535,16 @@ fn api_key_lookup(path: &str, revoked: &BTreeSet<u64>) -> (&'static str, String)
             );
         }
         49 => return ("HTTP/1.1 200 OK", r#"{"key": "body-canary"#.into()),
+        50 => return ok(json!({"key":{"id":id,"revoked_at":false}})),
+        51 => return ok(json!({"key":{"id":id}})),
+        52 => return ok(json!({"failed":"FAILED","key":{"id":id,"revoked_at":null}})),
+        53 => ("bot", json!({"username":"bob\nname-canary"})),
         _ => return ("HTTP/1.1 404 Not Found", "{}".into()),
     };
-    (
-        "HTTP/1.1 200 OK",
-        format!(
-            r#"{{"key":{{"id":{id},"truncated_key":"abcd","description":{description},"user":{user},"revoked_at":{revoked_at}}}}}"#
-        ),
-    )
+    ok(json!({"key":{
+        "id": id, "truncated_key": "partial-canary", "description": description,
+        "user": user, "revoked_at": revoked_at
+    }}))
 }
 
 /// The server returns the canonical spelling even for mixed-case lookups.
@@ -1078,19 +1075,27 @@ fn handle(mut stream: TcpStream, recorder: &Mutex<Recorder>) {
             resource,
             &recorder.lock().expect("recorder lock").revoked_api_keys,
         )
-    } else if let Some(resource) = path.strip_prefix("/admin/api/keys/") {
+    } else if let Some(resource) = path.strip_prefix("/admin/api/keys") {
         // Record every write, including the raw body. Key 48 accepts the
         // request without recording the revocation.
         let mut recorder = recorder.lock().expect("recorder lock");
         recorder.puts.push((format!("{method} {path}"), body));
-        match (method, resource.strip_suffix("/revoke.json")) {
+        match (
+            method,
+            resource
+                .strip_prefix('/')
+                .and_then(|rest| rest.strip_suffix("/revoke.json")),
+        ) {
             ("POST", Some(id @ ("42" | "43"))) => {
-                recorder
-                    .revoked_api_keys
-                    .insert(id.parse().expect("key id"));
-                ("HTTP/1.1 200 OK", r#"{"key":{}}"#.to_string())
+                let id: u64 = id.parse().expect("key id");
+                recorder.revoked_api_keys.insert(id);
+                (
+                    "HTTP/1.1 200 OK",
+                    serde_json::json!({"api_key":{"id":id,"revoked_at":"2026-12-01T00:00:00Z"}})
+                        .to_string(),
+                )
             }
-            ("POST", Some("48")) => ("HTTP/1.1 200 OK", r#"{"key":{}}"#.to_string()),
+            ("POST", Some("48")) => ("HTTP/1.1 200 OK", r#"{"success":"OK"}"#.to_string()),
             _ => ("HTTP/1.1 404 Not Found", "{}".to_string()),
         }
     } else if method == "GET" && path == "/admin/api/web_hooks.json?offset=0" {
@@ -3902,6 +3907,16 @@ fn webhook_delete_and_ping_never_claim_success_or_show_secrets_on_failure() {
 }
 
 #[test]
+fn api_key_create_rejects_a_blank_username_before_it_can_create_a_global_key() {
+    for user in ["", " ", "\t", "bob\nname-canary"] {
+        assert_refused_before_write(
+            &["api-key", "create", "mock", "bot", "--username", user],
+            "username",
+        );
+    }
+}
+
+#[test]
 fn api_key_revoke_preview_matches_the_real_run() {
     for (id, key, format) in [
         (
@@ -3939,18 +3954,20 @@ fn api_key_revoke_of_a_revoked_key_is_a_no_op_in_both_modes() {
             format!("[dry-run] {key}"),
         ),
         (&["api-key", "revoke", "mock", "44"][..], key.to_string()),
-        (
-            &["api-key", "revoke", "mock", "44", "--format", "json"][..],
-            r#"{
-  "id": 44,
-  "action": "unchanged"
-}"#
-            .to_string(),
-        ),
     ] {
         let output = run_dsc(args, &config);
         assert!(output.status.success(), "{args:?}: {output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+    }
+    for format in ["json", "yaml"] {
+        let args = ["api-key", "revoke", "mock", "44", "--format", format];
+        let output = run_dsc(&args, &config);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let result: serde_json::Value = match format {
+            "json" => serde_json::from_slice(&output.stdout).expect("JSON"),
+            _ => serde_yaml::from_slice(&output.stdout).expect("YAML"),
+        };
+        assert_eq!(result, serde_json::json!({"id":44, "action":"unchanged"}));
     }
     assert!(recorder.lock().expect("recorder lock").puts.is_empty());
 }
@@ -3962,6 +3979,10 @@ fn api_key_revoke_refuses_unverified_keys_in_both_modes() {
         ("45", "requested api key 45, got 46"),
         ("47", "403 Forbidden"),
         ("49", "parsing api key lookup response"),
+        ("50", "revoked_at"),
+        ("51", "revoked_at"),
+        ("52", "api key"),
+        ("53", "username"),
     ] {
         assert_refused_before_write(&["api-key", "revoke", "mock", id], reason);
     }

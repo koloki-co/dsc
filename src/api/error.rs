@@ -25,11 +25,13 @@ pub(super) fn is_acknowledgement(text: &str) -> bool {
     if text.trim().is_empty() {
         return true;
     }
-    let Ok(reply) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
+    serde_json::from_str::<Value>(text).is_ok_and(|reply| is_json_acknowledgement(&reply))
+}
+
+/// For endpoints that can also return the updated resource.
+pub(super) fn is_json_acknowledgement(reply: &Value) -> bool {
     reply.as_object().is_some_and(|fields| {
-        fields.is_empty() || (fields.contains_key("success") && !has_response_error(&reply))
+        fields.is_empty() || (fields.contains_key("success") && !has_response_error(reply))
     })
 }
 
